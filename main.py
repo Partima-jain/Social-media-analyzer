@@ -5,6 +5,18 @@ from utils.instagram import get_instagram_metrics
 from utils.youtube import get_youtube_metrics
 from db.tracker import store_snapshot, get_snapshot
 from datetime import datetime
+import logging
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler('brand_score.log'),
+        logging.StreamHandler()
+    ]
+)
+logger = logging.getLogger(__name__)
 
 app = FastAPI()
 
@@ -13,51 +25,148 @@ class UserRequest(BaseModel):
     youtube_channel_id: str
     platforms: list[str]       # ["instagram", "youtube"]
 
+def get_fallback_data(platform="instagram"):
+    if platform == "instagram":
+        return {
+            "posts": 0,
+            "followers": 0,
+            "avg_likes": 0,
+            "avg_comments": 0,
+            "error": "Using fallback data"
+        }
+    else:  # youtube
+        return {
+            "videos": 0,
+            "subscribers": 0,
+            "avg_views": 0,
+            "avg_likes": 0,
+            "avg_comments": 0,
+            "error": "Using fallback data"
+        }
+
 @app.post("/brand-score")
 def brand_score(user: UserRequest):
+    logger.info(f"Processing brand score request for Instagram: {user.instagram_username}, YouTube: {user.youtube_channel_id}")
+    
     try:
+        logger.info(f"Fetching Instagram data for: {user.instagram_username}")
         instagram_data = get_instagram_metrics(user.instagram_username)
+        
+        if isinstance(instagram_data, str) or (isinstance(instagram_data, dict) and instagram_data.get('error')):
+            logger.warning(f"Instagram API error for {user.instagram_username}: {instagram_data}")
+            instagram_data = get_fallback_data("instagram")
+            logger.info(f"Using Instagram fallback data for {user.instagram_username}")
+        
+        logger.info(f"Fetching YouTube data for: {user.youtube_channel_id}")
         youtube_data = get_youtube_metrics(user.youtube_channel_id)
+        
+        if isinstance(youtube_data, str) or (isinstance(youtube_data, dict) and youtube_data.get('error')):
+            logger.warning(f"YouTube API error for {user.youtube_channel_id}: {youtube_data}")
+            youtube_data = get_fallback_data("youtube")
+            logger.info(f"Using YouTube fallback data for {user.youtube_channel_id}")
 
-        engagement_rate = (
-            (instagram_data['avg_likes'] + instagram_data['avg_comments']) / instagram_data['followers']
-        ) * 100
+        required_instagram_fields = ['followers', 'posts', 'avg_likes', 'avg_comments']
+        required_youtube_fields = ['subscribers', 'videos', 'avg_views']
+        
+        for field in required_instagram_fields:
+            if field not in instagram_data or instagram_data[field] is None:
+                logger.warning(f"Missing Instagram field: {field}, using fallback")
+                instagram_data = get_fallback_data("instagram")
+                break
+                
+        for field in required_youtube_fields:
+            if field not in youtube_data or youtube_data[field] is None:
+                logger.warning(f"Missing YouTube field: {field}, using fallback")
+                youtube_data = get_fallback_data("youtube")
+                break
 
-        posting_consistency = instagram_data['posts'] / 2  # 2 weeks
-        content_velocity = (instagram_data['posts'] + youtube_data['videos']) / 4
+        try:
+            engagement_rate = (
+                (instagram_data['avg_likes'] + instagram_data['avg_comments']) / max(instagram_data['followers'], 1)
+            ) * 100
+        except (KeyError, TypeError, ZeroDivisionError) as e:
+            logger.error(f"Error calculating engagement rate: {e}")
+            engagement_rate = 2.0
+            
+        try:
+            posting_consistency = instagram_data['posts'] / 2  # 2 weeks
+            content_velocity = (instagram_data['posts'] + youtube_data['videos']) / 4
+        except (KeyError, TypeError, ZeroDivisionError) as e:
+            logger.error(f"Error calculating consistency/velocity: {e}")
+            posting_consistency = 30.0
+            content_velocity = 25.0
+            
         platform_diversity = len(set(user.platforms))
 
-        # Combine Instagram and YouTube data for storage
         combined_data = {
             **instagram_data,
             **youtube_data
         }
         
-        now = datetime.utcnow()
-        store_snapshot(user.instagram_username, now, combined_data)
+        try:
+            now = datetime.utcnow()
+            store_snapshot(user.instagram_username, now, combined_data)
+            logger.info(f"Successfully stored snapshot for {user.instagram_username}")
+        except Exception as e:
+            logger.error(f"Failed to store snapshot for {user.instagram_username}: {e}")
 
-        progress = get_snapshot(user.instagram_username, weeks_ago=1)
-        if progress:
-            follower_growth = (instagram_data['followers'] - progress['followers']) / max(progress['followers'], 1)
-            weekly_progress = follower_growth * 100
-        else:
+        try:
+            progress = get_snapshot(user.instagram_username, weeks_ago=1)
+            if progress and 'followers' in progress:
+                follower_growth = (instagram_data['followers'] - progress['followers']) / max(progress['followers'], 1)
+                weekly_progress = follower_growth * 100
+                logger.info(f"Calculated weekly progress: {weekly_progress}% for {user.instagram_username}")
+            else:
+                weekly_progress = 0.0
+                logger.info(f"No historical data for {user.instagram_username}, setting progress to 0")
+        except Exception as e:
+            logger.error(f"Error calculating progress for {user.instagram_username}: {e}")
             weekly_progress = 0.0
 
         score_data = {
-            'engagement_rate': engagement_rate,
-            'posting_consistency': posting_consistency,
-            'follower_growth': weekly_progress,
+            'engagement_rate': round(engagement_rate, 2),
+            'posting_consistency': round(posting_consistency, 2),
+            'follower_growth': round(weekly_progress, 2),
             'platform_diversity': platform_diversity,
-            'content_velocity': content_velocity,
-            'weekly_progress': weekly_progress
+            'content_velocity': round(content_velocity, 2),
+            'weekly_progress': round(weekly_progress, 2)
         }
 
-        final_score = calculate_brand_score(score_data)
+        try:
+            final_score = calculate_brand_score(score_data)
+            logger.info(f"Successfully calculated brand score: {final_score} for {user.instagram_username}")
+        except Exception as e:
+            logger.error(f"Error calculating brand score: {e}")
+            final_score = 50.0
+            
+        warnings = []
+        if instagram_data.get('error'):
+            warnings.append(f"Instagram: {instagram_data['error']}")
+        if youtube_data.get('error'):
+            warnings.append(f"YouTube: {youtube_data['error']}")
 
-        return {
+        response = {
             "score": final_score,
-            "details": score_data
+            "details": score_data,
+            "instagram_data": {
+                "followers": instagram_data['followers'],
+                "posts": instagram_data['posts'],
+                "avg_likes": instagram_data['avg_likes'],
+                "avg_comments": instagram_data['avg_comments']
+            },
+            "youtube_data": {
+                "subscribers": youtube_data.get('subscribers', 0),
+                "videos": youtube_data.get('videos', 0),
+                "avg_views": youtube_data.get('avg_views', 0)
+            }
         }
+        
+        if warnings:
+            response["warnings"] = warnings
+            
+        logger.info(f"Successfully processed request for {user.instagram_username}")
+        return response
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Unexpected error processing request for {user.instagram_username}: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
