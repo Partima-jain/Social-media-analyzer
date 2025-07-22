@@ -1,10 +1,10 @@
 from datetime import datetime
 from sqlalchemy.orm import sessionmaker
-from db import engine
-from tracker import store_snapshot
+from init_db import engine
+from db.tracker import store_snapshot
 from utils.instagram import get_instagram_metrics
 from utils.youtube import get_youtube_metrics
-from models import Snapshot
+from db.models import Snapshot
 
 Session = sessionmaker(bind=engine)
 db = Session()

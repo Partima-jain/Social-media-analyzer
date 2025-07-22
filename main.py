@@ -23,7 +23,7 @@ def brand_score(user: UserRequest):
             (instagram_data['avg_likes'] + instagram_data['avg_comments']) / instagram_data['followers']
         ) * 100
 
-        posting_consistency = instagram_data['posts'] /   # 2 weeks
+        posting_consistency = instagram_data['posts'] / 2  # 2 weeks
         content_velocity = (instagram_data['posts'] + youtube_data['videos']) / 4
         platform_diversity = len(set(user.platforms))
 
