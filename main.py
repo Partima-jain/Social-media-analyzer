@@ -2,12 +2,11 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from score_calculator import calculate_brand_score
 from utils.instagram import get_instagram_metrics
-from utils.youtube import get_youtube_metrics
+from utils.youtube import get_youtube_metrics, get_comprehensive_youtube_data
 from db.tracker import store_snapshot, get_snapshot
 from datetime import datetime
 import logging
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
@@ -24,6 +23,11 @@ class UserRequest(BaseModel):
     instagram_username: str
     youtube_channel_id: str
     platforms: list[str]       # ["instagram", "youtube"]
+
+class YouTubeDataRequest(BaseModel):
+    youtube_channel_id: str
+    video_limit: int = 50
+    include_playlists: bool = True
 
 def get_fallback_data(platform="instagram"):
     if platform == "instagram":
@@ -170,3 +174,97 @@ def brand_score(user: UserRequest):
     except Exception as e:
         logger.error(f"Unexpected error processing request for {user.instagram_username}: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
+
+@app.post("/youtube-data")
+def get_youtube_comprehensive_data_endpoint(request: YouTubeDataRequest):
+ 
+    logger.info(f"Processing comprehensive YouTube data request for channel: {request.youtube_channel_id}")
+    
+    try:
+        if not request.youtube_channel_id or not request.youtube_channel_id.strip():
+            logger.error("Empty YouTube channel ID provided")
+            raise HTTPException(status_code=400, detail="YouTube channel ID is required")
+        
+        if request.video_limit < 1 or request.video_limit > 200:
+            logger.warning(f"Invalid video limit: {request.video_limit}, using default 50")
+            request.video_limit = 50
+        
+        logger.info(f"Fetching comprehensive YouTube data for channel: {request.youtube_channel_id}")
+        logger.info(f"Parameters - Video limit: {request.video_limit}, Include playlists: {request.include_playlists}")
+        
+        youtube_data = get_comprehensive_youtube_data(
+            channel_id=request.youtube_channel_id,
+            video_limit=request.video_limit,
+            include_playlists=request.include_playlists
+        )
+        
+        if youtube_data.get('error'):
+            logger.error(f"YouTube API error for channel {request.youtube_channel_id}: {youtube_data['error']}")
+            
+            if "not found" in youtube_data['error'].lower():
+                raise HTTPException(status_code=404, detail=f"YouTube channel not found: {request.youtube_channel_id}")
+            elif "quota exceeded" in youtube_data['error'].lower():
+                raise HTTPException(status_code=429, detail="YouTube API quota exceeded. Please try again later.")
+            elif "invalid" in youtube_data['error'].lower():
+                raise HTTPException(status_code=400, detail=f"Invalid YouTube channel ID format: {request.youtube_channel_id}")
+            else:
+                raise HTTPException(status_code=500, detail=f"YouTube API error: {youtube_data['error']}")
+        
+        channel_data = youtube_data.get('channel_data', {})
+        video_data = youtube_data.get('video_data', [])
+        playlist_data = youtube_data.get('playlist_data', [])
+        
+        summary = {
+            "channel_name": channel_data.get('channel_name', 'N/A'),
+            "total_subscribers": channel_data.get('subscriber_count', 0),
+            "total_videos": channel_data.get('total_video_count', 0),
+            "total_views": channel_data.get('total_view_count', 0),
+            "videos_analyzed": len(video_data),
+            "playlists_found": len(playlist_data)
+        }
+        
+        video_analytics = {}
+        if video_data:
+            total_video_views = sum(v.get('view_count', 0) for v in video_data)
+            total_video_likes = sum(v.get('like_count', 0) for v in video_data)
+            total_video_comments = sum(v.get('comment_count', 0) for v in video_data)
+            
+            video_analytics = {
+                "total_views_analyzed": total_video_views,
+                "total_likes_analyzed": total_video_likes,
+                "total_comments_analyzed": total_video_comments,
+                "average_views_per_video": total_video_views // len(video_data) if video_data else 0,
+                "average_likes_per_video": total_video_likes // len(video_data) if video_data else 0,
+                "average_comments_per_video": total_video_comments // len(video_data) if video_data else 0,
+                "engagement_rate": round((total_video_likes + total_video_comments) / max(total_video_views, 1) * 100, 2)
+            }
+        
+        response = {
+            "success": True,
+            "channel_id": request.youtube_channel_id,
+            "summary": summary,
+            "video_analytics": video_analytics,
+            "channel_data": channel_data,
+            "video_data": video_data,
+            "playlist_data": playlist_data,
+            "metadata": {
+                "fetched_at": datetime.utcnow().isoformat(),
+                "video_limit_used": request.video_limit,
+                "playlists_included": request.include_playlists,
+                "api_quota_used": "Comprehensive data fetch uses significant API quota"
+            }
+        }
+        
+        logger.info(f"Successfully processed comprehensive YouTube data for {request.youtube_channel_id}")
+        logger.info(f"Data summary - Channel: {summary['channel_name']}, Videos analyzed: {summary['videos_analyzed']}, Playlists: {summary['playlists_found']}")
+        
+        return response
+    except HTTPException as ex:
+        logger.error(f"HTTP error processing YouTube comprehensive data for {request.youtube_channel_id}: {ex.detail}")
+        raise ex
+    except Exception as e:
+        logger.error(f"Unexpected error processing YouTube comprehensive data for {request.youtube_channel_id}: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+    
+    
