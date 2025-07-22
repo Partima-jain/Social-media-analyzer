@@ -27,8 +27,14 @@ def brand_score(user: UserRequest):
         content_velocity = (instagram_data['posts'] + youtube_data['videos']) / 4
         platform_diversity = len(set(user.platforms))
 
+        # Combine Instagram and YouTube data for storage
+        combined_data = {
+            **instagram_data,
+            **youtube_data
+        }
+        
         now = datetime.utcnow()
-        store_snapshot(user.instagram_username, now, instagram_data)
+        store_snapshot(user.instagram_username, now, combined_data)
 
         progress = get_snapshot(user.instagram_username, weeks_ago=1)
         if progress:
