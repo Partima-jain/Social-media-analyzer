@@ -6,17 +6,17 @@ import logging
 import isodate
 from datetime import datetime
 
-logger = logging.getLogger(__name__)
+log = logging.getLogger(__name__)
 
 load_dotenv()
 
 YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
 
 def get_youtube_metrics(channel_id, video_limit=10):
-    logger.info(f"Starting YouTube data fetch for channel ID: {channel_id}")
+    log.info(f"Starting YouTube data fetch for channel ID: {channel_id}")
     
     if not YOUTUBE_API_KEY:
-        logger.error("YouTube API key not found or not set properly")
+        log.error("YouTube API key not found or not set properly")
         return {
             "videos": 0,
             "subscribers": 0,
@@ -29,14 +29,14 @@ def get_youtube_metrics(channel_id, video_limit=10):
     try:
         youtube = build('youtube', 'v3', developerKey=YOUTUBE_API_KEY)
         
-        logger.debug(f"Fetching channel data for: {channel_id}")
+        log.debug(f"Fetching channel data for: {channel_id}")
         channel_res = youtube.channels().list(
             id=channel_id,
             part='statistics,contentDetails'
         ).execute()
 
         if not channel_res.get('items'):
-            logger.error(f"No channel found with ID: {channel_id}")
+            log.error(f"No channel found with ID: {channel_id}")
             return {
                 "videos": 0,
                 "subscribers": 0,
@@ -52,11 +52,11 @@ def get_youtube_metrics(channel_id, video_limit=10):
         subscriber_count = int(channel_stats.get('subscriberCount', 0))
         video_count = int(channel_stats.get('videoCount', 0))
         
-        logger.info(f"Channel found - Subscribers: {subscriber_count:,}, Videos: {video_count}")
+        log.info(f"Channel found - Subscribers: {subscriber_count:,}, Videos: {video_count}")
         
         uploads_playlist_id = channel_info['contentDetails']['relatedPlaylists']['uploads']
 
-        logger.debug(f"Fetching recent videos from playlist: {uploads_playlist_id}")
+        log.debug(f"Fetching recent videos from playlist: {uploads_playlist_id}")
         playlist_items = youtube.playlistItems().list(
             playlistId=uploads_playlist_id,
             part='contentDetails',
@@ -64,7 +64,7 @@ def get_youtube_metrics(channel_id, video_limit=10):
         ).execute()
 
         if not playlist_items.get('items'):
-            logger.warning(f"No videos found in uploads playlist for channel: {channel_id}")
+            log.warning(f"No videos found in uploads playlist for channel: {channel_id}")
             return {
                 "videos": video_count,
                 "subscribers": subscriber_count,
@@ -75,7 +75,7 @@ def get_youtube_metrics(channel_id, video_limit=10):
             }
 
         video_ids = [item['contentDetails']['videoId'] for item in playlist_items['items']]
-        logger.debug(f"Analyzing {len(video_ids)} recent videos for channel: {channel_id}")
+        log.debug(f"Analyzing {len(video_ids)} recent videos for channel: {channel_id}")
 
         video_stats = youtube.videos().list(
             id=','.join(video_ids),
@@ -83,7 +83,7 @@ def get_youtube_metrics(channel_id, video_limit=10):
         ).execute()
         
         if not video_stats.get('items'):
-            logger.warning(f"No video statistics found for channel: {channel_id}")
+            log.warning(f"No video statistics found for channel: {channel_id}")
             return {
                 "videos": video_count,
                 "subscribers": subscriber_count,
@@ -103,7 +103,7 @@ def get_youtube_metrics(channel_id, video_limit=10):
             total_comments += int(stats.get('commentCount', 0))
             analyzed_videos += 1
             
-        logger.debug(f"Analyzed {analyzed_videos} videos with total views: {total_views:,}")
+        log.debug(f"Analyzed {analyzed_videos} videos with total views: {total_views:,}")
 
         avg_views = total_views // analyzed_videos if analyzed_videos else 0
         avg_likes = total_likes // analyzed_videos if analyzed_videos else 0
@@ -117,21 +117,21 @@ def get_youtube_metrics(channel_id, video_limit=10):
             "avg_comments": avg_comments
         }
         
-        logger.info(f"Successfully fetched YouTube metrics for {channel_id}: {result}")
+        log.info(f"Successfully fetched YouTube metrics for {channel_id}: {result}")
         return result
 
     except HttpError as e:
-        logger.error(f"YouTube API HTTP error for channel {channel_id}: {e}")
+        log.error(f"YouTube API HTTP error for channel {channel_id}: {e}")
         error_reason = "API error"
         if e.resp.status == 403:
             error_reason = "API quota exceeded or invalid API key"
-            logger.error("YouTube API quota exceeded or invalid API key")
+            log.error("YouTube API quota exceeded or invalid API key")
         elif e.resp.status == 404:
             error_reason = "Channel not found"
-            logger.error(f"Channel not found: {channel_id}")
+            log.error(f"Channel not found: {channel_id}")
         elif e.resp.status == 400:
             error_reason = "Invalid channel ID format"
-            logger.error(f"Invalid channel ID format: {channel_id}")
+            log.error(f"Invalid channel ID format: {channel_id}")
             
         return {
             "videos": 0,
@@ -143,7 +143,7 @@ def get_youtube_metrics(channel_id, video_limit=10):
         }
     
     except Exception as e:
-        logger.error(f"Unexpected error fetching YouTube metrics for {channel_id}: {e}")
+        log.error(f"Unexpected error fetching YouTube metrics for {channel_id}: {e}")
         return {
             "videos": 0,
             "subscribers": 0,
@@ -156,10 +156,10 @@ def get_youtube_metrics(channel_id, video_limit=10):
 
 def get_comprehensive_youtube_data(channel_id, video_limit=50, include_playlists=True):
     
-    logger.info(f"Starting comprehensive YouTube data fetch for channel ID: {channel_id}")
+    log.info(f"Starting comprehensive YouTube data fetch for channel ID: {channel_id}")
     
     if not YOUTUBE_API_KEY:
-        logger.error("YouTube API key not found or not set properly")
+        log.error("YouTube API key not found or not set properly")
         return {
             "error": "YouTube API key not found",
             "channel_data": {},
@@ -191,11 +191,11 @@ def get_comprehensive_youtube_data(channel_id, video_limit=50, include_playlists
             "playlist_data": playlist_data
         }
         
-        logger.info(f"Successfully fetched comprehensive YouTube data for {channel_id}")
+        log.info(f"Successfully fetched comprehensive YouTube data for {channel_id}")
         return result
         
     except HttpError as e:
-        logger.error(f"YouTube API HTTP error for channel {channel_id}: {e}")
+        log.error(f"YouTube API HTTP error for channel {channel_id}: {e}")
         error_reason = "API error"
         if e.resp.status == 403:
             error_reason = "API quota exceeded or invalid API key"
@@ -212,7 +212,7 @@ def get_comprehensive_youtube_data(channel_id, video_limit=50, include_playlists
         }
     
     except Exception as e:
-        logger.error(f"Unexpected error fetching comprehensive YouTube data for {channel_id}: {e}")
+        log.error(f"Unexpected error fetching comprehensive YouTube data for {channel_id}: {e}")
         return {
             "error": f"Unexpected error: {str(e)}",
             "channel_data": {},
@@ -224,7 +224,7 @@ def get_comprehensive_youtube_data(channel_id, video_limit=50, include_playlists
 def get_channel_comprehensive_data(youtube, channel_id):
 
     try:
-        logger.debug(f"Fetching comprehensive channel data for: {channel_id}")
+        log.debug(f"Fetching comprehensive channel data for: {channel_id}")
         
         channel_res = youtube.channels().list(
             id=channel_id,
@@ -232,7 +232,7 @@ def get_channel_comprehensive_data(youtube, channel_id):
         ).execute()
 
         if not channel_res.get('items'):
-            logger.error(f"No channel found with ID: {channel_id}")
+            log.error(f"No channel found with ID: {channel_id}")
             return {"error": "Channel not found"}
 
         channel_info = channel_res['items'][0]
@@ -252,18 +252,18 @@ def get_channel_comprehensive_data(youtube, channel_id):
             "banner_url": branding.get('image', {}).get('bannerExternalUrl', 'N/A')
         }
         
-        logger.info(f"Channel data fetched - Name: {channel_data['channel_name']}, Subscribers: {channel_data['subscriber_count']:,}")
+        log.info(f"Channel data fetched - Name: {channel_data['channel_name']}, Subscribers: {channel_data['subscriber_count']:,}")
         return channel_data
         
     except Exception as e:
-        logger.error(f"Error fetching channel data: {e}")
+        log.error(f"Error fetching channel data: {e}")
         return {"error": f"Channel data error: {str(e)}"}
 
 
 def get_videos_comprehensive_data(youtube, channel_id, video_limit):
     
     try:
-        logger.debug(f"Fetching comprehensive video data for channel: {channel_id}")
+        log.debug(f"Fetching comprehensive video data for channel: {channel_id}")
         
         channel_res = youtube.channels().list(
             id=channel_id,
@@ -282,7 +282,7 @@ def get_videos_comprehensive_data(youtube, channel_id, video_limit):
         ).execute()
         
         if not playlist_items.get('items'):
-            logger.warning(f"No videos found for channel: {channel_id}")
+            log.warning(f"No videos found for channel: {channel_id}")
             return []
         
         video_ids = [item['contentDetails']['videoId'] for item in playlist_items['items']]
@@ -332,17 +332,17 @@ def get_videos_comprehensive_data(youtube, channel_id, video_limit):
             
             video_data.append(video_info)
         
-        logger.info(f"Fetched data for {len(video_data)} videos")
+        log.info(f"Fetched data for {len(video_data)} videos")
         return video_data
         
     except Exception as e:
-        logger.error(f"Error fetching video data: {e}")
+        log.error(f"Error fetching video data: {e}")
         return []
 
 
 def get_playlists_comprehensive_data(youtube, channel_id):
     try:
-        logger.debug(f"Fetching comprehensive playlist data for channel: {channel_id}")
+        log.debug(f"Fetching comprehensive playlist data for channel: {channel_id}")
         
         playlists_res = youtube.playlists().list(
             channelId=channel_id,
@@ -369,11 +369,11 @@ def get_playlists_comprehensive_data(youtube, channel_id):
             
             playlist_data.append(playlist_info)
         
-        logger.info(f"Fetched data for {len(playlist_data)} playlists")
+        log.info(f"Fetched data for {len(playlist_data)} playlists")
         return playlist_data
         
     except Exception as e:
-        logger.error(f"Error fetching playlist data: {e}")
+        log.error(f"Error fetching playlist data: {e}")
         return []
 
 
@@ -398,7 +398,7 @@ def get_playlist_videos(youtube, playlist_id, max_videos=10):
         return videos
         
     except Exception as e:
-        logger.error(f"Error fetching playlist videos: {e}")
+        log.error(f"Error fetching playlist videos: {e}")
         return []
 
 
