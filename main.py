@@ -1,6 +1,6 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
-from score_calculator import calculate_brand_score
+from utils.score_calculator import calculate_brand_score
 from utils.instagram import get_instagram_metrics
 from utils.youtube import get_youtube_metrics, get_comprehensive_youtube_data
 from db.tracker import store_snapshot, get_snapshot

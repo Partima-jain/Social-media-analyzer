@@ -27,7 +27,12 @@ def fetch_instagram_metrics(username, post_limit=10):
         total_posts = profile.mediacount
         
         log.info(f"Profile loaded for {username} - Followers: {followers:,}, Posts: {total_posts}")
-        
+        instagram_default_data = {
+            "posts": 0,
+            "followers": 0,
+            "avg_likes": 0,
+            "avg_comments": 0
+        }
         post_count = 0
         total_likes = 0
         total_comments = 0
@@ -69,23 +74,13 @@ def fetch_instagram_metrics(username, post_limit=10):
         
     except instaloader.exceptions.ProfileNotExistsException:
         log.error(f"Instagram profile '{username}' not found")
-        return {
-            "posts": 0,
-            "followers": 0,
-            "avg_likes": 0,
-            "avg_comments": 0,
-            "error": "Profile not found"
-        }
+        return {**instagram_default_data, "error": "Profile not found"}
+       
         
     except instaloader.exceptions.PrivateProfileNotFollowedException:
         log.error(f"Instagram profile '{username}' is private and not followed")
-        return {
-            "posts": 0,
-            "followers": 0,
-            "avg_likes": 0,
-            "avg_comments": 0,
-            "error": "Profile is private"
-        }
+        return {**instagram_default_data, "error": "Profile is private"}
+
         
     except Exception as e:
         log.error(f"Unexpected error fetching Instagram data for {username}: {e}")

@@ -15,16 +15,17 @@ YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
 def get_youtube_metrics(channel_id, video_limit=10):
     log.info(f"Starting YouTube data fetch for channel ID: {channel_id}")
     
+    default_youtube_data = {
+        "videos": 0,
+        "subscribers": 0,
+        "avg_views": 0,
+        "avg_likes": 0,
+        "avg_comments": 0,
+        "error": None
+    }
     if not YOUTUBE_API_KEY:
         log.error("YouTube API key not found or not set properly")
-        return {
-            "videos": 0,
-            "subscribers": 0,
-            "avg_views": 0,
-            "avg_likes": 0,
-            "avg_comments": 0,
-            "error": "YouTube API key not found"
-        }
+        return {**default_youtube_data, "error": "YouTube API key not found"}
     
     try:
         youtube = build('youtube', 'v3', developerKey=YOUTUBE_API_KEY)
@@ -37,15 +38,8 @@ def get_youtube_metrics(channel_id, video_limit=10):
 
         if not channel_res.get('items'):
             log.error(f"No channel found with ID: {channel_id}")
-            return {
-                "videos": 0,
-                "subscribers": 0,
-                "avg_views": 0,
-                "avg_likes": 0,
-                "avg_comments": 0,
-                "error": "Channel not found"
-            }
-
+            return {**default_youtube_data, "error": "Channel key not found"}
+            
         channel_info = channel_res['items'][0]
         channel_stats = channel_info['statistics']
         
@@ -65,14 +59,8 @@ def get_youtube_metrics(channel_id, video_limit=10):
 
         if not playlist_items.get('items'):
             log.warning(f"No videos found in uploads playlist for channel: {channel_id}")
-            return {
-                "videos": video_count,
-                "subscribers": subscriber_count,
-                "avg_views": 0,
-                "avg_likes": 0,
-                "avg_comments": 0,
-                "error": "No videos found"
-            }
+            return {**default_youtube_data, "error": "No videos found"}
+            
 
         video_ids = [item['contentDetails']['videoId'] for item in playlist_items['items']]
         log.debug(f"Analyzing {len(video_ids)} recent videos for channel: {channel_id}")
@@ -84,15 +72,8 @@ def get_youtube_metrics(channel_id, video_limit=10):
         
         if not video_stats.get('items'):
             log.warning(f"No video statistics found for channel: {channel_id}")
-            return {
-                "videos": video_count,
-                "subscribers": subscriber_count,
-                "avg_views": 0,
-                "avg_likes": 0,
-                "avg_comments": 0,
-                "error": "No video statistics available"
-            }
-            
+            return {**default_youtube_data, "error": "No video statistics found"}
+
         total_views = total_likes = total_comments = 0
         analyzed_videos = 0
         
@@ -133,25 +114,12 @@ def get_youtube_metrics(channel_id, video_limit=10):
             error_reason = "Invalid channel ID format"
             log.error(f"Invalid channel ID format: {channel_id}")
             
-        return {
-            "videos": 0,
-            "subscribers": 0,
-            "avg_views": 0,
-            "avg_likes": 0,
-            "avg_comments": 0,
-            "error": error_reason
-        }
+        return {**default_youtube_data, "error": error_reason}
     
     except Exception as e:
         log.error(f"Unexpected error fetching YouTube metrics for {channel_id}: {e}")
-        return {
-            "videos": 0,
-            "subscribers": 0,
-            "avg_views": 0,
-            "avg_likes": 0,
-            "avg_comments": 0,
-            "error": f"Unexpected error: {str(e)}"
-        }
+        return {**default_youtube_data, "error": f"Unexpected error: {str(e)}"}
+        
 
 
 def get_comprehensive_youtube_data(channel_id, video_limit=50, include_playlists=True):

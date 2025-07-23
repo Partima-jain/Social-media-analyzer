@@ -1,5 +1,6 @@
-from sqlalchemy import Column, Integer, Float, String, DateTime
+from sqlalchemy import Column, Integer, Float, String, DateTime, Text
 from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.dialects.mysql import BIGINT, VARCHAR, DECIMAL, TIMESTAMP
 import datetime
 
 Base = declarative_base()
@@ -7,18 +8,18 @@ Base = declarative_base()
 class Snapshot(Base):
     __tablename__ = 'snapshots'
 
-    id = Column(Integer, primary_key=True)
-    username = Column(String, index=True)
-    timestamp = Column(DateTime, default=datetime.datetime.utcnow)
+    id = Column(BIGINT, primary_key=True, autoincrement=True)
+    username = Column(VARCHAR(255), index=True, nullable=False)
+    timestamp = Column(TIMESTAMP, default=datetime.datetime.utcnow, nullable=False)
 
-    followers = Column(Integer)
-    posts = Column(Integer)
-    avg_likes = Column(Float)
-    avg_comments = Column(Float)
+    followers = Column(BIGINT, nullable=True, default=0)
+    posts = Column(Integer, nullable=True, default=0)
+    avg_likes = Column(DECIMAL(10, 2), nullable=True, default=0.0)
+    avg_comments = Column(DECIMAL(10, 2), nullable=True, default=0.0)
 
-    videos = Column(Integer, nullable=True)
-    subscribers = Column(Integer, nullable=True)
-    avg_views = Column(Float, nullable=True)
+    videos = Column(Integer, nullable=True, default=0)
+    subscribers = Column(BIGINT, nullable=True, default=0)
+    avg_views = Column(DECIMAL(15, 2), nullable=True, default=0.0)
 
     def to_dict(self):
         return {
