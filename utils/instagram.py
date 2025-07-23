@@ -76,7 +76,6 @@ def fetch_instagram_metrics(username, post_limit=10):
         log.error(f"Instagram profile '{username}' not found")
         return {**instagram_default_data, "error": "Profile not found"}
        
-        
     except instaloader.exceptions.PrivateProfileNotFollowedException:
         log.error(f"Instagram profile '{username}' is private and not followed")
         return {**instagram_default_data, "error": "Profile is private"}
