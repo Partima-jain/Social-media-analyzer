@@ -28,7 +28,7 @@ class BrandScoreRequest(BaseModel):
 
 class YouTubeRequest(BaseModel):
     youtube_channel_id: str
-    video_limit: Optional[int] = None  # None means fetch all videos
+    video_limit: Optional[int] = None
     include_playlists: bool = True
     force_refresh: bool = False
 
