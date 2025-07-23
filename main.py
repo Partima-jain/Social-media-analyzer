@@ -1,9 +1,11 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
+from typing import Optional
 from utils.score_calculator import calculate_brand_score
 from utils.instagram import get_instagram_metrics
-from utils.youtube import get_youtube_metrics, get_comprehensive_youtube_data
+from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics
 from db.tracker import store_snapshot, get_snapshot
+from db.youtube_db import YouTubeDatabase
 from datetime import datetime
 import logging
 
@@ -26,8 +28,9 @@ class BrandScoreRequest(BaseModel):
 
 class YouTubeRequest(BaseModel):
     youtube_channel_id: str
-    video_limit: int = 50
+    video_limit: Optional[int] = None  # None means fetch all videos
     include_playlists: bool = True
+    force_refresh: bool = False
 
 def create_default_metrics(platform="instagram"):
     if platform == "instagram":
@@ -177,93 +180,169 @@ def calculate_brand_metrics(request: BrandScoreRequest):
 
 @app.post("/youtube-data")
 def fetch_youtube_data(request: YouTubeRequest):
-    log.info(f"Processing YouTube data request for channel: {request.youtube_channel_id}")
-    
     try:
         if not request.youtube_channel_id or not request.youtube_channel_id.strip():
-            log.error("Empty YouTube channel ID provided")
             raise HTTPException(status_code=400, detail="YouTube channel ID is required")
         
-        if request.video_limit < 1 or request.video_limit > 200:
-            log.warning(f"Invalid video limit: {request.video_limit}, using default 50")
-            request.video_limit = 50
+        video_limit = request.video_limit if request.video_limit is not None else 1000
         
-        log.info(f"Fetching YouTube data for channel: {request.youtube_channel_id}")
-        log.info(f"Parameters - Video limit: {request.video_limit}, Include playlists: {request.include_playlists}")
+        if video_limit < 1:
+            video_limit = 50
         
-        youtube_data = get_comprehensive_youtube_data(
+        existing_data = YouTubeDatabase.channel_data(request.youtube_channel_id)
+        
+        if not request.force_refresh and existing_data:
+            try:
+                data_timestamp = datetime.fromisoformat(existing_data.get('timestamp', ''))
+                time_difference = datetime.utcnow() - data_timestamp
+                
+                if time_difference.days < 7:
+                    channel_data = {
+                        'channel_name': existing_data.get('channel_name', ''),
+                        'subscriber_count': existing_data.get('subscriber_count', 0),
+                        'total_video_count': existing_data.get('total_video_count', 0),
+                        'total_view_count': existing_data.get('total_view_count', 0),
+                        'description': existing_data.get('description', ''),
+                        'country': existing_data.get('country', ''),
+                        'profile_picture_url': existing_data.get('profile_picture_url', ''),
+                        'banner_url': existing_data.get('banner_url', ''),
+                        'creation_date': existing_data.get('creation_date', '')
+                    }
+                    
+                    video_data = existing_data.get('videos', [])
+
+                    video_analytics = compute_video_analytics(video_data)
+            
+                    
+                    return {
+                        "success": True,
+                        "channel_id": request.youtube_channel_id,
+                        "summary": {
+                            "channel_name": channel_data.get('channel_name', 'N/A'),
+                            "total_subscribers": channel_data.get('subscriber_count', 0),
+                            "total_videos": channel_data.get('total_video_count', 0),
+                            "total_views": channel_data.get('total_view_count', 0),
+                            "videos_analyzed": len(video_data),
+                            "playlists_found": existing_data.get('playlists_found', 0)
+                        },
+                        "video_analytics": video_analytics,
+                        "channel_data": channel_data,
+                        "video_data": video_data[:video_limit],
+                        "playlist_data": [],
+                        "metadata": {
+                            "fetched_at": existing_data.get('timestamp', ''),
+                            "video_limit_used": min(len(video_data), video_limit),
+                            "playlists_included": request.include_playlists,
+                            "data_source": "database_cache",
+                            "cache_age_days": time_difference.days,
+                            "api_quota_used": "data from Database"
+                        },
+                        "database_storage": {
+                            "success": True,
+                            "analytics_id": existing_data.get('id'),
+                            "videos_stored": len(video_data),
+                            "video_table": existing_data.get('video_table', ''),
+                            "message": f"Using Data data from Database fetched : {time_difference.days} days ago"
+                        }
+                    }
+            except Exception:
+                pass
+            
+        youtube_data = get_youtube_data(
             channel_id=request.youtube_channel_id,
-            video_limit=request.video_limit,
+            video_limit=video_limit,
             include_playlists=request.include_playlists
         )
         
         if youtube_data.get('error'):
-            log.error(f"YouTube API error for channel {request.youtube_channel_id}: {youtube_data['error']}")
-            
             error_msg = youtube_data['error'].lower()
-            if "not found" in error_msg:
-                raise HTTPException(status_code=404, detail=f"YouTube channel not found: {request.youtube_channel_id}")
-            elif "quota exceeded" in error_msg:
-                raise HTTPException(status_code=429, detail="YouTube API quota exceeded. Please try again later.")
-            elif "invalid" in error_msg:
-                raise HTTPException(status_code=400, detail=f"Invalid YouTube channel ID format: {request.youtube_channel_id}")
-            else:
-                raise HTTPException(status_code=500, detail=f"YouTube API error: {youtube_data['error']}")
-        
+            raise HTTPException(status_code=404, detail=f"Error Occured: {error_msg}")
+            
         channel_data = youtube_data.get('channel_data', {})
         video_data = youtube_data.get('video_data', [])
         playlist_data = youtube_data.get('playlist_data', [])
         
-        summary = {
-            "channel_name": channel_data.get('channel_name', 'N/A'),
-            "total_subscribers": channel_data.get('subscriber_count', 0),
-            "total_videos": channel_data.get('total_video_count', 0),
-            "total_views": channel_data.get('total_view_count', 0),
-            "videos_analyzed": len(video_data),
-            "playlists_found": len(playlist_data)
-        }
-        
-        video_analytics = {}
-        if video_data:
-            total_video_views = sum(v.get('view_count', 0) for v in video_data)
-            total_video_likes = sum(v.get('like_count', 0) for v in video_data)
-            total_video_comments = sum(v.get('comment_count', 0) for v in video_data)
-            
-            video_analytics = {
-                "total_views_analyzed": total_video_views,
-                "total_likes_analyzed": total_video_likes,
-                "total_comments_analyzed": total_video_comments,
-                "average_views_per_video": total_video_views // len(video_data) if video_data else 0,
-                "average_likes_per_video": total_video_likes // len(video_data) if video_data else 0,
-                "average_comments_per_video": total_video_comments // len(video_data) if video_data else 0,
-                "engagement_rate": round((total_video_likes + total_video_comments) / max(total_video_views, 1) * 100, 2)
-            }
+        video_analytics = compute_video_analytics(video_data)
         
         response = {
             "success": True,
             "channel_id": request.youtube_channel_id,
-            "summary": summary,
+            "summary": {
+                "channel_name": channel_data.get('channel_name', 'N/A'),
+                "total_subscribers": channel_data.get('subscriber_count', 0),
+                "total_videos": channel_data.get('total_video_count', 0),
+                "total_views": channel_data.get('total_view_count', 0),
+                "videos_analyzed": len(video_data),
+                "playlists_found": len(playlist_data)
+            },
             "video_analytics": video_analytics,
             "channel_data": channel_data,
             "video_data": video_data,
             "playlist_data": playlist_data,
             "metadata": {
                 "fetched_at": datetime.utcnow().isoformat(),
-                "video_limit_used": request.video_limit,
+                "video_limit_used": video_limit,
                 "playlists_included": request.include_playlists,
                 "api_quota_used": "Comprehensive data fetch uses significant API quota"
             }
         }
         
-        log.info(f"Successfully processed YouTube data for {request.youtube_channel_id}")
-        log.info(f"Data summary - Channel: {summary['channel_name']}, Videos analyzed: {summary['videos_analyzed']}, Playlists: {summary['playlists_found']}")
+        try:
+            storage_result = YouTubeDatabase.insert_youtube_data(response)
+            if storage_result["success"]:
+                response["database_storage"] = {
+                    "success": True,
+                    "analytics_id": storage_result["analytics_id"],
+                    "videos_stored": storage_result["videos_stored"],
+                    "video_table": storage_result["video_table"],
+                    "message": f"Stored channel analytics and {storage_result['videos_stored']} videos"
+                }
+            else:
+                response["database_storage"] = {
+                    "success": False,
+                    "error": storage_result["error"],
+                    "message": "Failed to store data in database"
+                }
+        except Exception as db_error:
+            response["database_storage"] = {
+                "success": False,
+                "error": str(db_error),
+                "message": "Database storage failed"
+            }
         
         return response
         
-    except HTTPException:
-        raise
     except Exception as e:
-        log.error(f"Unexpected error processing YouTube data for {request.youtube_channel_id}: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
+
+@app.get("/youtube-analytics/{channel_id}")
+def get_channel_data(channel_id: str):
+    try:
+        analytics_data = YouTubeDatabase.channel_data(channel_id)
+        
+        if not analytics_data:
+            raise HTTPException(status_code=404, detail=f"No analytics found for channel: {channel_id}")
+        
+        return {
+            "success": True,
+            "channel_id": channel_id,
+            "data": analytics_data
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error retrieving analytics for {channel_id}: {e}")
+
+
+@app.get("/youtube-channels")
+def get_channels():
+    try:
+        channels = YouTubeDatabase.get_all_channels()
+        return {
+            "success": True,
+            "channel_count": len(channels),
+            "channels": channels
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error retrieving all channels: {e}")
     
     

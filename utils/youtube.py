@@ -122,7 +122,7 @@ def get_youtube_metrics(channel_id, video_limit=10):
         
 
 
-def get_comprehensive_youtube_data(channel_id, video_limit=50, include_playlists=True):
+def get_youtube_data(channel_id, video_limit=50, include_playlists=True):
     
     log.info(f"Starting comprehensive YouTube data fetch for channel ID: {channel_id}")
     
@@ -161,24 +161,6 @@ def get_comprehensive_youtube_data(channel_id, video_limit=50, include_playlists
         
         log.info(f"Successfully fetched comprehensive YouTube data for {channel_id}")
         return result
-        
-    except HttpError as e:
-        log.error(f"YouTube API HTTP error for channel {channel_id}: {e}")
-        error_reason = "API error"
-        if e.resp.status == 403:
-            error_reason = "API quota exceeded or invalid API key"
-        elif e.resp.status == 404:
-            error_reason = "Channel not found"
-        elif e.resp.status == 400:
-            error_reason = "Invalid channel ID format"
-            
-        return {
-            "error": error_reason,
-            "channel_data": {},
-            "video_data": [],
-            "playlist_data": []
-        }
-    
     except Exception as e:
         log.error(f"Unexpected error fetching comprehensive YouTube data for {channel_id}: {e}")
         return {
@@ -383,3 +365,21 @@ def format_duration(seconds):
     else:
         return f"{minutes}:{seconds:02d}"
         
+        
+def compute_video_analytics(video_data: list[dict]) -> dict:
+    total_views = total_likes = total_comments = 0
+    for video in video_data:
+        total_views += video.get('view_count', 0)
+        total_likes += video.get('like_count', 0)
+        total_comments += video.get('comment_count', 0)
+    
+    count = len(video_data) or 1
+    return {
+        "total_views": total_views,
+        "total_likes": total_likes,
+        "total_comments": total_comments,
+        "avg_views_per_video": total_views // count,
+        "avg_likes_per_video": total_likes // count,
+        "avg_comments_per_video": total_comments // count,
+        "engagement_rate": round((total_likes + total_comments) / max(total_views, 1) * 100, 2)
+    }
