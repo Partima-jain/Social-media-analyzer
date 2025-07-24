@@ -1,0 +1,319 @@
+from db.models import YouTubeData
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import text, inspect, Table, Column, MetaData
+from sqlalchemy.dialects.mysql import BIGINT, VARCHAR, DECIMAL, TIMESTAMP, TEXT, LONGTEXT
+from datetime import datetime
+from db import engine
+import logging
+import json
+
+log = logging.getLogger(__name__)
+SessionLocal = sessionmaker(bind=engine)
+
+class YouTubeDatabase:
+   
+    @staticmethod
+    def get_video_table_name(channel_id):
+        return f"videos_{channel_id.replace('-', '_').replace(' ', '_')}"
+    # Create video table for a specific channel
+    @staticmethod
+    def create_video_table(channel_id, db_engine):
+        try:
+            table_name = YouTubeDatabase.get_video_table_name(channel_id)
+            
+            inspector = inspect(db_engine)
+            existing_tables = inspector.get_table_names()
+            
+            if table_name not in existing_tables:
+                create_table_sql = f"""
+                CREATE TABLE {table_name} (
+                    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    video_id VARCHAR(255) NOT NULL,
+                    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    
+                    title VARCHAR(1000),
+                    description LONGTEXT,
+                    published_at TIMESTAMP,
+                    duration VARCHAR(50),
+                    
+                    view_count BIGINT DEFAULT 0,
+                    like_count BIGINT DEFAULT 0,
+                    comment_count BIGINT DEFAULT 0,
+                    
+                    thumbnail_url TEXT,
+                    video_url TEXT,
+                    category_id VARCHAR(50),
+                    tags LONGTEXT,
+                    language VARCHAR(10),
+                    
+                    INDEX idx_video_id (video_id),
+                    INDEX idx_view_count (view_count),
+                    INDEX idx_published (published_at)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                """
+                
+                with db_engine.connect() as conn:
+                    conn.execute(text(create_table_sql))
+                    conn.commit()
+                
+                log.info(f"Created video table: {table_name}")
+            
+            return True
+            
+        except Exception as e:
+            log.error(f"Error creating video table for {channel_id}: {e}")
+            return False
+    # Insert YouTube data into the database
+    @staticmethod
+    def insert_youtube_data(data):
+       
+        db = SessionLocal()
+        
+        try:
+            channel_id = data.get('channel_id')
+            summary = data.get('summary', {})
+            video_analytics = data.get('video_analytics', {})
+            channel_data = data.get('channel_data', {})
+            video_data_list = data.get('video_data', [])
+            
+            log.info(f"Storing complete YouTube data for channel: {channel_id}")
+            
+            creation_date = None
+            if channel_data.get('creation_date'):
+                try:
+                    creation_date = datetime.fromisoformat(channel_data['creation_date'].replace('Z', '+00:00'))
+                except:
+                    creation_date = None
+
+            existing_channel = db.query(YouTubeData).filter(YouTubeData.channel_id == channel_id).first()
+
+            if existing_channel:
+                log.info(f"Updating existing channel: {channel_id}")
+                channel_record = existing_channel
+            else:
+                log.info(f"Creating new channel record: {channel_id}")
+                channel_record = YouTubeData(channel_id=channel_id)
+
+            channel_record.channel_name = summary.get('channel_name', channel_data.get('channel_name', ''))
+            channel_record.description = channel_data.get('description', '')
+            if creation_date:
+                channel_record.creation_date = creation_date
+            channel_record.subscriber_count = summary.get('total_subscribers', 0)
+            channel_record.video_count = summary.get('total_videos', 0)
+            channel_record.total_view_count = summary.get('total_view_count', 0)
+            channel_record.country = channel_data.get('country', '')
+            channel_record.profile_picture_url = channel_data.get('profile_picture_url', '')
+            channel_record.banner_url = channel_data.get('banner_url', '')
+            
+            channel_record.videos_analyzed = summary.get('videos_analyzed', 0)
+            channel_record.playlists_found = summary.get('playlists_found', 0)
+            channel_record.total_views = video_analytics.get('total_views', 0)
+            channel_record.total_likes = video_analytics.get('total_likes', 0)
+            channel_record.total_comments = video_analytics.get('total_comments', 0)
+            channel_record.average_views = video_analytics.get('average_views', 0.0)
+            channel_record.average_likes = video_analytics.get('average_likes', 0.0)
+            channel_record.average_comments = video_analytics.get('average_comments', 0.0)
+            channel_record.engagement_rate = video_analytics.get('engagement_rate', 0.0)
+            
+            if not existing_channel:
+                db.add(channel_record)
+            
+            db.commit()
+            db.refresh(channel_record)
+            
+            table_created = YouTubeDatabase.create_video_table(channel_id, engine)
+            if not table_created:
+                return {
+                    "success": False,
+                    "error": "Failed to create video table",
+                    "channel_id": channel_id
+                }
+            
+            video_table_name = YouTubeDatabase.get_video_table_name(channel_id)
+            
+            try:
+                db.execute(text(f"DELETE FROM {video_table_name}"))
+                db.commit()
+            except Exception as e:
+                log.warning(f"Could not clear existing videos: {e}")
+            
+            videos_stored = 0
+            for video in video_data_list:
+                try:
+                    published_at = None
+                    if video.get('published_at'):
+                        try:
+                            published_at = datetime.fromisoformat(video['published_at'].replace('Z', '+00:00'))
+                        except:
+                            published_at = None
+                    
+                    insert_sql = f"""
+                    INSERT INTO {video_table_name} 
+                    (video_id, title, description, published_at, duration, view_count, 
+                     like_count, comment_count, thumbnail_url, category_id, tags, 
+                     video_url, language, timestamp)
+                    VALUES 
+                    (:video_id, :title, :description, :published_at, :duration, :view_count,
+                     :like_count, :comment_count, :thumbnail_url, :category_id, :tags,
+                     :video_url, :language, :timestamp)
+                    """
+                    
+                    db.execute(text(insert_sql), {
+                        'video_id': video.get('video_id', ''),
+                        'title': video.get('title', '')[:1000],
+                        'description': video.get('description', ''),
+                        'published_at': published_at,
+                        'duration': video.get('duration', ''),
+                        'view_count': video.get('view_count', 0),
+                        'like_count': video.get('like_count', 0),
+                        'comment_count': video.get('comment_count', 0),
+                        'thumbnail_url': video.get('thumbnail_url', ''),
+                        'category_id': video.get('category_id', ''),
+                        'tags': json.dumps(video.get('tags', [])) if video.get('tags') else None,
+                        'video_url': f"https://www.youtube.com/watch?v={video.get('video_id', '')}",
+                        'language': video.get('language', ''),
+                        'timestamp': datetime.utcnow()
+                    })
+                    
+                    videos_stored += 1
+                    
+                except Exception as e:
+                    log.warning(f"Failed to store video {video.get('video_id', 'unknown')}: {e}")
+                    continue
+            
+            db.commit()
+            
+            result = {
+                "success": True,
+                "channel_id": channel_id,
+                "channel_name": channel_record.channel_name,
+                "analytics_id": channel_record.id,
+                "videos_stored": videos_stored,
+                "video_table": video_table_name,
+                "timestamp": channel_record.timestamp.isoformat()
+            }
+            
+            log.info(f"Successfully stored YouTube data: {channel_id} -> {videos_stored} videos in {video_table_name}")
+            return result
+            
+        except Exception as e:
+            log.error(f"Error storing YouTube data: {e}")
+            db.rollback()
+            return {
+                "success": False,
+                "error": str(e),
+                "channel_id": data.get('channel_id', 'Unknown')
+            }
+        finally:
+            db.close()
+    
+    # Get channel analysis summary
+    @staticmethod
+    def channel_data(channel_id):
+       
+        db = SessionLocal()
+        
+        try:
+            channel = db.query(YouTubeData).filter(
+                YouTubeData.channel_id == channel_id
+            ).first()
+            
+            if not channel:
+                return None
+            
+            video_table_name = YouTubeDatabase.get_video_table_name(channel_id)
+            
+            videos = []
+            try:
+                inspector = inspect(engine)
+                if video_table_name in inspector.get_table_names():
+                    video_query = f"""
+                    SELECT id, video_id, title, published_at, duration, view_count, 
+                           like_count, comment_count, thumbnail_url, category_id, 
+                           tags, video_url, language, timestamp
+                    FROM {video_table_name}
+                    ORDER BY view_count DESC
+                    """
+                    
+                    video_results = db.execute(text(video_query)).fetchall()
+                    
+                    for row in video_results:
+                        videos.append({
+                            "id": row[0],
+                            "video_id": row[1],
+                            "title": row[2],
+                            "published_at": row[3].isoformat() if row[3] else None,
+                            "duration": row[4],
+                            "view_count": row[5],
+                            "like_count": row[6],
+                            "comment_count": row[7],
+                            "thumbnail_url": row[8],
+                            "category_id": row[9],
+                            "tags": row[10],
+                            "video_url": row[11],
+                            "language": row[12],
+                            "timestamp": row[13].isoformat() if row[13] else None
+                        })
+            
+            except Exception as e:
+                log.warning(f"Could not retrieve videos for {channel_id}: {e}")
+            
+            result = channel.to_dict()
+            result.update({
+                "videos": videos,
+                "video_count": len(videos),
+                "video_table": video_table_name
+            })
+            
+            log.info(f"Retrieved complete data for {channel_id}: {len(videos)} videos")
+            return result
+            
+        except Exception as e:
+            log.error(f"Error getting channel data for {channel_id}: {e}")
+            return None
+        finally:
+            db.close()
+
+       
+        db = SessionLocal()
+        
+        try:
+            channel = db.query(YouTubeData).filter(
+                YouTubeData.channel_id == channel_id
+            ).first()
+            
+            if not channel:
+                return None
+            
+            return channel.to_dict()
+            
+        except Exception as e:
+            log.error(f"Error getting analytics summary for {channel_id}: {e}")
+            return None
+        finally:
+            db.close()
+    # Get all channels in the database
+    @staticmethod
+    def get_all_channels():
+        
+        db = SessionLocal()
+        
+        try:
+            channels = db.query(YouTubeData).all()
+            
+            result = []
+            for channel in channels:
+                channel_data = channel.to_dict()
+                video_table = YouTubeDatabase.get_video_table_name(channel.channel_id)
+                channel_data["video_table"] = video_table
+                result.append(channel_data)
+            
+            log.info(f"Retrieved {len(result)} channels from database")
+            return result
+            
+        except Exception as e:
+            log.error(f"Error getting all channels: {e}")
+            return []
+        finally:
+            db.close()
+
