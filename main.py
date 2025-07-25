@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional
 from utils.score_calculator import calculate_brand_score
-from utils.instagram import get_instagram_metrics
+from utils.instagram import fetch_instagram_metrics
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics
 from db.tracker import store_snapshot, get_snapshot
 from db.youtube_db import YouTubeDatabase
@@ -69,8 +69,8 @@ def calculate_brand_metrics(request: BrandScoreRequest):
     
     try:
         log.info(f"Fetching Instagram data for: {request.instagram_username}")
-        instagram_data = get_instagram_metrics(request.instagram_username)
-        
+        instagram_data = fetch_instagram_metrics(request.instagram_username)
+
         if isinstance(instagram_data, str) or (isinstance(instagram_data, dict) and instagram_data.get('error')):
             log.warning(f"Instagram API error for {request.instagram_username}: {instagram_data}")
             instagram_data = create_default_metrics("instagram")
