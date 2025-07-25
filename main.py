@@ -198,6 +198,7 @@ async def forgot_password(email_data: ForgotPassword):
         return UserResponse(
             message="OTP sent successfully you can check your email",
             status=True,
+            otp=otp
         )
         
     except HTTPException:
