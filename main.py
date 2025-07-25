@@ -1,7 +1,12 @@
+from typing import Optional
 from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
 import shutil
+import requests
+import urllib.parse
+import secrets
+from fastapi.responses import RedirectResponse,HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from models.models import BrandScoreRequest, YouTubeRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse
@@ -15,6 +20,7 @@ from db.youtube_db import YouTubeDatabase
 from datetime import datetime
 import logging
 import time
+import os
 
 logging.basicConfig(
     level=logging.INFO,
@@ -26,7 +32,27 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-app = FastAPI(title="Brand Analytics API", description="Social media brand scoring system")
+from contextlib import asynccontextmanager
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup
+    try:
+        create_tables()  # Create user tables
+        log.info("Database tables initialized successfully")
+    except Exception as e:
+        log.error(f"Failed to initialize database tables: {e}")
+    
+    yield
+    
+    # Shutdown (if needed)
+    log.info("Application shutting down")
+
+app = FastAPI(
+    title="Brand Analytics API", 
+    description="Social media brand scoring system",
+    lifespan=lifespan
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -46,6 +72,13 @@ app.add_middleware(
 )
 
 security = HTTPBearer()
+
+CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
+CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET")
+REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI")
+SCOPE = "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/userinfo.email"
+AUTH_BASE = "https://accounts.google.com/o/oauth2/v2/auth"
+TOKEN_URL = "https://oauth2.googleapis.com/token"
 
 uploads_dir = Path("uploads")
 uploads_dir.mkdir(exist_ok=True)
@@ -345,6 +378,222 @@ async def upload_file(
             detail="Error uploading file"
         )
 
+@app.get("/connect-youtube")
+async def connect_youtube(user_id: int = Depends(get_current_user)):
+    try:
+        # Validate environment variables
+        if not all([CLIENT_ID, CLIENT_SECRET, REDIRECT_URI]):
+            log.error("Missing Google OAuth credentials")
+            raise HTTPException(
+                status_code=500, 
+                detail="OAuth configuration error"
+            )
+        
+        # Generate state parameter for CSRF protection
+        state = secrets.token_urlsafe(32)
+        
+        # Store state in session/database associated with user_id
+        # For now, we'll include user_id in state (in production, use proper session management)
+        encoded_state = f"{state}:{user_id}"
+        
+        query_params = {
+            "client_id": CLIENT_ID,
+            "redirect_uri": REDIRECT_URI,
+            "response_type": "code",
+            "scope": SCOPE,
+            "access_type": "offline",
+            "prompt": "consent",
+            "state": encoded_state  # CSRF protection
+        }
+        auth_url = f"{AUTH_BASE}?{urllib.parse.urlencode(query_params)}"
+        
+        log.info(f"Generating OAuth URL for user {user_id}")
+        return {"auth_url": auth_url, "success": True}
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.error(f"Error in connect_youtube: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to generate authorization URL"
+        )
+
+@app.get("/oauth2callback")
+async def oauth2callback(code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None):
+    try:
+        if error:
+            log.error(f"OAuth error: {error}")
+            return HTMLResponse(
+                f"<h1>Authorization Error</h1><p>Error: {error}</p>"
+                f"<p><a href='/connect-youtube'>Try again</a></p>",
+                status_code=400
+            )
+        
+        if not code:
+            log.error("No authorization code received")
+            return HTMLResponse(
+                "<h1>Authorization Error</h1><p>No authorization code received</p>"
+                "<p><a href='/connect-youtube'>Try again</a></p>",
+                status_code=400
+            )
+            
+        if not state:
+            log.error("No state parameter received - possible CSRF attack")
+            return HTMLResponse(
+                "<h1>Security Error</h1><p>Invalid request</p>",
+                status_code=400
+            )
+        
+        try:
+            state_token, user_id = state.split(":", 1)
+            user_id = int(user_id)
+        except ValueError:
+            log.error(f"Invalid state parameter: {state}")
+            return HTMLResponse(
+                "<h1>Security Error</h1><p>Invalid request state</p>",
+                status_code=400
+            )
+        
+        token_data = {
+            "code": code,
+            "client_id": CLIENT_ID,
+            "client_secret": CLIENT_SECRET,
+            "redirect_uri": REDIRECT_URI,
+            "grant_type": "authorization_code",
+        }
+        
+        token_response = requests.post(TOKEN_URL, data=token_data, timeout=30)
+        
+        if token_response.status_code != 200:
+            log.error(f"Token exchange failed: {token_response.status_code} - {token_response.text}")
+            return HTMLResponse(
+                "<h1>Authentication Error</h1><p>Failed to exchange authorization code</p>"
+                "<p><a href='/connect-youtube'>Try again</a></p>",
+                status_code=400
+            )
+            
+        tokens = token_response.json()
+        access_token = tokens.get("access_token")
+        refresh_token = tokens.get("refresh_token")
+        
+        if not access_token:
+            log.error("No access token received from Google")
+            return HTMLResponse(
+                "<h1>Authentication Error</h1><p>Invalid token response</p>",
+                status_code=400
+            )
+        headers = {"Authorization": f"Bearer {access_token}"}
+        yt_response = requests.get(
+            "https://www.googleapis.com/youtube/v3/channels?part=id,snippet&mine=true",
+            headers=headers,
+            timeout=30
+        )
+        
+        if yt_response.status_code != 200:
+            log.error(f"YouTube API error: {yt_response.status_code} - {yt_response.text}")
+            return HTMLResponse(
+                "<h1>YouTube API Error</h1><p>Failed to fetch channel information</p>"
+                f"<p>Status: {yt_response.status_code}</p>",
+                status_code=400
+            )
+        
+        yt_data = yt_response.json()
+        log.info(f"YouTube API response for user {user_id}: {yt_data}")
+
+        if not yt_data.get("items"):
+            return HTMLResponse(
+                "<h1>No YouTube Channel Found</h1>"
+                "<p>No YouTube channel associated with this Google account</p>"
+                "<p>Please make sure you have a YouTube channel and try again</p>"
+                "<p><a href='/connect-youtube'>Try again</a></p>",
+                status_code=404
+            )
+
+        channel = yt_data["items"][0]
+        channel_id = channel["id"]
+        channel_name = channel["snippet"]["title"]
+        
+        try:
+            storage_success = YouTubeDatabase.store_oauth_tokens(
+                user_id=user_id,
+                channel_id=channel_id,
+                channel_name=channel_name,
+                access_token=access_token,
+                refresh_token=refresh_token
+            )
+            
+            if storage_success:
+                log.info(f"Successfully connected YouTube channel {channel_id} for user {user_id}")
+            else:
+                log.error(f"Failed to store tokens for user {user_id}")
+                
+        except Exception as db_error:
+            log.error(f"Failed to store tokens for user {user_id}: {db_error}")
+
+        return HTMLResponse(f"""
+        <html>
+            <head><title>YouTube Connected Successfully</title></head>
+            <body>
+                <h1>YouTube Channel Connected!</h1>
+                <p><strong>Channel Name:</strong> {channel_name}</p>
+                <p><strong>Channel ID:</strong> {channel_id}</p>
+                <p><strong>User ID:</strong> {user_id}</p>
+                <p>You can now close this window and return to the application.</p>
+                <script>
+                    // Auto-close window after 3 seconds
+                    setTimeout(() => window.close(), 3000);
+                </script>
+            </body>
+        </html>
+        """)
+
+    except requests.exceptions.Timeout:
+        log.error("Request timeout during OAuth callback")
+        return HTMLResponse(
+            "<h1>Timeout Error</h1><p>Request timed out. Please try again.</p>",
+            status_code=408
+        )
+    except requests.exceptions.RequestException as e:
+        log.error(f"Network error during OAuth callback: {e}")
+        return HTMLResponse(
+            "<h1>Network Error</h1><p>Network error occurred. Please try again.</p>",
+            status_code=500
+        )
+    except Exception as e:
+        log.error(f"Unexpected error in oauth2callback: {e}")
+        return HTMLResponse(
+            "<h1>Server Error</h1><p>An unexpected error occurred. Please try again.</p>",
+            status_code=500
+        )
+
+
+@app.get("/youtube-status")
+async def get_youtube_status(user_id: int = Depends(get_current_user)):
+    try:
+        token_data = YouTubeDatabase.get_oauth_tokens(user_id)
+        
+        if token_data:
+            return {
+                "connected": True,
+                "channel_id": token_data.get("channel_id"),
+                "channel_name": token_data.get("channel_name"),
+                "connected_at": token_data.get("connected_at")
+            }
+        else:
+            return {
+                "connected": False,
+                "channel_id": None,
+                "channel_name": None,
+                "connected_at": None
+            }
+            
+    except Exception as e:
+        log.error(f"Error getting YouTube status for user {user_id}: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail="Internal server error"
+        )
 
 @app.post("/brand-score")
 def calculate_brand_metrics(request: BrandScoreRequest):

@@ -1,3 +1,4 @@
+from typing import Optional
 from db.models import YouTubeData
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy import text, inspect, Table, Column, MetaData
@@ -207,7 +208,6 @@ class YouTubeDatabase:
         finally:
             db.close()
     
-    # Get channel analysis summary
     @staticmethod
     def channel_data(channel_id):
        
@@ -292,7 +292,6 @@ class YouTubeDatabase:
             return None
         finally:
             db.close()
-    # Get all channels in the database
     @staticmethod
     def get_all_channels():
         
@@ -314,6 +313,81 @@ class YouTubeDatabase:
         except Exception as e:
             log.error(f"Error getting all channels: {e}")
             return []
+        finally:
+            db.close()
+
+    @staticmethod
+    def store_oauth_tokens(user_id: int, channel_id: str, channel_name: str, access_token: str, refresh_token: Optional[str] = None):
+        db = SessionLocal()
+        try:
+            channel_record = db.query(YouTubeData).filter(YouTubeData.channel_id == channel_id).first()
+            
+            if not channel_record:
+                channel_record = YouTubeData(
+                    channel_id=channel_id,
+                    channel_name=channel_name,
+                    user_id=user_id,
+                    access_token=access_token,
+                    refresh_token=refresh_token,
+                    is_connected=1,
+                    connected_at=datetime.utcnow()
+                )
+                db.add(channel_record)
+                log.info(f"Created new YouTube record with OAuth for channel: {channel_id}")
+            else:
+                # Update existing record with OAuth data
+                channel_record.user_id = user_id
+                channel_record.access_token = access_token
+                if refresh_token:
+                    channel_record.refresh_token = refresh_token
+                channel_record.is_connected = 1
+                channel_record.connected_at = datetime.utcnow()
+                if channel_name and not channel_record.channel_name:
+                    channel_record.channel_name = channel_name
+                log.info(f"Updated YouTube record with OAuth for channel: {channel_id}")
+            
+            db.commit()
+            log.info(f"OAuth tokens stored for user {user_id}, channel {channel_id}")
+            return True
+            
+        except Exception as e:
+            log.error(f"Error storing OAuth tokens for user {user_id}: {e}")
+            db.rollback()
+            return False
+        finally:
+            db.close()
+
+    @staticmethod
+    def get_oauth_tokens(user_id: int, channel_id: Optional[str] = None):
+        db = SessionLocal()
+        try:
+            if channel_id:
+                channel_record = db.query(YouTubeData).filter(
+                    YouTubeData.channel_id == channel_id,
+                    YouTubeData.user_id == user_id,
+                    YouTubeData.is_connected == 1
+                ).first()
+            else:
+                channel_record = db.query(YouTubeData).filter(
+                    YouTubeData.user_id == user_id,
+                    YouTubeData.is_connected == 1
+                ).order_by(YouTubeData.connected_at.desc()).first()
+            
+            if channel_record:
+                return {
+                    "channel_id": channel_record.channel_id,
+                    "channel_name": channel_record.channel_name,
+                    "access_token": channel_record.access_token,
+                    "refresh_token": channel_record.refresh_token,
+                    "token_expires_at": channel_record.token_expires_at,
+                    "connected_at": channel_record.connected_at
+                }
+            
+            return None
+            
+        except Exception as e:
+            log.error(f"Error getting OAuth tokens for user {user_id}: {e}")
+            return None
         finally:
             db.close()
 
