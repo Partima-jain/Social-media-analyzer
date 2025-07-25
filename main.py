@@ -1,4 +1,5 @@
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional
 from utils.score_calculator import calculate_brand_score
@@ -20,6 +21,18 @@ logging.basicConfig(
 log = logging.getLogger(__name__)
 
 app = FastAPI(title="Brand Analytics API", description="Social media brand scoring system")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "https://buildos-fe.perimattic.dev",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
+)
 
 class BrandScoreRequest(BaseModel):
     instagram_username: str
