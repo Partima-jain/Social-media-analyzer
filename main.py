@@ -381,7 +381,6 @@ async def upload_file(
 @app.get("/connect-youtube")
 async def connect_youtube(user_id: int = Depends(get_current_user)):
     try:
-        # Validate environment variables
         if not all([CLIENT_ID, CLIENT_SECRET, REDIRECT_URI]):
             log.error("Missing Google OAuth credentials")
             raise HTTPException(
@@ -389,11 +388,8 @@ async def connect_youtube(user_id: int = Depends(get_current_user)):
                 detail="OAuth configuration error"
             )
         
-        # Generate state parameter for CSRF protection
         state = secrets.token_urlsafe(32)
         
-        # Store state in session/database associated with user_id
-        # For now, we'll include user_id in state (in production, use proper session management)
         encoded_state = f"{state}:{user_id}"
         
         query_params = {
@@ -403,7 +399,7 @@ async def connect_youtube(user_id: int = Depends(get_current_user)):
             "scope": SCOPE,
             "access_type": "offline",
             "prompt": "consent",
-            "state": encoded_state  # CSRF protection
+            "state": encoded_state
         }
         auth_url = f"{AUTH_BASE}?{urllib.parse.urlencode(query_params)}"
         
