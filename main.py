@@ -604,7 +604,7 @@ async def analyze_brand(data: dict):
         log.info("Fetched Instagram and YouTube metrics")
 
         insta_engagement = ((insta_data["avg_likes"] + insta_data["avg_comments"]) / insta_data["followers"]) if insta_data["followers"] else 0
-        yt_engagement = ((yt_data["avg_likes"] + yt_data["avg_comments"]) / yt_data["avg_views"]) if yt_data["avg_views"] else 0
+        yt_engagement = ((yt_data["avg_likes"] + yt_data["avg_comments"]) / yt_data["subscribers"]) if yt_data["subscribers"] else 0
         engagement_rate = round((insta_engagement + yt_engagement) / 2, 4)
 
         posting_consistency = round(((insta_data["posts"] / 10) + (yt_data["videos"] / 10)) / 2, 2)
@@ -629,8 +629,8 @@ async def analyze_brand(data: dict):
         final_score = calculate_brand_score(score_input)
 
         return {
-            "score_breakdown": score_input,
-            "final_score": final_score,
+            "details": score_input,
+            "score": final_score,
             "instagram_metrics": insta_data,
             "youtube_metrics": yt_data
         }
