@@ -1,14 +1,20 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from typing import Optional
-from utils.score_calculator import calculate_brand_score
+from pathlib import Path
+import shutil
+from fastapi.staticfiles import StaticFiles
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from models.models import BrandScoreRequest, YouTubeRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse
+from utils.score_calculator import calculate_brand_score,create_default_metrics
 from utils.instagram import fetch_instagram_metrics
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics
 from db.tracker import store_snapshot, get_snapshot
+from utils.users import hash_password, verify_password, create_access_token, verify_token,generate_otp, validate_email, send_email_otp, create_response
+from db.users_db import execute_query, create_tables
 from db.youtube_db import YouTubeDatabase
 from datetime import datetime
 import logging
+import time
 
 logging.basicConfig(
     level=logging.INFO,
@@ -39,34 +45,305 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-class BrandScoreRequest(BaseModel):
-    instagram_username: str
-    youtube_channel_id: str
-    platforms: list[str]
+security = HTTPBearer()
 
-class YouTubeRequest(BaseModel):
-    youtube_channel_id: str
-    video_limit: Optional[int] = None
-    include_playlists: bool = True
-    force_refresh: bool = False
+uploads_dir = Path("uploads")
+uploads_dir.mkdir(exist_ok=True)
 
-def create_default_metrics(platform="instagram"):
-    if platform == "instagram":
+app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+
+async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    token = credentials.credentials
+    user_id = verify_token(token)
+    if user_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid token"
+        )
+    return user_id
+
+@app.post("/users/signup", response_model=UserResponse, status_code=201)
+async def signup(user_data: UserSignup):
+    try:
+        print('Received signup request:', {'email': user_data.email, 'name': user_data.name})
+        
+        existing_user = execute_query(
+            "SELECT * FROM users WHERE email = :email", 
+            {"email": user_data.email}
+        )
+        print(existing_user)
+        
+        if existing_user and len(existing_user) > 0:
+            raise HTTPException(
+                status_code=409,
+                detail="Email already exists"
+            )
+        
+        hashed_password = hash_password(user_data.password)
+        result = execute_query(
+            "INSERT INTO users (name, email, password) VALUES (:name, :email, :password)",
+            {"name": user_data.name, "email": user_data.email, "password": hashed_password}
+        )
+        
+        if not result or result.get('affected_rows', 0) == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="User not created"
+            )
+        
+        token = create_access_token(data={"userId": result.get('insert_id')})
+        
+        return UserResponse(
+            message="User created successfully",
+            userId=result.get('insert_id'),
+            status=True,
+            token=token
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error in signup: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail="Error creating user"
+        )
+
+@app.post("/users/login", response_model=UserResponse)
+async def login(user_data: UserLogin):
+    try:
+        users = execute_query(
+            "SELECT * FROM users WHERE email = :email", 
+            {"email": user_data.email}
+        )
+        
+        if not users:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid email or password"
+            )
+        
+        user = users[0]
+        
+        if not verify_password(user_data.password, user['password']):
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid email or password"
+            )
+        
+        token = create_access_token(data={"userId": user['id']})
+        
+        return UserResponse(
+            message="Login successful",
+            status=True,
+            userId=user['id'],
+            token=token
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error in login: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail="Internal server error"
+        )
+
+@app.post("/users/logout", response_model=UserResponse)
+async def logout():
+    try:
+        token = ''
+        users = []
+        return UserResponse(
+            message="Logout successful",
+            status=True,
+            token=token,
+            users=users
+        )
+    except Exception as e:
+        print(f"Error in logout: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail="Internal server error"
+        )
+
+@app.post("/users/forgotpassword", response_model=UserResponse)
+async def forgot_password(email_data: ForgotPassword):
+    try:
+        users = execute_query(
+            "SELECT * FROM users WHERE email = :email", 
+            {"email": email_data.email}
+        )
+        
+        if not users:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid email"
+            )
+        
+        otp = generate_otp()
+        
+        update_result = execute_query(
+            "UPDATE users SET otp = :otp WHERE email = :email",
+            {"otp": otp, "email": email_data.email}
+        )
+        
+        try:
+            email_sent = send_email_otp(email_data.email, otp)
+            if not email_sent:
+                log.warning(f"Failed to send email to {email_data.email}, but OTP generated")
+        except Exception as email_error:
+            log.error(f"Email sending failed for {email_data.email}: {email_error}")
+        
+        return UserResponse(
+            message="OTP sent successfully you can check your email",
+            status=True,
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.error(f"Error in forgot password for {email_data.email}: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail="Internal server error"
+        )
+
+@app.post("/users/social-login", response_model=UserResponse)
+async def social_login(social_data: SocialLogin):
+    try:
+        users = execute_query(
+            "SELECT * FROM users WHERE email = :email", 
+            {"email": social_data.email}
+        )
+        
+        if not users:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid email"
+            )
+        
+        user = users[0]
+        
+        token = create_access_token(data={"userId": user['id']})
+        
+        return UserResponse(
+            message="Social login successful",
+            status=True,
+            userId=user['id'],
+            token=token
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error in social login: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail="Internal server error"
+        )
+
+
+@app.post("/users/verify-otp", response_model=UserResponse)
+async def verify_otp(otp_data: VerifyOTP):
+    try:
+        users = execute_query(
+            "SELECT * FROM users WHERE email = :email AND otp = :otp",
+            {"email": otp_data.email, "otp": otp_data.otp}
+        )
+        
+        if not users:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid email or otp"
+            )
+        
+        return UserResponse(
+            message="OTP verified successfully",
+            status=True
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error in verify OTP: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail="Internal server error"
+        )
+
+@app.post("/api/users/change-password", response_model=UserResponse)
+async def change_password(password_data: ChangePassword):
+    try:
+        users = execute_query(
+            "SELECT * FROM users WHERE email = :email", 
+            {"email": password_data.email}
+        )
+        
+        if not users:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid email"
+            )
+        
+        hashed_password = hash_password(password_data.password)
+        
+        execute_query(
+            "UPDATE users SET password = :password WHERE email = :email",
+            {"password": hashed_password, "email": password_data.email}
+        )
+        
+        return UserResponse(
+            message="Password changed successfully",
+            status=True
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error in change password: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail="Internal server error"
+        )
+
+@app.post("/api/users/upload")
+async def upload_file(
+    file: UploadFile = File(...),
+    current_user: int = Depends(get_current_user)
+):
+    try:
+        if not file.filename:
+            raise HTTPException(status_code=400, detail="No file provided")
+        
+        if file.size and file.size > 10 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="File too large (max 10MB)")
+        
+        allowed_types = ['image/jpeg', 'image/png', 'image/gif', 'application/pdf', 'text/plain']
+        if file.content_type not in allowed_types:
+            raise HTTPException(status_code=400, detail="File type not allowed")
+        
+        timestamp = int(time.time())
+        filename = f"{file.filename.split('.')[0] if file.filename else 'file'}-{timestamp}-{file.filename or 'unknown'}"
+        file_path = uploads_dir / filename
+        
+        with open(file_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+        
         return {
-            "posts": 328,
-            "followers": 24839,
-            "avg_likes": 23934,
-            "avg_comments": 233,
-            "error": "Default data used"
+            "message": "File uploaded successfully",
+            "status": True,
+            "filename": filename,
+            "path": f"/uploads/{filename}"
         }
-    return {
-        "videos": 2445,
-        "subscribers": 325656,
-        "avg_views": 35464,
-        "avg_likes": 2345,
-        "avg_comments": 324,
-        "error": "Default data used"
-    }
+        
+    except Exception as e:
+        print(f"Error uploading file: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail="Error uploading file"
+        )
+
 
 @app.post("/brand-score")
 def calculate_brand_metrics(request: BrandScoreRequest):
@@ -113,8 +390,8 @@ def calculate_brand_metrics(request: BrandScoreRequest):
             engagement_rate = 2.0
             
         try:
-            posting_consistency = instagram_data['posts'] / 2
-            content_velocity = (instagram_data['posts'] + youtube_data['videos']) / 4
+            posting_consistency = min(instagram_data['posts'] / 30, 100)  # Normalize to max 100
+            content_velocity = min((instagram_data['posts'] + youtube_data['videos']) / 50, 100)  # Normalize to max 100
         except (KeyError, TypeError, ZeroDivisionError) as e:
             log.error(f"Error calculating consistency/velocity: {e}")
             posting_consistency = 30.0

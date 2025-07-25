@@ -2,6 +2,23 @@ import logging
 
 log = logging.getLogger(__name__)
 
+def create_default_metrics(platform="instagram"):
+    if platform == "instagram":
+        return {
+            "posts": 50,
+            "followers": 1000,
+            "avg_likes": 25,
+            "avg_comments": 3,
+            "error": "Default data used"
+        }
+    return {
+        "videos": 25,
+        "subscribers": 750,
+        "avg_views": 150,
+        "avg_likes": 8,
+        "avg_comments": 2,
+        "error": "Default data used"
+    }
 def calculate_brand_score(data):
     
     log.info("Calculating brand score")

@@ -1,0 +1,44 @@
+from pydantic import BaseModel, EmailStr
+from typing import Optional
+
+class UserSignup(BaseModel):
+    name: str
+    email: EmailStr
+    password: str
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+class ForgotPassword(BaseModel):
+    email: EmailStr
+
+class SocialLogin(BaseModel):
+    email: EmailStr
+
+class VerifyOTP(BaseModel):
+    email: EmailStr
+    otp: str
+
+class ChangePassword(BaseModel):
+    email: EmailStr
+    password: str
+
+class UserResponse(BaseModel):
+    message: str
+    status: bool
+    userId: Optional[int] = None
+    token: Optional[str] = None
+    otp: Optional[str] = None
+    users: Optional[list] = None
+    
+class BrandScoreRequest(BaseModel):
+    instagram_username: str
+    youtube_channel_id: str
+    platforms: list[str]
+
+class YouTubeRequest(BaseModel):
+    youtube_channel_id: str
+    video_limit: Optional[int] = None
+    include_playlists: bool = True
+    force_refresh: bool = False
