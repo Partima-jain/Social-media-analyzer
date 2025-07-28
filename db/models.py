@@ -40,6 +40,7 @@ class YouTubeData(Base):
     channel_id = Column(VARCHAR(255), nullable=False, index=True)
     timestamp = Column(TIMESTAMP, default=datetime.datetime.utcnow, nullable=False)
     
+    # Channel Information
     channel_name = Column(VARCHAR(500), nullable=True)
     description = Column(LONGTEXT, nullable=True)
     creation_date = Column(TIMESTAMP, nullable=True)
@@ -48,6 +49,13 @@ class YouTubeData(Base):
     total_view_count = Column(BIGINT, nullable=True, default=0)
     country = Column(VARCHAR(10), nullable=True)
     profile_picture_url = Column(TEXT, nullable=True)
+    
+    user_id = Column(TEXT, nullable=True, index=True)
+    access_token = Column(TEXT, nullable=True)
+    refresh_token = Column(TEXT, nullable=True)
+    token_expires_at = Column(TIMESTAMP, nullable=True)
+    is_connected = Column(Integer, default=0)
+    connected_at = Column(TIMESTAMP, nullable=True)
     banner_url = Column(TEXT, nullable=True)
     
     videos_analyzed = Column(Integer, nullable=True, default=0)

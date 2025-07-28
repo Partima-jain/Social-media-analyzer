@@ -2,8 +2,26 @@ import logging
 
 log = logging.getLogger(__name__)
 
-def calculate_brand_score(data):
+def create_default_metrics(platform="instagram"):
+    if platform == "instagram":
+        return {
+            "posts": 50,
+            "followers": 1000,
+            "avg_likes": 25,
+            "avg_comments": 3,
+            "error": "Default data used"
+        }
+    return {
+        "videos": 25,
+        "subscribers": 750,
+        "avg_views": 150,
+        "avg_likes": 8,
+        "avg_comments": 2,
+        "error": "Default data used"
+    }
     
+
+def calculate_brand_score(data):
     log.info("Calculating brand score")
     log.debug(f"Input data: {data}")
     
@@ -23,15 +41,10 @@ def calculate_brand_score(data):
             for key in missing_keys:
                 data[key] = 0
 
-        score = sum(data[key] * weights[key] for key in weights.keys())
-        final_score = round(score, 2)
-        
-        log.info(f"Calculated brand score: {final_score}")
-        log.debug(f"Score breakdown: {[(key, data[key], weights[key], data[key] * weights[key]) for key in weights.keys()]}")
-        return final_score
-        
+        score = sum(data[key] * weights[key] for key in weights)
+        return round(score, 2)
+    
     except Exception as e:
         log.error(f"Error calculating brand score: {e}")
         log.error(f"Input data was: {data}")
-        
         return 50.0
