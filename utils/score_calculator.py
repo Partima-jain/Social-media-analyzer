@@ -181,11 +181,11 @@ def get_posting_consistency(insta_data: dict, yt_data: dict, tier: str) -> float
     yt_weekly = yt_videos_count / 4.3
     
     tier_expectations = {
-        "nano": {"insta_min": 3, "insta_ideal": 5, "yt_min": 1, "yt_ideal": 3},
-        "micro": {"insta_min": 4, "insta_ideal": 7, "yt_min": 1, "yt_ideal": 3},
-        "mid": {"insta_min": 5, "insta_ideal": 8, "yt_min": 2, "yt_ideal": 4},
-        "macro": {"insta_min": 6, "insta_ideal": 10, "yt_min": 2, "yt_ideal": 4},
-        "mega": {"insta_min": 7, "insta_ideal": 14, "yt_min": 3, "yt_ideal": 5}
+        "nano": {"insta_min": 3, "insta_ideal": 5, "yt_min": 1, "yt_ideal": 2},
+        "micro": {"insta_min": 4, "insta_ideal": 7, "yt_min": 1, "yt_ideal": 2},
+        "mid": {"insta_min": 5, "insta_ideal": 8, "yt_min": 2, "yt_ideal": 3},
+        "macro": {"insta_min": 6, "insta_ideal": 10, "yt_min": 2, "yt_ideal": 3},
+        "mega": {"insta_min": 7, "insta_ideal": 14, "yt_min": 3, "yt_ideal": 4}
     }
     
     expectations = tier_expectations[tier]
@@ -219,33 +219,47 @@ def get_posting_consistency(insta_data: dict, yt_data: dict, tier: str) -> float
     else:
         return 1
     
-def get_follower_growth(insta_data: dict, yt_data: dict, tier: str) -> float:
-    
+def get_follower_growth(insta_data: dict, yt_data: dict, tier: str, username: Optional[str] = None) -> float:
+  
     insta_current = insta_data.get("followers", 0) if insta_data else 0
-    insta_previous = insta_data.get("followers_last_month", insta_current * 0.98) if insta_data else 0
-    
     yt_current = yt_data.get("subscribers", 0) if yt_data else 0
-    yt_previous = yt_data.get("subscribers_last_month", yt_current * 0.98) if yt_data else 0
+    
+    insta_previous = insta_current * 0.995
+    yt_previous = yt_current * 0.995
+    
+    if username:
+        try:
+            from db.tracker import get_snapshot
+            historical_data = get_snapshot(username, weeks_ago=1)
+            if historical_data:
+                insta_previous = historical_data.get("followers", insta_current * 0.995)
+                yt_previous = historical_data.get("subscribers", yt_current * 0.995)
+        except Exception as e:
+            logging.exception(f"Error fetching historical snapshot for {username}: {e}")
+    
+    if not username:
+        insta_previous = insta_data.get("followers_last_week", insta_current * 0.995) if insta_data else insta_current * 0.995
+        yt_previous = yt_data.get("subscribers_last_week", yt_current * 0.995) if yt_data else yt_current * 0.995
     
     total_current = insta_current + yt_current
     total_previous = insta_previous + yt_previous
     
     if total_previous <= 0:
-        return 50
+        return 1
     
     growth_rate = (total_current - total_previous) / total_previous
-    monthly_growth_percentage = growth_rate * 100
+    weekly_growth_percentage = growth_rate * 100
     
     suspicious_growth_threshold = {
-        "nano": 50,
-        "micro": 30,
-        "mid": 20,
-        "macro": 15,
-        "mega": 10
+        "nano": 15,
+        "micro": 10,
+        "mid": 7,
+        "macro": 5,
+        "mega": 3
     }
     
     engagement_to_growth_ratio = 1.0 
-    if monthly_growth_percentage > 0:
+    if weekly_growth_percentage > 0:
         new_followers = total_current - total_previous
         if new_followers > 0:
             total_engagement = (insta_data.get("avg_likes", 0) + insta_data.get("avg_comments", 0) + 
@@ -253,25 +267,26 @@ def get_follower_growth(insta_data: dict, yt_data: dict, tier: str) -> float:
             expected_engagement_from_new = new_followers * 0.02 
             engagement_to_growth_ratio = min(2.0, total_engagement / expected_engagement_from_new) if expected_engagement_from_new > 0 else 0.5
     
-    if monthly_growth_percentage > suspicious_growth_threshold[tier]:
+    if weekly_growth_percentage > suspicious_growth_threshold[tier]:
         base_score = 40
         penalty_multiplier = 0.7
-    elif 2 <= monthly_growth_percentage <= 8:
+    elif 0.5 <= weekly_growth_percentage <= 2:
         base_score = 80 + (engagement_to_growth_ratio - 1) * 20
-    elif 0.5 <= monthly_growth_percentage < 2:
-        base_score = 60 + (monthly_growth_percentage / 2) * 20
-    elif -2 <= monthly_growth_percentage < 0.5:
-        base_score = 40 + ((monthly_growth_percentage + 2) / 2.5) * 20
+    elif 0.1 <= weekly_growth_percentage < 0.5:
+        base_score = 60 + (weekly_growth_percentage / 0.5) * 20
+    elif -0.5 <= weekly_growth_percentage < 0.1:
+        base_score = 40 + ((weekly_growth_percentage + 0.5) / 0.6) * 20
     else:
-        base_score = max(20, 40 + monthly_growth_percentage * 2)
+        base_score = max(20, 40 + weekly_growth_percentage * 10)
         penalty_multiplier = 1.0
     
     final_score = base_score * engagement_to_growth_ratio
     
-    if monthly_growth_percentage > suspicious_growth_threshold[tier]:
+    if weekly_growth_percentage > suspicious_growth_threshold[tier]:
         final_score *= penalty_multiplier
     
     return min(100.0, max(20.0, final_score))
+
 
 def get_platform_diversity(insta_data: dict, yt_data: dict) -> float:
     
