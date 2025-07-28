@@ -83,7 +83,6 @@ def get_tier_weights(tier: str) -> Dict[str, float]:
     return weight_configs.get(tier, weight_configs["mid"])
 
 def get_engagement_rate(insta_data: dict, yt_data: dict, tier: str) -> float:
-    
     insta_engagement = 0
     yt_engagement = 0
     
@@ -93,7 +92,7 @@ def get_engagement_rate(insta_data: dict, yt_data: dict, tier: str) -> float:
         comments = insta_data.get("avg_comments", 0)
         
         basic_er = (likes + comments) / followers
-        
+        basic_er = min(basic_er, 0.1)
         like_to_comment_ratio = likes / comments if comments > 0 else 100
         
         suspicious_signals = 0
@@ -111,7 +110,7 @@ def get_engagement_rate(insta_data: dict, yt_data: dict, tier: str) -> float:
             penalty_multiplier = 0.6
         elif suspicious_signals == 1:
             penalty_multiplier = 0.8
-        
+
         insta_engagement = basic_er * penalty_multiplier
     
     if yt_data and yt_data.get("subscribers", 0) > 100:
@@ -127,18 +126,18 @@ def get_engagement_rate(insta_data: dict, yt_data: dict, tier: str) -> float:
     if insta_engagement > 0 and yt_engagement > 0:
         combined_engagement = (insta_engagement + yt_engagement) / 2
     elif insta_engagement > 0:
-        combined_engagement = insta_engagement * 0.9
+        combined_engagement = insta_engagement * 0.90
     elif yt_engagement > 0:
-        combined_engagement = yt_engagement * 0.9
+        combined_engagement = yt_engagement * 0.90
     else:
         combined_engagement = 0
     
     tier_benchmarks = {
-        "nano": {"excellent": 0.08, "good": 0.05, "average": 0.03, "poor": 0.01},
-        "micro": {"excellent": 0.06, "good": 0.04, "average": 0.025, "poor": 0.01},
-        "mid": {"excellent": 0.04, "good": 0.025, "average": 0.015, "poor": 0.008},
-        "macro": {"excellent": 0.03, "good": 0.02, "average": 0.012, "poor": 0.006},
-        "mega": {"excellent": 0.025, "good": 0.015, "average": 0.01, "poor": 0.005}
+        "nano": {"excellent": 0.8, "good": 0.5, "average": 0.3, "poor": 0.0},
+        "micro": {"excellent": 0.6, "good": 0.4, "average": 0.25, "poor": 0.1},
+        "mid": {"excellent": 0.4, "good": 0.25, "average": 0.15, "poor": 0.08},
+        "macro": {"excellent": 0.3, "good": 0.2, "average": 0.12, "poor": 0.06},
+        "mega": {"excellent": 0.25, "good": 0.15, "average": 0.1, "poor": 0.05}
     }
     
     benchmarks = tier_benchmarks[tier]
@@ -154,7 +153,9 @@ def get_engagement_rate(insta_data: dict, yt_data: dict, tier: str) -> float:
     else:
         score = max(10, (combined_engagement / benchmarks["poor"]) * 25)
     
-    return round(min(1, max(1.0, score)), 2)
+    return min(100.0, max(10.0, score))
+
+
 
 def get_posting_consistency(insta_data: dict, yt_data: dict, tier: str) -> float:
     
