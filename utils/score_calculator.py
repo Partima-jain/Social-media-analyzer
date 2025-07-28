@@ -158,19 +158,34 @@ def get_engagement_rate(insta_data: dict, yt_data: dict, tier: str) -> float:
 
 
 def get_posting_consistency(insta_data: dict, yt_data: dict, tier: str) -> float:
+    from datetime import datetime, timedelta
     
     insta_posts = insta_data.get("posts", 0) if insta_data else 0
-    yt_videos = yt_data.get("videos", 0) if yt_data else 0
-    
     insta_weekly = insta_posts / 4.3
-    yt_weekly = yt_videos / 4.3
+     
+    yt_videos_count = 0
+    if yt_data and yt_data.get("video_details"):
+        current_date = datetime.now()
+        thirty_days_ago = current_date - timedelta(days=30)
+        
+        for video in yt_data["video_details"]:
+            if "published_at" in video:
+                try:
+                    
+                    published_date = datetime.strptime(video["published_at"], "%Y-%m-%dT%H:%M:%SZ")
+                    if published_date >= thirty_days_ago:
+                        yt_videos_count += 1
+                except ValueError:
+                    continue
+    
+    yt_weekly = yt_videos_count / 4.3
     
     tier_expectations = {
-        "nano": {"insta_min": 2, "insta_ideal": 5, "yt_min": 0.5, "yt_ideal": 2},
-        "micro": {"insta_min": 3, "insta_ideal": 7, "yt_min": 0.5, "yt_ideal": 2},
-        "mid": {"insta_min": 4, "insta_ideal": 7, "yt_min": 1, "yt_ideal": 3},
-        "macro": {"insta_min": 5, "insta_ideal": 10, "yt_min": 1, "yt_ideal": 3},
-        "mega": {"insta_min": 7, "insta_ideal": 14, "yt_min": 2, "yt_ideal": 5}
+        "nano": {"insta_min": 3, "insta_ideal": 5, "yt_min": 1, "yt_ideal": 3},
+        "micro": {"insta_min": 4, "insta_ideal": 7, "yt_min": 1, "yt_ideal": 3},
+        "mid": {"insta_min": 5, "insta_ideal": 8, "yt_min": 2, "yt_ideal": 4},
+        "macro": {"insta_min": 6, "insta_ideal": 10, "yt_min": 2, "yt_ideal": 4},
+        "mega": {"insta_min": 7, "insta_ideal": 14, "yt_min": 3, "yt_ideal": 5}
     }
     
     expectations = tier_expectations[tier]
@@ -186,7 +201,7 @@ def get_posting_consistency(insta_data: dict, yt_data: dict, tier: str) -> float
             insta_score = (insta_weekly / expectations["insta_min"]) * 60
     
     yt_score = 0
-    if yt_videos > 0:
+    if yt_videos_count > 0:
         if yt_weekly >= expectations["yt_ideal"]:
             yt_score = 100
         elif yt_weekly >= expectations["yt_min"]:
