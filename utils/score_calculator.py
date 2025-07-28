@@ -342,14 +342,87 @@ def get_content_velocity(insta_data: dict, yt_data: dict, tier: str) -> float:
     return round(min(score, 100.0), 2)
 
 
-def get_weekly_progress(insta_data: dict, yt_data: dict) -> float:
-    insta_recent_activity = insta_data.get("posts", 0) if insta_data else 0
-    yt_recent_activity = yt_data.get("videos", 0) if yt_data else 0
+def get_weekly_progress(insta_data: dict, yt_data: dict, username: Optional[str] = None) -> float:
+    """
+    Calculate weekly progress based on follower growth and recent activity.
+    Compares current metrics with data from one week ago.
+    """
     
-    if insta_recent_activity > 0 or yt_recent_activity > 0:
-        return 60.0
-    else:
-        return 30.0
+    # Current follower counts
+    insta_current_followers = insta_data.get("followers", 0) if insta_data else 0
+    yt_current_subscribers = yt_data.get("subscribers", 0) if yt_data else 0
+    
+    # Current activity metrics
+    insta_current_posts = insta_data.get("posts", 0) if insta_data else 0
+    yt_current_videos = yt_data.get("videos", 0) if yt_data else 0
+    
+    # Initialize previous week data
+    insta_previous_followers = insta_current_followers
+    yt_previous_subscribers = yt_current_subscribers
+    insta_previous_posts = insta_current_posts
+    yt_previous_videos = yt_current_videos
+    
+    # Try to get historical data if username is provided
+    if username:
+        try:
+            from db.tracker import get_snapshot
+            historical_data = get_snapshot(username, weeks_ago=1)
+            if historical_data:
+                insta_previous_followers = historical_data.get("followers", insta_current_followers)
+                yt_previous_subscribers = historical_data.get("subscribers", yt_current_subscribers)
+                insta_previous_posts = historical_data.get("posts", insta_current_posts)
+                yt_previous_videos = historical_data.get("videos", yt_current_videos)
+        except Exception as e:
+            logging.exception(f"Error fetching weekly progress data for {username}: {e}")
+    
+    # Calculate follower growth percentages
+    total_current_followers = insta_current_followers + yt_current_subscribers
+    total_previous_followers = insta_previous_followers + yt_previous_subscribers
+    
+    follower_growth_score = 50.0  # Default score
+    if total_previous_followers > 0:
+        growth_rate = (total_current_followers - total_previous_followers) / total_previous_followers
+        weekly_growth_percentage = growth_rate * 100
+        
+        # Score based on growth rate
+        if weekly_growth_percentage >= 5:
+            follower_growth_score = 90.0  # Excellent growth
+        elif weekly_growth_percentage >= 2:
+            follower_growth_score = 80.0  # Good growth
+        elif weekly_growth_percentage >= 0.5:
+            follower_growth_score = 70.0  # Moderate growth
+        elif weekly_growth_percentage >= 0:
+            follower_growth_score = 60.0  # Stable
+        elif weekly_growth_percentage >= -2:
+            follower_growth_score = 40.0  # Small decline
+        else:
+            follower_growth_score = 20.0  # Significant decline
+    
+    # Calculate content activity score
+    new_insta_posts = max(0, insta_current_posts - insta_previous_posts)
+    new_yt_videos = max(0, yt_current_videos - yt_previous_videos)
+    
+    activity_score = 30.0  # Base score for no new content
+    if new_insta_posts > 0 or new_yt_videos > 0:
+        activity_score = 50.0  # Base score for any activity
+        
+        # Bonus for multiple posts/videos
+        if new_insta_posts >= 3:
+            activity_score += 20.0
+        elif new_insta_posts >= 1:
+            activity_score += 10.0
+            
+        if new_yt_videos >= 2:
+            activity_score += 25.0
+        elif new_yt_videos >= 1:
+            activity_score += 15.0
+        
+        activity_score = min(100.0, activity_score)
+    
+    # Combine follower growth (60%) and activity (40%) for final score
+    final_score = (follower_growth_score * 0.6) + (activity_score * 0.4)
+    
+    return round(min(100.0, max(10.0, final_score)), 1)
 
 
 def calculate_brand_score(data: dict, tier: str):

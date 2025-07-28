@@ -615,7 +615,7 @@ async def analyze_brand(data: dict):
         follower_growth = get_follower_growth(insta_data, yt_data, tier, instagram_username)
         platform_diversity = get_platform_diversity(insta_data, yt_data)
         content_velocity = get_content_velocity(insta_data, yt_data, tier)
-        weekly_progress = get_weekly_progress(insta_data, yt_data)
+        weekly_progress = get_weekly_progress(insta_data, yt_data, instagram_username)
         
         score_input = {
             "engagement_rate": round(engagement_rate, 2),
