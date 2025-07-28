@@ -274,24 +274,6 @@ class YouTubeDatabase:
         finally:
             db.close()
 
-       
-        db = SessionLocal()
-        
-        try:
-            channel = db.query(YouTubeData).filter(
-                YouTubeData.channel_id == channel_id
-            ).first()
-            
-            if not channel:
-                return None
-            
-            return channel.to_dict()
-            
-        except Exception as e:
-            log.error(f"Error getting analytics summary for {channel_id}: {e}")
-            return None
-        finally:
-            db.close()
     @staticmethod
     def get_all_channels():
         

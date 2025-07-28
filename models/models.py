@@ -42,3 +42,6 @@ class YouTubeRequest(BaseModel):
     video_limit: Optional[int] = None
     include_playlists: bool = True
     force_refresh: bool = False
+
+class YouTubeURLRequest(BaseModel):
+    youtube_url: str

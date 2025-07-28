@@ -10,10 +10,10 @@ import secrets
 from fastapi.responses import RedirectResponse,HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import BrandScoreRequest, YouTubeRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse
+from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse
 from utils.score_calculator import calculate_brand_score,create_default_metrics
 from utils.instagram import fetch_instagram_metrics
-from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics
+from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url
 from db.tracker import store_snapshot, get_snapshot
 from utils.users import hash_password, verify_password, create_access_token, verify_token,generate_otp, validate_email, send_email_otp, create_response
 from db.users_db import execute_query, create_tables
@@ -607,7 +607,7 @@ async def analyze_brand(data: dict):
         yt_engagement = math.log(1 + ((yt_data["avg_likes"] + yt_data["avg_comments"]) / yt_data["subscribers"])) if yt_data["subscribers"] else 0
         engagement_rate = round((insta_engagement + yt_engagement) / 2, 4)
 
-        posting_consistency = round(((insta_data["posts"] / 10) + (yt_data["videos"] / 10)) / 2, 2)
+        posting_consistency = round(((insta_data["posts"] / 30) + (yt_data["videos"] / 30)) / 2, 2)
 
         total_followers = insta_data.get("followers", 0) + yt_data.get("subscribers", 0)
         follower_growth = round(math.log(1 + total_followers / 10000), 4)
@@ -776,6 +776,37 @@ def fetch_youtube_data(request: YouTubeRequest):
         
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
+
+@app.post("/youtube-channel-id")
+def get_channel_id(request: YouTubeURLRequest):
+    try:
+        if not request.youtube_url or not request.youtube_url.strip():
+            raise HTTPException(
+                status_code=400,
+                detail="YouTube URL is required"
+            )
+        
+        channel_id = get_channel_id_from_url(request.youtube_url.strip())
+        
+        return {
+            "success": True,
+            "youtube_url": request.youtube_url,
+            "channel_id": channel_id,
+            "message": "Channel ID extracted successfully"
+        }
+        
+    except ValueError as e:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid YouTube URL: {str(e)}"
+        )
+    except Exception as e:
+        log.error(f"Error extracting channel ID from URL {request.youtube_url}: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Internal server error: {str(e)}"
+        )
 
 
 @app.get("/youtube-analytics/{channel_id}")
