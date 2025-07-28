@@ -310,37 +310,37 @@ def get_platform_diversity(insta_data: dict, yt_data: dict) -> float:
         return 60.0
     else:
         return 0.0
-
 def get_content_velocity(insta_data: dict, yt_data: dict, tier: str) -> float:
-    
     insta_posts = insta_data.get("posts", 0) if insta_data else 0
     yt_videos = yt_data.get("videos", 0) if yt_data else 0
-    
-    total_followers = (insta_data.get("followers", 0) if insta_data else 0) + (yt_data.get("subscribers", 0) if yt_data else 0)
-    
-    if total_followers == 0:
-        return 1.0          
 
-    content_ratio = ((insta_posts + yt_videos) / total_followers) * 1000
-    
+    insta_per_week = insta_posts / 12
+    yt_per_week = yt_videos / 12
+
     tier_expectations = {
-        "nano": {"min": 5, "ideal": 15},
-        "micro": {"min": 3, "ideal": 10},
-        "mid": {"min": 2, "ideal": 8},
-        "macro": {"min": 1.5, "ideal": 6},
-        "mega": {"min": 1, "ideal": 4}
+        "nano":  {"insta": 2.0, "yt": 0.8},
+        "micro": {"insta": 1.8, "yt": 0.6},
+        "mid":   {"insta": 1.5, "yt": 0.5},
+        "macro": {"insta": 1.2, "yt": 0.4},
+        "mega":  {"insta": 1.0, "yt": 0.3},
     }
-    
-    expectations = tier_expectations[tier]
-    
-    if content_ratio >= expectations["ideal"]:
-        score = 90 + min((content_ratio / expectations["ideal"] - 1) * 10, 10)
-    elif content_ratio >= expectations["min"]:
-        score = 60 + ((content_ratio - expectations["min"]) / (expectations["ideal"] - expectations["min"])) * 30
+
+    expectations = tier_expectations.get(tier, tier_expectations["micro"])
+
+    insta_score = min(insta_per_week / expectations["insta"], 1.5)
+    yt_score = min(yt_per_week / expectations["yt"], 1.5)
+
+    total_weighted_score = (insta_score * 1.2 + yt_score * 1.0) / (1.2 + 1.0)
+
+    if total_weighted_score >= 1.0:
+        score = 90 + min((total_weighted_score - 1.0) * 10, 10)
+    elif total_weighted_score >= 0.6:
+        score = 60 + ((total_weighted_score - 0.6) / (1.0 - 0.6)) * 30
     else:
-        score = max(20, (content_ratio / expectations["min"]) * 60)
-    
-    return min(100.0, score)
+        score = max(20, total_weighted_score / 0.6 * 60)
+
+    return round(min(score, 100.0), 2)
+
 
 def get_weekly_progress(insta_data: dict, yt_data: dict) -> float:
     insta_recent_activity = insta_data.get("posts", 0) if insta_data else 0
