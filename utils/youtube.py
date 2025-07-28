@@ -2,6 +2,8 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from dotenv import load_dotenv
 import os
+import re
+import requests
 import logging
 import isodate
 from datetime import datetime
@@ -361,3 +363,32 @@ def compute_video_analytics(video_data: list[dict]) -> dict:
         "avg_comments_per_video": total_comments // count,
         "engagement_rate": round((total_likes + total_comments) / max(total_views, 1) * 100, 2)
     }
+
+
+def get_channel_id_from_url(url: str) -> str:
+    channel_id_match = re.search(r'youtube\.com/channel/([a-zA-Z0-9_-]+)', url)
+    if channel_id_match:
+        return channel_id_match.group(1)
+
+    username_match = re.search(r'youtube\.com/(c/|user/|@)([a-zA-Z0-9_-]+)', url)
+    if username_match:
+        username = username_match.group(2)
+
+        search_url = f"https://www.googleapis.com/youtube/v3/search"
+        params = {
+            "part": "snippet",
+            "q": username,
+            "type": "channel",
+            "key": os.getenv("YOUTUBE_API_KEY"),
+            "maxResults": 1
+        }
+        response = requests.get(search_url, params=params)
+        data = response.json()
+
+        if data.get("items"):
+            return data["items"][0]["snippet"]["channelId"]
+        else:
+            raise ValueError("Channel not found using YouTube Data API.")
+
+    raise ValueError("Invalid or unsupported YouTube channel URL format.")
+
