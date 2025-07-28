@@ -11,7 +11,7 @@ from fastapi.responses import RedirectResponse,HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse
-from utils.score_calculator import calculate_brand_score,create_default_metrics
+from utils.score_calculator import calculate_brand_score,determine_influencer_tier,get_tier_weights,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url
 from db.tracker import store_snapshot, get_snapshot
@@ -37,16 +37,14 @@ from contextlib import asynccontextmanager
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup
     try:
-        create_tables()  # Create user tables
+        create_tables()
         log.info("Database tables initialized successfully")
     except Exception as e:
         log.error(f"Failed to initialize database tables: {e}")
     
     yield
     
-    # Shutdown (if needed)
     log.info("Application shutting down")
 
 app = FastAPI(
@@ -598,44 +596,48 @@ async def analyze_brand(data: dict):
         instagram_username = data.get("instagram_username")
         youtube_channel_id = data.get("youtube_channel_id")
         
-        insta_data = fetch_instagram_metrics(instagram_username)
-        yt_data = get_youtube_metrics(youtube_channel_id)
-        
+        insta_data = fetch_instagram_metrics(instagram_username) if instagram_username else create_default_metrics("instagram")
+        yt_data = get_youtube_metrics(youtube_channel_id) if youtube_channel_id else create_default_metrics("youtube")
+
         log.info("Fetched Instagram and YouTube metrics")
-
-        insta_engagement = math.log(1 + ((insta_data["avg_likes"] + insta_data["avg_comments"]) / insta_data["followers"])) if insta_data["followers"] else 0
-        yt_engagement = math.log(1 + ((yt_data["avg_likes"] + yt_data["avg_comments"]) / yt_data["subscribers"])) if yt_data["subscribers"] else 0
-        engagement_rate = round((insta_engagement + yt_engagement) / 2, 4)
-
-        posting_consistency = round(((insta_data["posts"] / 30) + (yt_data["videos"] / 30)) / 2, 2)
-
-        total_followers = insta_data.get("followers", 0) + yt_data.get("subscribers", 0)
-        follower_growth = round(math.log(1 + total_followers / 10000), 4)
         
-        platform_diversity = 1 if insta_data and yt_data else 0.5 if insta_data or yt_data else 0
-
-        content_velocity = round(((insta_data["posts"] + yt_data["videos"]) / max((insta_data["followers"] + yt_data["subscribers"]), 1)) * 1000, 2)
-
-        weekly_progress = 0.5
-
+        total_followers = 0
+        if insta_data:
+            total_followers += insta_data.get("followers", 0)
+        if yt_data:
+            total_followers += yt_data.get("subscribers", 0)
+        
+        tier = determine_influencer_tier(total_followers)
+        log.info(f"Determined tier: {tier} for {total_followers} total followers")
+        
+        engagement_rate = get_engagement_rate(insta_data, yt_data, tier)
+        posting_consistency = get_posting_consistency(insta_data, yt_data, tier)
+        follower_growth = get_follower_growth(insta_data, yt_data, tier, instagram_username)
+        platform_diversity = get_platform_diversity(insta_data, yt_data)
+        content_velocity = get_content_velocity(insta_data, yt_data, tier)
+        weekly_progress = get_weekly_progress(insta_data, yt_data, instagram_username)
+        
         score_input = {
-            "engagement_rate": engagement_rate,
-            "posting_consistency": posting_consistency,
-            "follower_growth": follower_growth,
-            "platform_diversity": platform_diversity,
-            "content_velocity": content_velocity,
-            "weekly_progress": weekly_progress,
+            "engagement_rate": round(engagement_rate, 2),
+            "posting_consistency": round(posting_consistency, 2),
+            "follower_growth": round(follower_growth, 2),
+            "platform_diversity": round(platform_diversity, 2),
+            "content_velocity": round(content_velocity, 2),
+            "weekly_progress": round(weekly_progress, 2),
+            "tier": tier,
+            "total_followers": total_followers
         }
-
-        final_score = calculate_brand_score(score_input)
-
+        
+        final_score = calculate_brand_score(score_input, tier)
+        
         return {
             "details": score_input,
             "score": final_score,
+            "tier": tier,
             "instagram_metrics": insta_data,
             "youtube_metrics": yt_data
         }
-
+        
     except Exception as e:
         log.exception("Error during brand analysis")
         raise HTTPException(status_code=500, detail=str(e))

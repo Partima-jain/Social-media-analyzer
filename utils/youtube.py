@@ -23,6 +23,7 @@ def get_youtube_metrics(channel_id, video_limit=10):
         "avg_views": 0,
         "avg_likes": 0,
         "avg_comments": 0,
+        "video_details": [],
         "error": None
     }
     if not YOUTUBE_API_KEY:
@@ -63,7 +64,7 @@ def get_youtube_metrics(channel_id, video_limit=10):
 
         video_stats = youtube.videos().list(
             id=','.join(video_ids),
-            part='statistics'
+            part='statistics,snippet'
         ).execute()
         
         if not video_stats.get('items'):
@@ -71,13 +72,30 @@ def get_youtube_metrics(channel_id, video_limit=10):
 
         total_views = total_likes = total_comments = 0
         analyzed_videos = 0
+        video_details = []
         
         for video in video_stats.get('items', []):
             stats = video.get('statistics', {})
-            total_views += int(stats.get('viewCount', 0))
-            total_likes += int(stats.get('likeCount', 0))
-            total_comments += int(stats.get('commentCount', 0))
+            snippet = video.get('snippet', {})
+            
+            view_count = int(stats.get('viewCount', 0))
+            like_count = int(stats.get('likeCount', 0))
+            comment_count = int(stats.get('commentCount', 0))
+            
+            total_views += view_count
+            total_likes += like_count
+            total_comments += comment_count
             analyzed_videos += 1
+            
+            # Store individual video data
+            video_details.append({
+                'video_id': video['id'],
+                'title': snippet.get('title', 'N/A'),
+                'published_at': snippet.get('publishedAt', ''),
+                'view_count': view_count,
+                'like_count': like_count,
+                'comment_count': comment_count
+            })
             
         avg_views = total_views // analyzed_videos if analyzed_videos else 0
         avg_likes = total_likes // analyzed_videos if analyzed_videos else 0
@@ -88,7 +106,8 @@ def get_youtube_metrics(channel_id, video_limit=10):
             "subscribers": subscriber_count,
             "avg_views": avg_views,
             "avg_likes": avg_likes,
-            "avg_comments": avg_comments
+            "avg_comments": avg_comments,
+            "video_details": video_details
         }
         log.info(f"Successfully fetched YouTube metrics for {channel_id}: {result}")
         return result
