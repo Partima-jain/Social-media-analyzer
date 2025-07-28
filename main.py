@@ -3,6 +3,7 @@ from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
 import shutil
+import math
 import requests
 import urllib.parse
 import secrets
@@ -276,7 +277,6 @@ async def social_login(social_data: SocialLogin):
             status_code=500,
             detail="Internal server error"
         )
-
 
 @app.post("/users/verify-otp", response_model=UserResponse)
 async def verify_otp(otp_data: VerifyOTP):
@@ -603,14 +603,15 @@ async def analyze_brand(data: dict):
         
         log.info("Fetched Instagram and YouTube metrics")
 
-        insta_engagement = ((insta_data["avg_likes"] + insta_data["avg_comments"]) / insta_data["followers"]) if insta_data["followers"] else 0
-        yt_engagement = ((yt_data["avg_likes"] + yt_data["avg_comments"]) / yt_data["subscribers"]) if yt_data["subscribers"] else 0
+        insta_engagement = math.log(1 + ((insta_data["avg_likes"] + insta_data["avg_comments"]) / insta_data["followers"])) if insta_data["followers"] else 0
+        yt_engagement = math.log(1 + ((yt_data["avg_likes"] + yt_data["avg_comments"]) / yt_data["subscribers"])) if yt_data["subscribers"] else 0
         engagement_rate = round((insta_engagement + yt_engagement) / 2, 4)
 
         posting_consistency = round(((insta_data["posts"] / 10) + (yt_data["videos"] / 10)) / 2, 2)
 
-        follower_growth = round((insta_data["followers"] + yt_data["subscribers"]) / 10000, 2)
-
+        total_followers = insta_data.get("followers", 0) + yt_data.get("subscribers", 0)
+        follower_growth = round(math.log(1 + total_followers / 10000), 4)
+        
         platform_diversity = 1 if insta_data and yt_data else 0.5 if insta_data or yt_data else 0
 
         content_velocity = round(((insta_data["posts"] + yt_data["videos"]) / max((insta_data["followers"] + yt_data["subscribers"]), 1)) * 1000, 2)
