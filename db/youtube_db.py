@@ -317,7 +317,6 @@ class YouTubeDatabase:
                 db.add(channel_record)
                 log.info(f"Created new YouTube record with OAuth for channel: {channel_id}")
             else:
-                # Update existing record with OAuth data
                 channel_record.user_id = user_id
                 channel_record.access_token = access_token
                 if refresh_token:

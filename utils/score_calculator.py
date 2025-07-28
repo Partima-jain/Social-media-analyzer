@@ -1,49 +1,359 @@
 import logging
+from fastapi import HTTPException
+from typing import Dict, Any, Optional
+from datetime import datetime, timedelta
+import math
 
 log = logging.getLogger(__name__)
 
 def create_default_metrics(platform="instagram"):
     if platform == "instagram":
         return {
-            "posts": 50,
-            "followers": 1000,
-            "avg_likes": 25,
-            "avg_comments": 3,
+            "posts": 0,
+            "followers": 0,
+            "avg_likes": 0,
+            "avg_comments": 0,
             "error": "Default data used"
         }
     return {
-        "videos": 25,
-        "subscribers": 750,
-        "avg_views": 150,
-        "avg_likes": 8,
-        "avg_comments": 2,
+        "videos": 0,
+        "subscribers": 0,
+        "avg_views": 0,
+        "avg_likes": 0,
+        "avg_comments": 0,
         "error": "Default data used"
     }
     
 
-def calculate_brand_score(data):
-    log.info("Calculating brand score")
+def determine_influencer_tier(total_followers: int) -> str:
+    if total_followers < 1000:
+        return "nano"
+    elif total_followers < 10000:
+        return "micro"
+    elif total_followers < 100000:
+        return "mid"
+    elif total_followers < 1000000:
+        return "macro"
+    else:
+        return "mega"
+
+def get_tier_weights(tier: str) -> Dict[str, float]:
+    weight_configs = {
+        "nano": {
+            'engagement_rate': 0.40,
+            'posting_consistency': 0.20,
+            'follower_growth': 0.25,
+            'platform_diversity': 0.05,
+            'content_velocity': 0.05,
+            'weekly_progress': 0.05
+        },
+        "micro": {
+            'engagement_rate': 0.35,
+            'posting_consistency': 0.15,
+            'follower_growth': 0.25,
+            'platform_diversity': 0.05,
+            'content_velocity': 0.15,
+            'weekly_progress': 0.05
+        },
+        "mid": {
+            'engagement_rate': 0.30,
+            'posting_consistency': 0.15,
+            'follower_growth': 0.20,
+            'platform_diversity': 0.05,
+            'content_velocity': 0.25,
+            'weekly_progress': 0.05
+        },
+        "macro": {
+            'engagement_rate': 0.25,
+            'posting_consistency': 0.20,
+            'follower_growth': 0.15,
+            'platform_diversity': 0.10,
+            'content_velocity': 0.25,
+            'weekly_progress': 0.05
+        },
+        "mega": {
+            'engagement_rate': 0.25,
+            'posting_consistency': 0.20,
+            'follower_growth': 0.10,
+            'platform_diversity': 0.15,
+            'content_velocity': 0.25,
+            'weekly_progress': 0.05
+        }
+    }
+    return weight_configs.get(tier, weight_configs["mid"])
+
+def get_engagement_rate(insta_data: dict, yt_data: dict, tier: str) -> float:
+    
+    insta_engagement = 0
+    yt_engagement = 0
+    
+    if insta_data and insta_data.get("followers", 0) > 0:
+        followers = insta_data["followers"]
+        likes = insta_data.get("avg_likes", 0)
+        comments = insta_data.get("avg_comments", 0)
+        
+        basic_er = (likes + comments) / followers
+        
+        like_to_comment_ratio = likes / comments if comments > 0 else 100
+        
+        suspicious_signals = 0
+        if basic_er > 0.15:
+            suspicious_signals += 2
+        if like_to_comment_ratio > 50:
+            suspicious_signals += 1
+        if like_to_comment_ratio < 5:
+            suspicious_signals += 1
+        
+        penalty_multiplier = 1.0
+        if suspicious_signals >= 3:
+            penalty_multiplier = 0.3
+        elif suspicious_signals == 2:
+            penalty_multiplier = 0.6
+        elif suspicious_signals == 1:
+            penalty_multiplier = 0.8
+        
+        insta_engagement = basic_er * penalty_multiplier
+    
+    if yt_data and yt_data.get("subscribers", 0) > 100:
+        avg_views = yt_data.get("avg_views", 0)
+        likes = yt_data.get("avg_likes", 0)
+        comments = yt_data.get("avg_comments", 0)
+        
+        if avg_views > 0:
+            yt_engagement = ((comments * 2) + (likes * 0.3)) / avg_views
+        else:
+            yt_engagement = 0
+    
+    if insta_engagement > 0 and yt_engagement > 0:
+        combined_engagement = (insta_engagement + yt_engagement) / 2
+    elif insta_engagement > 0:
+        combined_engagement = insta_engagement * 0.9
+    elif yt_engagement > 0:
+        combined_engagement = yt_engagement * 0.9
+    else:
+        combined_engagement = 0
+    
+    tier_benchmarks = {
+        "nano": {"excellent": 0.08, "good": 0.05, "average": 0.03, "poor": 0.01},
+        "micro": {"excellent": 0.06, "good": 0.04, "average": 0.025, "poor": 0.01},
+        "mid": {"excellent": 0.04, "good": 0.025, "average": 0.015, "poor": 0.008},
+        "macro": {"excellent": 0.03, "good": 0.02, "average": 0.012, "poor": 0.006},
+        "mega": {"excellent": 0.025, "good": 0.015, "average": 0.01, "poor": 0.005}
+    }
+    
+    benchmarks = tier_benchmarks[tier]
+    
+    if combined_engagement >= benchmarks["excellent"]:
+        score = min(90, 85 + (combined_engagement / benchmarks["excellent"] - 1) * 10)
+    elif combined_engagement >= benchmarks["good"]:
+        score = 60 + ((combined_engagement - benchmarks["good"]) / (benchmarks["excellent"] - benchmarks["good"])) * 20
+    elif combined_engagement >= benchmarks["average"]:
+        score = 40 + ((combined_engagement - benchmarks["average"]) / (benchmarks["good"] - benchmarks["average"])) * 20
+    elif combined_engagement >= benchmarks["poor"]:
+        score = 20 + ((combined_engagement - benchmarks["poor"]) / (benchmarks["average"] - benchmarks["poor"])) * 20
+    else:
+        score = max(10, (combined_engagement / benchmarks["poor"]) * 25)
+    
+    return round(min(1, max(1.0, score)), 2)
+
+def get_posting_consistency(insta_data: dict, yt_data: dict, tier: str) -> float:
+    
+    insta_posts = insta_data.get("posts", 0) if insta_data else 0
+    yt_videos = yt_data.get("videos", 0) if yt_data else 0
+    
+    insta_weekly = insta_posts / 4.3
+    yt_weekly = yt_videos / 4.3
+    
+    tier_expectations = {
+        "nano": {"insta_min": 2, "insta_ideal": 5, "yt_min": 0.5, "yt_ideal": 2},
+        "micro": {"insta_min": 3, "insta_ideal": 7, "yt_min": 0.5, "yt_ideal": 2},
+        "mid": {"insta_min": 4, "insta_ideal": 7, "yt_min": 1, "yt_ideal": 3},
+        "macro": {"insta_min": 5, "insta_ideal": 10, "yt_min": 1, "yt_ideal": 3},
+        "mega": {"insta_min": 7, "insta_ideal": 14, "yt_min": 2, "yt_ideal": 5}
+    }
+    
+    expectations = tier_expectations[tier]
+    
+    insta_score = 0
+    if insta_posts > 0:
+        if insta_weekly >= expectations["insta_ideal"]:
+            insta_score = 100
+        elif insta_weekly >= expectations["insta_min"]:
+            insta_score = 60 + ((insta_weekly - expectations["insta_min"]) / 
+                              (expectations["insta_ideal"] - expectations["insta_min"])) * 40
+        else:
+            insta_score = (insta_weekly / expectations["insta_min"]) * 60
+    
+    yt_score = 0
+    if yt_videos > 0:
+        if yt_weekly >= expectations["yt_ideal"]:
+            yt_score = 100
+        elif yt_weekly >= expectations["yt_min"]:
+            yt_score = 60 + ((yt_weekly - expectations["yt_min"]) / 
+                            (expectations["yt_ideal"] - expectations["yt_min"])) * 40
+        else:
+            yt_score = (yt_weekly / expectations["yt_min"]) * 60
+    
+    if insta_score > 0 and yt_score > 0:
+        return (insta_score + yt_score) / 2
+    elif insta_score > 0:
+        return insta_score * 0.8
+    elif yt_score > 0:
+        return yt_score * 0.8
+    else:
+        return 1
+    
+def get_follower_growth(insta_data: dict, yt_data: dict, tier: str) -> float:
+    
+    insta_current = insta_data.get("followers", 0) if insta_data else 0
+    insta_previous = insta_data.get("followers_last_month", insta_current * 0.98) if insta_data else 0
+    
+    yt_current = yt_data.get("subscribers", 0) if yt_data else 0
+    yt_previous = yt_data.get("subscribers_last_month", yt_current * 0.98) if yt_data else 0
+    
+    total_current = insta_current + yt_current
+    total_previous = insta_previous + yt_previous
+    
+    if total_previous <= 0:
+        return 50
+    
+    growth_rate = (total_current - total_previous) / total_previous
+    monthly_growth_percentage = growth_rate * 100
+    
+    suspicious_growth_threshold = {
+        "nano": 50,
+        "micro": 30,
+        "mid": 20,
+        "macro": 15,
+        "mega": 10
+    }
+    
+    engagement_to_growth_ratio = 1.0 
+    if monthly_growth_percentage > 0:
+        new_followers = total_current - total_previous
+        if new_followers > 0:
+            total_engagement = (insta_data.get("avg_likes", 0) + insta_data.get("avg_comments", 0) + 
+                              yt_data.get("avg_likes", 0) + yt_data.get("avg_comments", 0))
+            expected_engagement_from_new = new_followers * 0.02 
+            engagement_to_growth_ratio = min(2.0, total_engagement / expected_engagement_from_new) if expected_engagement_from_new > 0 else 0.5
+    
+    if monthly_growth_percentage > suspicious_growth_threshold[tier]:
+        base_score = 40
+        penalty_multiplier = 0.7
+    elif 2 <= monthly_growth_percentage <= 8:
+        base_score = 80 + (engagement_to_growth_ratio - 1) * 20
+    elif 0.5 <= monthly_growth_percentage < 2:
+        base_score = 60 + (monthly_growth_percentage / 2) * 20
+    elif -2 <= monthly_growth_percentage < 0.5:
+        base_score = 40 + ((monthly_growth_percentage + 2) / 2.5) * 20
+    else:
+        base_score = max(20, 40 + monthly_growth_percentage * 2)
+        penalty_multiplier = 1.0
+    
+    final_score = base_score * engagement_to_growth_ratio
+    
+    if monthly_growth_percentage > suspicious_growth_threshold[tier]:
+        final_score *= penalty_multiplier
+    
+    return min(100.0, max(20.0, final_score))
+
+def get_platform_diversity(insta_data: dict, yt_data: dict) -> float:
+    
+    has_instagram = bool(insta_data and insta_data.get("followers", 0) > 0)
+    has_youtube = bool(yt_data and yt_data.get("subscribers", 0) > 0)
+    
+    if has_instagram and has_youtube:
+        base_score = 85
+        
+        insta_followers = insta_data.get("followers", 0)
+        yt_subscribers = yt_data.get("subscribers", 0)
+        
+        total_followers = insta_followers + yt_subscribers
+        if total_followers > 0:
+            balance_ratio = min(insta_followers, yt_subscribers) / total_followers
+            if balance_ratio > 0.3:
+                base_score += 15 
+        
+        return min(100.0, base_score)
+    elif has_instagram or has_youtube:
+        return 60.0
+    else:
+        return 0.0
+
+def get_content_velocity(insta_data: dict, yt_data: dict, tier: str) -> float:
+    
+    insta_posts = insta_data.get("posts", 0) if insta_data else 0
+    yt_videos = yt_data.get("videos", 0) if yt_data else 0
+    
+    total_followers = (insta_data.get("followers", 0) if insta_data else 0) + (yt_data.get("subscribers", 0) if yt_data else 0)
+    
+    if total_followers == 0:
+        return 1.0          
+
+    content_ratio = ((insta_posts + yt_videos) / total_followers) * 1000
+    
+    tier_expectations = {
+        "nano": {"min": 5, "ideal": 15},
+        "micro": {"min": 3, "ideal": 10},
+        "mid": {"min": 2, "ideal": 8},
+        "macro": {"min": 1.5, "ideal": 6},
+        "mega": {"min": 1, "ideal": 4}
+    }
+    
+    expectations = tier_expectations[tier]
+    
+    if content_ratio >= expectations["ideal"]:
+        score = 90 + min((content_ratio / expectations["ideal"] - 1) * 10, 10)
+    elif content_ratio >= expectations["min"]:
+        score = 60 + ((content_ratio - expectations["min"]) / (expectations["ideal"] - expectations["min"])) * 30
+    else:
+        score = max(20, (content_ratio / expectations["min"]) * 60)
+    
+    return min(100.0, score)
+
+def get_weekly_progress(insta_data: dict, yt_data: dict) -> float:
+    insta_recent_activity = insta_data.get("posts", 0) if insta_data else 0
+    yt_recent_activity = yt_data.get("videos", 0) if yt_data else 0
+    
+    if insta_recent_activity > 0 or yt_recent_activity > 0:
+        return 60.0
+    else:
+        return 30.0
+
+
+def calculate_brand_score(data: dict, tier: str):
+    log.info(f"Calculating brand score for tier: {tier}")
     log.debug(f"Input data: {data}")
     
     try:
-        weights = {
-            'engagement_rate': 0.25,
-            'posting_consistency': 0.15,
-            'follower_growth': 0.2,
-            'platform_diversity': 0.1,
-            'content_velocity': 0.15,
-            'weekly_progress': 0.15
-        }
-
-        missing_keys = [key for key in weights.keys() if key not in data]
+        weights = get_tier_weights(tier)
+        
+        required_keys = ['engagement_rate', 'posting_consistency', 'follower_growth', 
+                        'platform_diversity', 'content_velocity', 'weekly_progress']
+        
+        missing_keys = [key for key in required_keys if key not in data]
         if missing_keys:
             log.warning(f"Missing keys in score data: {missing_keys}")
             for key in missing_keys:
-                data[key] = 0
-
-        score = sum(data[key] * weights[key] for key in weights)
-        return round(score, 2)
-    
+                data[key] = 50.0
+        
+        score = sum(data[key] * weights[key] for key in required_keys)
+        
+        tier_multipliers = {
+            "nano": 0.95,
+            "micro": 1.0,
+            "mid": 1.0,
+            "macro": 1.05,
+            "mega": 1.1
+        }
+        
+        final_score = score * tier_multipliers.get(tier, 1.0)
+        
+        final_score = max(0.0, min(100.0, final_score))
+        
+        log.info(f"Calculated final score: {final_score} for tier {tier}")
+        return round(final_score, 2)
+        
     except Exception as e:
         log.error(f"Error calculating brand score: {e}")
         log.error(f"Input data was: {data}")
