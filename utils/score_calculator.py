@@ -119,7 +119,7 @@ def get_engagement_rate(insta_data: dict, yt_data: dict, tier: str) -> float:
         comments = yt_data.get("avg_comments", 0)
         
         if avg_views > 0:
-            yt_engagement = ((comments * 2) + (likes * 0.3)) / avg_views
+            yt_engagement = ((comments) + (likes * 0.5)) / avg_views
         else:
             yt_engagement = 0
     
