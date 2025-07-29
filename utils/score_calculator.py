@@ -26,13 +26,13 @@ def create_default_metrics(platform="instagram"):
     
 
 def determine_influencer_tier(total_followers: int) -> str:
-    if total_followers < 1000:
+    if total_followers < 100000:
         return "nano"
-    elif total_followers < 10000:
-        return "micro"
-    elif total_followers < 100000:
-        return "mid"
     elif total_followers < 1000000:
+        return "micro"
+    elif total_followers < 10000000 :
+        return "mid"
+    elif total_followers < 20000000:
         return "macro"
     else:
         return "mega"
@@ -310,6 +310,7 @@ def get_platform_diversity(insta_data: dict, yt_data: dict) -> float:
         return 60.0
     else:
         return 0.0
+    
 def get_content_velocity(insta_data: dict, yt_data: dict, tier: str) -> float:
     insta_posts = insta_data.get("posts", 0) if insta_data else 0
     yt_videos = yt_data.get("videos", 0) if yt_data else 0
@@ -318,11 +319,11 @@ def get_content_velocity(insta_data: dict, yt_data: dict, tier: str) -> float:
     yt_per_week = yt_videos / 12
 
     tier_expectations = {
-        "nano":  {"insta": 2.0, "yt": 0.8},
-        "micro": {"insta": 1.8, "yt": 0.6},
-        "mid":   {"insta": 1.5, "yt": 0.5},
-        "macro": {"insta": 1.2, "yt": 0.4},
-        "mega":  {"insta": 1.0, "yt": 0.3},
+        "nano":  {"insta": 4.0, "yt": 1.8},
+        "micro": {"insta": 2.8, "yt": 1.6},
+        "mid":   {"insta": 2.5, "yt": 1.5},
+        "macro": {"insta": 2.2, "yt": 1.4},
+        "mega":  {"insta": 2.0, "yt": 1.3},
     }
 
     expectations = tier_expectations.get(tier, tier_expectations["micro"])
