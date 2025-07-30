@@ -10,16 +10,21 @@ import secrets
 from fastapi.responses import RedirectResponse,HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse
+from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,ContentSuggestions,GrowthSuggestion,PeakTime
 from utils.score_calculator import calculate_brand_score,determine_influencer_tier,get_tier_weights,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url
 from db.tracker import store_snapshot, get_snapshot
+from utils.suggestions import suggest_content,get_growth_suggestions
 from utils.users import hash_password, verify_password, create_access_token, verify_token,generate_otp, validate_email, send_email_otp, create_response
-from db.users_db import execute_query, create_tables
+from db.users_db import execute_query
+from utils.comment_analysis import analyze_channel
 from db.youtube_db import YouTubeDatabase
-from datetime import datetime
+from db.comments import get_comment_summary, upsert_comment_summary
+from datetime import datetime, timedelta
+from utils.peak_time import get_best_posting_times
 import logging
+from utils.hashtags import get_hashtag_recommendations
 import time
 import os
 
@@ -33,24 +38,10 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-from contextlib import asynccontextmanager
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    try:
-        create_tables()
-        log.info("Database tables initialized successfully")
-    except Exception as e:
-        log.error(f"Failed to initialize database tables: {e}")
-    
-    yield
-    
-    log.info("Application shutting down")
 
 app = FastAPI(
     title="Brand Analytics API", 
-    description="Social media brand scoring system",
-    lifespan=lifespan
+    description="Social media brand scoring system"
 )
 
 app.add_middleware(
@@ -94,52 +85,89 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
         )
     return user_id
 
+
+@app.post("/users/request-otp", response_model=UserResponse)
+async def request_otp(email_data: ForgotPassword):
+    try:
+        otp = generate_otp()
+        expires_at = datetime.utcnow() + timedelta(minutes=10)
+
+        execute_query(
+            """
+            INSERT INTO user_otps (email, otp, created_at, expires_at)
+            VALUES (:email, :otp, NOW(), :expires_at)
+            ON DUPLICATE KEY UPDATE otp=:otp, created_at=NOW(), expires_at=:expires_at
+            """,
+            {"email": email_data.email, "otp": otp, "expires_at": expires_at}
+        )
+
+        send_email_otp(email_data.email, otp)
+        return {"message": "OTP sent successfully", "status": True, "otp": otp}
+    except Exception as e:
+        print(f"Error sending OTP: {e}")
+        raise HTTPException(status_code=500, detail="Failed to send OTP")
+
 @app.post("/users/signup", response_model=UserResponse, status_code=201)
 async def signup(user_data: UserSignup):
     try:
-        print('Received signup request:', {'email': user_data.email, 'name': user_data.name})
-        
+        otp_record = execute_query(
+            "SELECT * FROM user_otps WHERE email = :email AND otp = :otp AND expires_at > NOW()",
+            {"email": user_data.email, "otp": user_data.otp}
+        )
+
+        if not otp_record:
+            raise HTTPException(status_code=400, detail="Invalid or expired OTP")
+
         existing_user = execute_query(
-            "SELECT * FROM users WHERE email = :email", 
+            "SELECT * FROM users WHERE email = :email",
             {"email": user_data.email}
         )
-        print(existing_user)
-        
-        if existing_user and len(existing_user) > 0:
-            raise HTTPException(
-                status_code=409,
-                detail="Email already exists"
-            )
-        
+
         hashed_password = hash_password(user_data.password)
-        result = execute_query(
-            "INSERT INTO users (name, email, password) VALUES (:name, :email, :password)",
-            {"name": user_data.name, "email": user_data.email, "password": hashed_password}
-        )
-        
-        if not result or result.get('affected_rows', 0) == 0:
-            raise HTTPException(
-                status_code=400,
-                detail="User not created"
+
+        if existing_user:
+            user = existing_user[0]
+            if user['is_verified'] == 0:
+                execute_query(
+                    "UPDATE users SET name=:name, password=:password, is_verified=1 WHERE email=:email",
+                    {"name": user_data.name, "password": hashed_password, "email": user_data.email}
+                )
+                user_id = user['id']
+            else:
+                if user['password']:
+                    raise HTTPException(status_code=409, detail="User already signed up")
+                else:
+                    execute_query(
+                        "UPDATE users SET password=:password WHERE email=:email",
+                        {"password": hashed_password, "email": user_data.email}
+                    )
+                    user_id = user['id']
+        else:
+            result = execute_query(
+                "INSERT INTO users (name, email, password, is_verified, created_at) VALUES (:name, :email, :password, 1, NOW())",
+                {"name": user_data.name, "email": user_data.email, "password": hashed_password}
             )
-        
-        token = create_access_token(data={"userId": result.get('insert_id')})
-        
+            user_id = result.get('insert_id')
+
+        execute_query(
+            "DELETE FROM user_otps WHERE email = :email",
+            {"email": user_data.email}
+        )
+
+        token = create_access_token(data={"userId": user_id})
+
         return UserResponse(
             message="User created successfully",
-            userId=result.get('insert_id'),
+            userId=user_id,
             status=True,
             token=token
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
         print(f"Error in signup: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail="Error creating user"
-        )
+        raise HTTPException(status_code=500, detail="Error creating user")
 
 @app.post("/users/login", response_model=UserResponse)
 async def login(user_data: UserLogin):
@@ -156,6 +184,9 @@ async def login(user_data: UserLogin):
             )
         
         user = users[0]
+        
+        if not user['is_verified']:
+            raise HTTPException(status_code=403, detail="User not verified or Exist , Please Signup")
         
         if not verify_password(user_data.password, user['password']):
             raise HTTPException(
@@ -507,6 +538,8 @@ async def oauth2callback(code: Optional[str] = None, state: Optional[str] = None
         channel = yt_data["items"][0]
         channel_id = channel["id"]
         channel_name = channel["snippet"]["title"]
+        expires_in = tokens.get("expires_in", 3600)
+        token_expires_at = datetime.utcnow() + timedelta(seconds=expires_in)
         
         try:
             storage_success = YouTubeDatabase.store_oauth_tokens(
@@ -514,7 +547,8 @@ async def oauth2callback(code: Optional[str] = None, state: Optional[str] = None
                 channel_id=channel_id,
                 channel_name=channel_name,
                 access_token=access_token,
-                refresh_token=refresh_token
+                refresh_token=refresh_token,
+                token_expires_at=token_expires_at
             )
             
             if storage_success:
@@ -571,14 +605,12 @@ async def get_youtube_status(user_id: int = Depends(get_current_user)):
             return {
                 "connected": True,
                 "channel_id": token_data.get("channel_id"),
-                "channel_name": token_data.get("channel_name"),
                 "connected_at": token_data.get("connected_at")
             }
         else:
             return {
                 "connected": False,
                 "channel_id": None,
-                "channel_name": None,
                 "connected_at": None
             }
             
@@ -591,10 +623,10 @@ async def get_youtube_status(user_id: int = Depends(get_current_user)):
 
 
 @app.post("/brand-score")
-async def analyze_brand(data: dict):
+async def analyze_brand(data: BrandScoreRequest):
     try:
-        instagram_username = data.get("instagram_username")
-        youtube_channel_id = data.get("youtube_channel_id")
+        instagram_username = data.instagram_username
+        youtube_channel_id = data.youtube_channel_id
         
         insta_data = fetch_instagram_metrics(instagram_username) if instagram_username else create_default_metrics("instagram")
         yt_data = get_youtube_metrics(youtube_channel_id) if youtube_channel_id else create_default_metrics("youtube")
@@ -660,7 +692,7 @@ def fetch_youtube_data(request: YouTubeRequest):
                 data_timestamp = datetime.fromisoformat(existing_data.get('timestamp', ''))
                 time_difference = datetime.utcnow() - data_timestamp
                 
-                if time_difference.days < 7:
+                if time_difference.days < 3:
                     channel_data = {
                         'channel_name': existing_data.get('channel_name', ''),
                         'subscriber_count': existing_data.get('subscriber_count', 0),
@@ -695,7 +727,7 @@ def fetch_youtube_data(request: YouTubeRequest):
                         "playlist_data": [],
                         "metadata": {
                             "fetched_at": existing_data.get('timestamp', ''),
-                            "video_limit_used": min(len(video_data), video_limit),
+                            "video_limit_used": len(video_data),
                             "playlists_included": request.include_playlists,
                             "data_source": "database_cache",
                             "cache_age_days": time_difference.days,
@@ -841,3 +873,83 @@ def get_channels():
         raise HTTPException(status_code=500, detail=f"Error retrieving all channels: {e}")
     
     
+@app.post("/comment-analyze")
+def analyze_comments(request: CommentAnalysisRequest):
+    try:
+        recent_result = get_comment_summary(request.channel_id)
+        if recent_result:
+            return {
+                "success": True,
+                "analysis": recent_result
+            }
+            
+        results = analyze_channel(request.channel_id) 
+        print(results)
+        upsert_comment_summary(request.channel_id, results)
+
+        return {
+            "success": True,
+            "analysis": results
+        }
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error during analysis: {e}")
+
+@app.post("/recommended-hashtags")
+def analyze_hashtags(request: HashtagRecommendations):
+    try:
+        channel_id = request.channel_id
+        title = request.title
+        result = get_hashtag_recommendations(channel_id,title)
+        
+        return {
+            "success": True,
+            "analysis": result
+        }
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
+
+@app.post("/suggest-content")
+def content_ideas(request: ContentSuggestions):
+    try:
+        followers = request.followers
+        domain = request.domain
+        result = suggest_content(followers,domain)
+        
+        return {
+            "success": True,
+            "analysis": result
+        } 
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
+
+@app.post("/growth-suggestions")
+def growth_suggestion(request: GrowthSuggestion):
+    try:
+        followers = request.followers
+        result = get_growth_suggestions(followers)
+        
+        return {
+            "success": True,
+            "analysis": result
+        } 
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
+
+@app.post("/peak-time")
+def peak_time(request:PeakTime):
+    try:
+        channel_id = request.channel_id
+        result = get_best_posting_times(channel_id)
+        
+        return {
+            "success": True,
+            "analysis": result
+        } 
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
+
+
+
+
