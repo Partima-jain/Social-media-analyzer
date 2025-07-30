@@ -1,17 +1,31 @@
-from sqlalchemy import Column, Integer, Float, String, DateTime, Text, ForeignKey
+from sqlalchemy import Column, Integer, Float, String, DateTime, Text, ForeignKey,text,Boolean
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.dialects.mysql import BIGINT, VARCHAR, DECIMAL, TIMESTAMP, TEXT, LONGTEXT
+from sqlalchemy.dialects.mysql import BIGINT, VARCHAR, DECIMAL, TIMESTAMP, TEXT, LONGTEXT, INTEGER
 from sqlalchemy.orm import relationship
 import datetime
-
+from datetime import datetime
 Base = declarative_base()
 
+class User(Base):
+    __tablename__ = 'users'
+
+    id = Column(INTEGER, primary_key=True, autoincrement=True)
+    name = Column(String(255))
+    email = Column(String(255), unique=True, nullable=False)
+    password = Column(String(255), nullable=False)
+    otp = Column(String(6), nullable=True, default=None)
+    is_verified = Column(Boolean, nullable=False, server_default=text('FALSE'))
+    created_at = Column(TIMESTAMP, server_default=text('CURRENT_TIMESTAMP'))
+    updated_at = Column(TIMESTAMP, server_default=text('CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP'))
+
+    youtube_credentials = relationship("YouTubeCredentials", back_populates="user")
+    
 class Snapshot(Base):
     __tablename__ = 'snapshots'
 
     id = Column(BIGINT, primary_key=True, autoincrement=True)
     username = Column(VARCHAR(255), index=True, nullable=False)
-    timestamp = Column(TIMESTAMP, default=datetime.datetime.utcnow, nullable=False)
+    timestamp = Column(TIMESTAMP, default=datetime.utcnow, nullable=False)
 
     followers = Column(BIGINT, nullable=True, default=0)
     posts = Column(Integer, nullable=True, default=0)
@@ -38,9 +52,9 @@ class YouTubeData(Base):
     
     id = Column(BIGINT, primary_key=True, autoincrement=True)
     channel_id = Column(VARCHAR(255), nullable=False, index=True)
-    timestamp = Column(TIMESTAMP, default=datetime.datetime.utcnow, nullable=False)
+    timestamp = Column(TIMESTAMP, default=datetime.utcnow, nullable=False)
     
-    # Channel Information
+    # Channel Info
     channel_name = Column(VARCHAR(500), nullable=True)
     description = Column(LONGTEXT, nullable=True)
     creation_date = Column(TIMESTAMP, nullable=True)
@@ -50,17 +64,9 @@ class YouTubeData(Base):
     country = Column(VARCHAR(10), nullable=True)
     profile_picture_url = Column(TEXT, nullable=True)
     
-    user_id = Column(TEXT, nullable=True, index=True)
-    access_token = Column(TEXT, nullable=True)
-    refresh_token = Column(TEXT, nullable=True)
-    token_expires_at = Column(TIMESTAMP, nullable=True)
-    is_connected = Column(Integer, default=0)
-    connected_at = Column(TIMESTAMP, nullable=True)
-    banner_url = Column(TEXT, nullable=True)
-    
     videos_analyzed = Column(Integer, nullable=True, default=0)
     playlists_found = Column(Integer, nullable=True, default=0)
-    
+
     total_views = Column(BIGINT, nullable=True, default=0)
     total_likes = Column(BIGINT, nullable=True, default=0)
     total_comments = Column(BIGINT, nullable=True, default=0)
@@ -68,12 +74,10 @@ class YouTubeData(Base):
     average_likes = Column(DECIMAL(10, 2), nullable=True, default=0.0)
     average_comments = Column(DECIMAL(10, 2), nullable=True, default=0.0)
     engagement_rate = Column(DECIMAL(5, 2), nullable=True, default=0.0)
-    
+
+   
     def to_dict(self):
-        timestamp_str = None
-        if hasattr(self, 'timestamp') and self.timestamp is not None:
-            timestamp_str = self.timestamp.isoformat()
-            
+        timestamp_str = self.timestamp.isoformat() if self.timestamp else None
         return {
             "id": self.id,
             "channel_id": self.channel_id,
@@ -89,6 +93,36 @@ class YouTubeData(Base):
             "engagement_rate": self.engagement_rate
         }
 
+class YouTubeCredentials(Base):
+    __tablename__ = 'youtube_credentials'
+    
+    id = Column(BIGINT, primary_key=True, autoincrement=True)
+    channel_id = Column(VARCHAR(255), nullable=False)
+    user_id = Column(INTEGER, ForeignKey('users.id'), nullable=False)
+    access_token = Column(TEXT, nullable=True)
+    refresh_token = Column(TEXT, nullable=True)
+    token_expires_at = Column(TIMESTAMP, nullable=True)
+    is_connected = Column(Boolean, default=False)
+    connected_at = Column(TIMESTAMP, nullable=True)
+    banner_url = Column(TEXT, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+
+    user = relationship("User", back_populates="youtube_credentials")
+
+    def to_dict(self):
+        return {
+            "channel_id": self.channel_id,
+            "user_id": self.user_id,
+            "is_connected": self.is_connected,
+            "access_token": self.access_token,
+            "refresh_token": self.refresh_token,
+            "token_expires_at": self.token_expires_at.isoformat() if self.token_expires_at else None,
+            "connected_at": self.connected_at.isoformat() if self.connected_at else None,
+            "banner_url": self.banner_url,
+        }
+
 def create_channel_video_table(channel_id):
    
     from sqlalchemy import Table, MetaData
@@ -100,7 +134,7 @@ def create_channel_video_table(channel_id):
         Base.metadata,
         Column('id', BIGINT, primary_key=True, autoincrement=True),
         Column('video_id', VARCHAR(255), nullable=False, index=True),
-        Column('timestamp', TIMESTAMP, default=datetime.datetime.utcnow, nullable=False),
+        Column('timestamp', TIMESTAMP, default=datetime.utcnow, nullable=False),
         
         Column('title', VARCHAR(1000), nullable=True),
         Column('description', LONGTEXT, nullable=True),
@@ -149,3 +183,20 @@ class DynamicVideoModel:
             log.error(f"Error creating table for channel {channel_id}: {e}")
             return False
         
+class CommentAnalysisSummary(Base):
+    __tablename__ = 'comment_summary'
+
+    channel_id = Column(String, primary_key=True, index=True)
+    total_videos = Column(Integer)
+    videos_analyzed = Column(Integer)
+    total_comments_analyzed = Column(Integer)
+
+    total_comments = Column(Integer)
+    positive_comments = Column(Integer)
+    positive_percentage = Column(Float)
+    negative_comments = Column(Integer)
+    negative_percentage = Column(Float)
+    neutral_comments = Column(Integer)
+    neutral_percentage = Column(Float)
+
+    updated_at = Column(DateTime, default=datetime.utcnow)

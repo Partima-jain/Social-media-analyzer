@@ -5,6 +5,7 @@ class UserSignup(BaseModel):
     name: str
     email: EmailStr
     password: str
+    otp: str
 
 class UserLogin(BaseModel):
     email: EmailStr
@@ -45,3 +46,20 @@ class YouTubeRequest(BaseModel):
 
 class YouTubeURLRequest(BaseModel):
     youtube_url: str
+    
+class CommentAnalysisRequest(BaseModel):
+    channel_id:str
+    
+class HashtagRecommendations(BaseModel):
+    channel_id:str
+    title:str    
+    
+class ContentSuggestions(BaseModel):
+    followers:str
+    domain:str
+    
+class GrowthSuggestion(BaseModel):
+    followers:str
+    
+class PeakTime(BaseModel):
+    channel_id:str

@@ -1,9 +1,10 @@
 from typing import Optional
-from db.models import YouTubeData
+from db.models import YouTubeData, YouTubeCredentials
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy import text, inspect, Table, Column, MetaData
 from sqlalchemy.dialects.mysql import BIGINT, VARCHAR, DECIMAL, TIMESTAMP, TEXT, LONGTEXT
 from datetime import datetime
+from datetime import datetime, timezone
 from db import engine
 import logging
 import json
@@ -64,7 +65,6 @@ class YouTubeDatabase:
         except Exception as e:
             log.error(f"Error creating video table for {channel_id}: {e}")
             return False
-    # Insert YouTube data into the database
     @staticmethod
     def insert_youtube_data(data):
        
@@ -88,12 +88,8 @@ class YouTubeDatabase:
 
             existing_channel = db.query(YouTubeData).filter(YouTubeData.channel_id == channel_id).first()
 
-            if existing_channel:
-                log.info(f"Updating existing channel: {channel_id}")
-                channel_record = existing_channel
-            else:
-                log.info(f"Creating new channel record: {channel_id}")
-                channel_record = YouTubeData(channel_id=channel_id)
+            log.info(f"Creating new channel record: {channel_id}")
+            channel_record = YouTubeData(channel_id=channel_id)
 
             channel_record.channel_name = summary.get('channel_name', channel_data.get('channel_name', ''))
             channel_record.description = channel_data.get('description', '')
@@ -116,8 +112,7 @@ class YouTubeDatabase:
             channel_record.average_comments = video_analytics.get('average_comments', 0.0)
             channel_record.engagement_rate = video_analytics.get('engagement_rate', 0.0)
             
-            if not existing_channel:
-                db.add(channel_record)
+            db.add(channel_record)
             
             db.commit()
             db.refresh(channel_record)
@@ -142,12 +137,12 @@ class YouTubeDatabase:
             for video in video_data_list:
                 try:
                     published_at = None
-                    if video.get('published_at'):
+                    if video.get('upload_date'):
                         try:
-                            published_at = datetime.fromisoformat(video['published_at'].replace('Z', '+00:00'))
+                            published_at = datetime.fromisoformat(video['upload_date'].replace('Z', '+00:00'))
                         except:
                             published_at = None
-                    
+                   
                     insert_sql = f"""
                     INSERT INTO {video_table_name} 
                     (video_id, title, description, published_at, duration, view_count, 
@@ -164,7 +159,7 @@ class YouTubeDatabase:
                         'title': video.get('title', '')[:1000],
                         'description': video.get('description', ''),
                         'published_at': published_at,
-                        'duration': video.get('duration', ''),
+                        'duration': video.get('duration_formatted', ''),
                         'view_count': video.get('view_count', 0),
                         'like_count': video.get('like_count', 0),
                         'comment_count': video.get('comment_count', 0),
@@ -299,76 +294,123 @@ class YouTubeDatabase:
             db.close()
 
     @staticmethod
-    def store_oauth_tokens(user_id: int, channel_id: str, channel_name: str, access_token: str, refresh_token: Optional[str] = None):
+    def store_oauth_tokens(user_id: int, channel_id: str, channel_name: str,
+                        access_token: str, refresh_token: Optional[str] = None,
+                        token_expires_at: Optional[datetime] = None):
         db = SessionLocal()
         try:
             channel_record = db.query(YouTubeData).filter(YouTubeData.channel_id == channel_id).first()
-            
             if not channel_record:
-                channel_record = YouTubeData(
-                    channel_id=channel_id,
-                    channel_name=channel_name,
+                channel_record = YouTubeData(channel_id=channel_id, channel_name=channel_name)
+                db.add(channel_record)
+                db.flush() 
+                
+            credential = db.query(YouTubeCredentials).filter(
+                YouTubeCredentials.user_id == user_id,
+                YouTubeCredentials.channel_id == channel_record.id
+            ).first()
+
+            if credential:
+                credential.access_token = access_token
+                if refresh_token:
+                    credential.refresh_token = refresh_token
+                if token_expires_at:
+                    credential.token_expires_at = token_expires_at
+                credential.updated_at = datetime.utcnow()
+                log.info(f"Updated YouTubeCredentials for user {user_id}, channel {channel_id}")
+            else:
+                credential = YouTubeCredentials(
                     user_id=user_id,
+                    channel_id=channel_record.channel_id,
                     access_token=access_token,
                     refresh_token=refresh_token,
-                    is_connected=1,
-                    connected_at=datetime.utcnow()
+                    token_expires_at=token_expires_at,
+                    created_at=datetime.utcnow(),
+                    updated_at=datetime.utcnow()
                 )
-                db.add(channel_record)
-                log.info(f"Created new YouTube record with OAuth for channel: {channel_id}")
-            else:
-                channel_record.user_id = user_id
-                channel_record.access_token = access_token
-                if refresh_token:
-                    channel_record.refresh_token = refresh_token
-                channel_record.is_connected = 1
-                channel_record.connected_at = datetime.utcnow()
-                if channel_name and not channel_record.channel_name:
-                    channel_record.channel_name = channel_name
-                log.info(f"Updated YouTube record with OAuth for channel: {channel_id}")
-            
+                db.add(credential)
+                log.info(f"Created new YouTubeCredentials for user {user_id}, channel {channel_id}")
+
             db.commit()
-            log.info(f"OAuth tokens stored for user {user_id}, channel {channel_id}")
             return True
-            
+
         except Exception as e:
-            log.error(f"Error storing OAuth tokens for user {user_id}: {e}")
             db.rollback()
+            log.error(f"Error storing YouTube credentials: {e}")
             return False
         finally:
             db.close()
-
+            
+            
     @staticmethod
-    def get_oauth_tokens(user_id: int, channel_id: Optional[str] = None):
+    def get_oauth_tokens(user_id: int):
         db = SessionLocal()
         try:
-            if channel_id:
-                channel_record = db.query(YouTubeData).filter(
-                    YouTubeData.channel_id == channel_id,
-                    YouTubeData.user_id == user_id,
-                    YouTubeData.is_connected == 1
-                ).first()
-            else:
-                channel_record = db.query(YouTubeData).filter(
-                    YouTubeData.user_id == user_id,
-                    YouTubeData.is_connected == 1
-                ).order_by(YouTubeData.connected_at.desc()).first()
-            
-            if channel_record:
+            query = db.query(YouTubeCredentials).join(
+                YouTubeData, YouTubeData.channel_id == YouTubeCredentials.channel_id
+            ).filter(
+                YouTubeCredentials.user_id == user_id
+            )
+
+            credential = query.order_by(YouTubeCredentials.updated_at.desc()).first()
+
+            if credential:
                 return {
-                    "channel_id": channel_record.channel_id,
-                    "channel_name": channel_record.channel_name,
-                    "access_token": channel_record.access_token,
-                    "refresh_token": channel_record.refresh_token,
-                    "token_expires_at": channel_record.token_expires_at,
-                    "connected_at": channel_record.connected_at
+                    "channel_id": credential.channel_id,
+                    "access_token": credential.access_token,
+                    "refresh_token": credential.refresh_token,
+                    "token_expires_at": credential.token_expires_at,
+                    "connected_at": credential.updated_at
                 }
-            
+
             return None
-            
+
         except Exception as e:
-            log.error(f"Error getting OAuth tokens for user {user_id}: {e}")
+            log.error(f"Error retrieving OAuth tokens for user {user_id}: {e}")
             return None
+        finally:
+            db.close()
+
+
+
+    @staticmethod
+    def get_videos_by_channel_id(channel_id: str):
+        db = SessionLocal()
+        try:
+            video_table_name = YouTubeDatabase.get_video_table_name(channel_id)
+            inspector = inspect(engine)
+
+            if video_table_name not in inspector.get_table_names():
+                log.warning(f"Video table {video_table_name} does not exist.")
+                return []
+
+            video_query = f"""
+            SELECT video_id, title, published_at,duration,view_count,like_count,comment_count
+            FROM {video_table_name}
+            ORDER BY published_at DESC
+            """
+
+            video_results = db.execute(text(video_query)).fetchall()
+
+            videos = [
+                {
+                    "video_id": row[0],
+                    "title": row[1],
+                    "published_at": row[2].isoformat() if row[2] else None,
+                    "duration": row[3],
+                    "view_count": row[4],
+                    "like_count": row[5],
+                    "comment_count": row[6]
+                }
+                for row in video_results
+            ]
+
+            log.info(f"Fetched {len(videos)} videos for channel {channel_id} from table {video_table_name}")
+            return videos
+
+        except Exception as e:
+            log.error(f"Error fetching videos for channel {channel_id}: {e}")
+            return []
         finally:
             db.close()
 
