@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Optional, Dict, Any
 from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
@@ -19,6 +19,7 @@ from utils.suggestions import suggest_content,get_growth_suggestions
 from utils.users import hash_password, verify_password, create_access_token, verify_token,generate_otp, validate_email, send_email_otp, create_response
 from db.users_db import execute_query
 from utils.comment_analysis import analyze_channel
+from db.snapshot import store_snapshot
 from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
@@ -559,23 +560,7 @@ async def oauth2callback(code: Optional[str] = None, state: Optional[str] = None
         except Exception as db_error:
             log.error(f"Failed to store tokens for user {user_id}: {db_error}")
 
-        return HTMLResponse(f"""
-        <html>
-            <head><title>YouTube Connected Successfully</title></head>
-            <body>
-                <h1>YouTube Channel Connected!</h1>
-                <p><strong>Channel Name:</strong> {channel_name}</p>
-                <p><strong>Channel ID:</strong> {channel_id}</p>
-                <p><strong>User ID:</strong> {user_id}</p>
-                <p>You can now close this window and return to the application.</p>
-                <script>
-                    // Auto-close window after 3 seconds
-                    setTimeout(() => window.close(), 3000);
-                </script>
-            </body>
-        </html>
-        """)
-
+            return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard", status_code=200)
     except requests.exceptions.Timeout:
         log.error("Request timeout during OAuth callback")
         return HTMLResponse(
@@ -662,6 +647,16 @@ async def analyze_brand(data: BrandScoreRequest):
         
         final_score = calculate_brand_score(score_input, tier)
         
+        store_snapshot(
+            username=instagram_username or youtube_channel_id,
+            insta_data=insta_data,
+            yt_data=yt_data,
+            youtube_channel_id=youtube_channel_id,
+            score_input=score_input,
+            tier=tier,
+            final_score=final_score
+        )
+         
         return {
             "details": score_input,
             "score": final_score,
@@ -924,19 +919,6 @@ def content_ideas(request: ContentSuggestions):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
 
-@app.post("/growth-suggestions")
-def growth_suggestion(request: GrowthSuggestion):
-    try:
-        followers = request.followers
-        result = get_growth_suggestions(followers)
-        
-        return {
-            "success": True,
-            "analysis": result
-        } 
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
-
 @app.post("/peak-time")
 def peak_time(request:PeakTime):
     try:
@@ -949,6 +931,21 @@ def peak_time(request:PeakTime):
         } 
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
+
+
+@app.post("/growth-suggestions")
+def growth_suggestion(request: GrowthSuggestion):
+    try:
+        channel_id = request.channel_id
+        result = get_growth_suggestions(channel_id)
+
+        return {
+            "success": True,
+            "analysis": result
+        } 
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
+
 
 
 

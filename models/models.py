@@ -59,7 +59,7 @@ class ContentSuggestions(BaseModel):
     domain:str
     
 class GrowthSuggestion(BaseModel):
-    followers:str
+    channel_id:str
     
 class PeakTime(BaseModel):
     channel_id:str
