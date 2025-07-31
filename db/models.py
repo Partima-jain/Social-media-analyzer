@@ -55,7 +55,8 @@ class Snapshot(Base):
         
 class BrandScore(Base):
     __tablename__ = 'brand_scores'
-    channel_id = Column(String, primary_key=True)
+    id = Column(Integer, primary_key=True, autoincrement=True)  # New primary key
+    channel_id = Column(String, index=True)  # Just indexed, not primary
     engagement_rate = Column(DECIMAL(5, 2), nullable=True, default=0.0)
     posting_consistency = Column(DECIMAL(5, 2), nullable=True, default=0.0)
     follower_growth = Column(DECIMAL(5, 2), nullable=True, default=0.0)
@@ -65,6 +66,21 @@ class BrandScore(Base):
     brand_score = Column(DECIMAL(5, 2), nullable=True, default=0.0)
     tier = Column(VARCHAR(50), nullable=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "channel_id": self.channel_id,
+            "engagement_rate": self.engagement_rate,
+            "posting_consistency": self.posting_consistency,
+            "follower_growth": self.follower_growth,
+            "platform_diversity": self.platform_diversity,
+            "content_velocity": self.content_velocity,
+            "weekly_progress": self.weekly_progress,
+            "brand_score": self.brand_score,
+            "tier": self.tier,
+            "updated_at": self.updated_at.isoformat()
+        }
 
 class YouTubeData(Base):
     __tablename__ = 'youtube_data'

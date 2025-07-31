@@ -3,7 +3,7 @@ from typing import List
 from openai import OpenAI
 import os
 from dotenv import load_dotenv
-from db.tracker import get_latest_snapshots
+from db.brand_score import get_brand_score
 
 load_dotenv()
 
@@ -48,7 +48,7 @@ def get_growth_suggestions(channel_id: str):
     if not channel_id:
         return ["Channel ID is required to fetch growth suggestions."]
     
-    snapshots = get_latest_snapshots(channel_id)
+    snapshots = get_brand_score(channel_id)
     if not snapshots:
         return ["No data found for this channel. Please generate a brand score first."]
 
@@ -57,8 +57,6 @@ def get_growth_suggestions(channel_id: str):
         prompt = f"""
             You are a growth strategist for influencers and personal brands.
             Here are the latest metrics for a channel:
-            Followers: {snap['followers']}
-            Subscribers: {snap['subscribers']}
             Engagement Rate: {snap['engagement_rate']}
             Posting Consistency: {snap['posting_consistency']}
             Follower Growth: {snap['follower_growth']}
@@ -77,8 +75,6 @@ def get_growth_suggestions(channel_id: str):
             You are a growth strategist for influencers and personal brands.
             Here are the two most recent snapshots for a channel:
             Latest Metrics:
-            Followers: {latest['followers']}
-            Subscribers: {latest['subscribers']}
             Engagement Rate: {latest['engagement_rate']}
             Posting Consistency: {latest['posting_consistency']}
             Follower Growth: {latest['follower_growth']}
@@ -88,8 +84,6 @@ def get_growth_suggestions(channel_id: str):
             Brand Score: {latest['brand_score']}
             Tier: {latest['tier']}
             Previous Metrics:
-            Followers: {previous['followers']}
-            Subscribers: {previous['subscribers']}
             Engagement Rate: {previous['engagement_rate']}
             Posting Consistency: {previous['posting_consistency']}
             Follower Growth: {previous['follower_growth']}

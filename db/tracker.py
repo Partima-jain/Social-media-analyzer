@@ -70,38 +70,5 @@ def get_snapshot(username, weeks_ago: int, db: Session = None):
         if should_close:
             db.close()
             
-
-def get_latest_snapshots(channel_id: str):
-    db = get_db_connection()
-    if db is None:
-        return []
-    try:
-        latest = (
-            db.query(Snapshot)
-            .filter(Snapshot.channel_id == channel_id)
-            .order_by(Snapshot.timestamp.desc())
-            .first()
-        )
-        if not latest:
-            return []
-
-        three_days_ago = latest.timestamp - timedelta(days=3)
-        previous = (
-            db.query(Snapshot)
-            .filter(
-                Snapshot.channel_id == channel_id,
-                Snapshot.timestamp <= three_days_ago
-            )
-            .order_by(Snapshot.timestamp.desc())
-            .first()
-        )
-
-        snapshots = [latest.to_dict()]
-        if previous:
-            snapshots.append(previous.to_dict())
-        return snapshots
-    finally:
-        db.close()
-        
         
         

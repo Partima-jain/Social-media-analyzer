@@ -624,6 +624,7 @@ async def analyze_brand(data: BrandScoreRequest):
             yt_data=yt_data,
             youtube_channel_id=youtube_channel_id
         )
+        score_input["brand_score"] = final_score
         upsert_brand_score(channel_id=youtube_channel_id, score_data=score_input)
         return {
             "details": score_input,
