@@ -307,7 +307,7 @@ class YouTubeDatabase:
                 
             credential = db.query(YouTubeCredentials).filter(
                 YouTubeCredentials.user_id == user_id,
-                YouTubeCredentials.channel_id == channel_record.id
+                YouTubeCredentials.channel_id == channel_id
             ).first()
 
             if credential:
