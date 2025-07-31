@@ -3,7 +3,6 @@ from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
 import shutil
-import math
 import requests
 import urllib.parse
 import secrets
@@ -23,6 +22,7 @@ from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
 from utils.peak_time import get_best_posting_times
+from db.brand_score import upsert_brand_score
 import logging
 from utils.hashtags import get_hashtag_recommendations
 import time
@@ -613,8 +613,7 @@ async def analyze_brand(data: BrandScoreRequest):
             "platform_diversity": round(platform_diversity, 2),
             "content_velocity": round(content_velocity, 2),
             "weekly_progress": round(weekly_progress, 2),
-            "tier": tier,
-            "total_followers": total_followers
+            "tier": tier
         }
         
         final_score = calculate_brand_score(score_input, tier)
@@ -623,12 +622,9 @@ async def analyze_brand(data: BrandScoreRequest):
             username=instagram_username or youtube_channel_id,
             insta_data=insta_data,
             yt_data=yt_data,
-            youtube_channel_id=youtube_channel_id,
-            score_input=score_input,
-            tier=tier,
-            final_score=final_score
+            youtube_channel_id=youtube_channel_id
         )
-         
+        upsert_brand_score(channel_id=youtube_channel_id, score_data=score_input)
         return {
             "details": score_input,
             "score": final_score,

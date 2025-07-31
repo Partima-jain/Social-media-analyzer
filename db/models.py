@@ -36,14 +36,7 @@ class Snapshot(Base):
     subscribers = Column(BIGINT, nullable=True, default=0)
     avg_views = Column(DECIMAL(15, 2), nullable=True, default=0.0)
     channel_id = Column(VARCHAR(255), nullable=True, index=True)
-    engagement_rate = Column(DECIMAL(5, 2), nullable=True, default=0.0)
-    posting_consistency = Column(DECIMAL(5, 2), nullable=True, default=0.0)
-    follower_growth = Column(DECIMAL(5, 2), nullable=True, default=0.0)
-    platform_diversity = Column(DECIMAL(5, 2), nullable=True, default=0.0)
-    content_velocity = Column(DECIMAL(5, 2), nullable=True, default=0.0)
-    weekly_progress = Column(DECIMAL(5, 2), nullable=True, default=0.0)
-    tier = Column(VARCHAR(50), nullable=True)
-    brand_score = Column(DECIMAL(5, 2), nullable=True, default=0.0)
+    
 
     def to_dict(self):
         return {
@@ -55,16 +48,23 @@ class Snapshot(Base):
             "subscribers": self.subscribers,
             "avg_views": self.avg_views,
             "channel_id": self.channel_id,
-            "engagement_rate": self.engagement_rate,
-            "posting_consistency": self.posting_consistency,
-            "follower_growth": self.follower_growth,
-            "platform_diversity": self.platform_diversity,
-            "content_velocity": self.content_velocity,
-            "weekly_progress": self.weekly_progress,
-            "tier": self.tier,
-            "brand_score": self.brand_score,
+            "username": self.username,
+            "id": self.id,
             "timestamp": self.timestamp.isoformat()
         }
+        
+class BrandScore(Base):
+    __tablename__ = 'brand_scores'
+    channel_id = Column(String, primary_key=True)
+    engagement_rate = Column(DECIMAL(5, 2), nullable=True, default=0.0)
+    posting_consistency = Column(DECIMAL(5, 2), nullable=True, default=0.0)
+    follower_growth = Column(DECIMAL(5, 2), nullable=True, default=0.0)
+    platform_diversity = Column(DECIMAL(5, 2), nullable=True, default=0.0)
+    content_velocity = Column(DECIMAL(5, 2), nullable=True, default=0.0)
+    weekly_progress = Column(DECIMAL(5, 2), nullable=True, default=0.0)
+    brand_score = Column(DECIMAL(5, 2), nullable=True, default=0.0)
+    tier = Column(VARCHAR(50), nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 class YouTubeData(Base):
     __tablename__ = 'youtube_data'

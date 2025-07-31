@@ -13,10 +13,7 @@ def store_snapshot(
     username: str,
     insta_data: dict,
     yt_data: dict,
-    youtube_channel_id: str,
-    score_input: dict,
-    tier: str,
-    final_score: float
+    youtube_channel_id: str
 ):
     db = get_db_connection()
     if db is None:
@@ -31,14 +28,6 @@ def store_snapshot(
         subscribers=yt_data.get("subscribers", 0),
         avg_views=yt_data.get("avg_views", 0),
         channel_id=youtube_channel_id,
-        engagement_rate=score_input.get("engagement_rate", 0),
-        posting_consistency=score_input.get("posting_consistency", 0),
-        follower_growth=score_input.get("follower_growth", 0),
-        platform_diversity=score_input.get("platform_diversity", 0),
-        content_velocity=score_input.get("content_velocity", 0),
-        weekly_progress=score_input.get("weekly_progress", 0),
-        tier=tier,
-        brand_score=final_score,
         timestamp=datetime.utcnow()
     )
     db.add(snapshot)
