@@ -3,6 +3,7 @@ from typing import List
 from openai import OpenAI
 import os
 from dotenv import load_dotenv
+from db.brand_score import get_brand_score
 
 load_dotenv()
 
@@ -43,13 +44,56 @@ def suggest_content(followers: str, domain: str):
         return []
 
 
-def get_growth_suggestions(follower_count: str):
-   
-    prompt = f"""
-        You are a growth strategist for influencers and personal brands.
-        Based on the fact that the influencer has {follower_count} followers,
-        give 3 highly strategic, creative, and actionable market growth strategies.
-        Output only the 3 strategies in bullet points.
+def get_growth_suggestions(channel_id: str):
+    if not channel_id:
+        return ["Channel ID is required to fetch growth suggestions."]
+    
+    snapshots = get_brand_score(channel_id)
+    if not snapshots:
+        return ["No data found for this channel. Please generate a brand score first."]
+
+    if len(snapshots) == 1:
+        snap = snapshots[0]
+        prompt = f"""
+            You are a growth strategist for influencers and personal brands.
+            Here are the latest metrics for a channel:
+            Engagement Rate: {snap['engagement_rate']}
+            Posting Consistency: {snap['posting_consistency']}
+            Follower Growth: {snap['follower_growth']}
+            Platform Diversity: {snap['platform_diversity']}
+            Content Velocity: {snap['content_velocity']}
+            Weekly Progress: {snap['weekly_progress']}
+            Brand Score: {snap['brand_score']}
+            Tier: {snap['tier']}
+            Based on these, give 3 specific, actionable suggestions on which areas to focus on for growth.
+            Output only the 3 suggestions in bullet points.
+        """
+    else:
+        latest = snapshots[0]
+        previous = snapshots[1]
+        prompt = f"""
+            You are a growth strategist for influencers and personal brands.
+            Here are the two most recent snapshots for a channel:
+            Latest Metrics:
+            Engagement Rate: {latest['engagement_rate']}
+            Posting Consistency: {latest['posting_consistency']}
+            Follower Growth: {latest['follower_growth']}
+            Platform Diversity: {latest['platform_diversity']}
+            Content Velocity: {latest['content_velocity']}
+            Weekly Progress: {latest['weekly_progress']}
+            Brand Score: {latest['brand_score']}
+            Tier: {latest['tier']}
+            Previous Metrics:
+            Engagement Rate: {previous['engagement_rate']}
+            Posting Consistency: {previous['posting_consistency']}
+            Follower Growth: {previous['follower_growth']}
+            Platform Diversity: {previous['platform_diversity']}
+            Content Velocity: {previous['content_velocity']}
+            Weekly Progress: {previous['weekly_progress']}
+            Brand Score: {previous['brand_score']}
+            Tier: {previous['tier']}
+            Analyze the changes and trends. Give 3 specific, actionable suggestions on which areas the user should focus on to improve their growth, mentioning improvements or declines.
+            Output only the 3 suggestions in bullet points.
         """
     
     try:

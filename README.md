@@ -25,6 +25,7 @@ uvicorn main:app --reload
 ###Run Snapshot Job (optional):
 python cron/snapshot_job.py
 
+0 */12 * * * cd /Users/partimajain/BuildOS-AI && /path/to/your/python -m cron.snapshot_job >> /Users/partimajain/BuildOS-AI/cron/snapshot.log 2>&1 (Replace /path/to/your/python with the full path to your Python interpreter)
 
 
 #About Brand Score

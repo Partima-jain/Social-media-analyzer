@@ -35,6 +35,8 @@ class Snapshot(Base):
     videos = Column(Integer, nullable=True, default=0)
     subscribers = Column(BIGINT, nullable=True, default=0)
     avg_views = Column(DECIMAL(15, 2), nullable=True, default=0.0)
+    channel_id = Column(VARCHAR(255), nullable=True, index=True)
+    
 
     def to_dict(self):
         return {
@@ -44,7 +46,40 @@ class Snapshot(Base):
             "avg_comments": self.avg_comments,
             "videos": self.videos,
             "subscribers": self.subscribers,
-            "avg_views": self.avg_views
+            "avg_views": self.avg_views,
+            "channel_id": self.channel_id,
+            "username": self.username,
+            "id": self.id,
+            "timestamp": self.timestamp.isoformat()
+        }
+        
+class BrandScore(Base):
+    __tablename__ = 'brand_scores'
+    id = Column(Integer, primary_key=True, autoincrement=True)  # New primary key
+    channel_id = Column(String, index=True)  # Just indexed, not primary
+    engagement_rate = Column(DECIMAL(5, 2), nullable=True, default=0.0)
+    posting_consistency = Column(DECIMAL(5, 2), nullable=True, default=0.0)
+    follower_growth = Column(DECIMAL(5, 2), nullable=True, default=0.0)
+    platform_diversity = Column(DECIMAL(5, 2), nullable=True, default=0.0)
+    content_velocity = Column(DECIMAL(5, 2), nullable=True, default=0.0)
+    weekly_progress = Column(DECIMAL(5, 2), nullable=True, default=0.0)
+    brand_score = Column(DECIMAL(5, 2), nullable=True, default=0.0)
+    tier = Column(VARCHAR(50), nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "channel_id": self.channel_id,
+            "engagement_rate": self.engagement_rate,
+            "posting_consistency": self.posting_consistency,
+            "follower_growth": self.follower_growth,
+            "platform_diversity": self.platform_diversity,
+            "content_velocity": self.content_velocity,
+            "weekly_progress": self.weekly_progress,
+            "brand_score": self.brand_score,
+            "tier": self.tier,
+            "updated_at": self.updated_at.isoformat()
         }
 
 class YouTubeData(Base):

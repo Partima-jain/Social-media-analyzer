@@ -1,9 +1,8 @@
-from typing import Optional
+from typing import Optional, Dict, Any
 from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
 import shutil
-import math
 import requests
 import urllib.parse
 import secrets
@@ -13,7 +12,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,ContentSuggestions,GrowthSuggestion,PeakTime
 from utils.score_calculator import calculate_brand_score,determine_influencer_tier,get_tier_weights,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics
-from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url
+from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
 from db.tracker import store_snapshot, get_snapshot
 from utils.suggestions import suggest_content,get_growth_suggestions
 from utils.users import hash_password, verify_password, create_access_token, verify_token,generate_otp, validate_email, send_email_otp, create_response
@@ -23,6 +22,7 @@ from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
 from utils.peak_time import get_best_posting_times
+from db.brand_score import upsert_brand_score
 import logging
 from utils.hashtags import get_hashtag_recommendations
 import time
@@ -455,21 +455,6 @@ async def oauth2callback(code: Optional[str] = None, state: Optional[str] = None
                 status_code=400
             )
         
-        if not code:
-            log.error("No authorization code received")
-            return HTMLResponse(
-                "<h1>Authorization Error</h1><p>No authorization code received</p>"
-                "<p><a href='/connect-youtube'>Try again</a></p>",
-                status_code=400
-            )
-            
-        if not state:
-            log.error("No state parameter received - possible CSRF attack")
-            return HTMLResponse(
-                "<h1>Security Error</h1><p>Invalid request</p>",
-                status_code=400
-            )
-        
         try:
             state_token, user_id = state.split(":", 1)
             user_id = int(user_id)
@@ -559,35 +544,7 @@ async def oauth2callback(code: Optional[str] = None, state: Optional[str] = None
         except Exception as db_error:
             log.error(f"Failed to store tokens for user {user_id}: {db_error}")
 
-        return HTMLResponse(f"""
-        <html>
-            <head><title>YouTube Connected Successfully</title></head>
-            <body>
-                <h1>YouTube Channel Connected!</h1>
-                <p><strong>Channel Name:</strong> {channel_name}</p>
-                <p><strong>Channel ID:</strong> {channel_id}</p>
-                <p><strong>User ID:</strong> {user_id}</p>
-                <p>You can now close this window and return to the application.</p>
-                <script>
-                    // Auto-close window after 3 seconds
-                    setTimeout(() => window.close(), 3000);
-                </script>
-            </body>
-        </html>
-        """)
-
-    except requests.exceptions.Timeout:
-        log.error("Request timeout during OAuth callback")
-        return HTMLResponse(
-            "<h1>Timeout Error</h1><p>Request timed out. Please try again.</p>",
-            status_code=408
-        )
-    except requests.exceptions.RequestException as e:
-        log.error(f"Network error during OAuth callback: {e}")
-        return HTMLResponse(
-            "<h1>Network Error</h1><p>Network error occurred. Please try again.</p>",
-            status_code=500
-        )
+            return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard", status_code=200)
     except Exception as e:
         log.error(f"Unexpected error in oauth2callback: {e}")
         return HTMLResponse(
@@ -656,12 +613,19 @@ async def analyze_brand(data: BrandScoreRequest):
             "platform_diversity": round(platform_diversity, 2),
             "content_velocity": round(content_velocity, 2),
             "weekly_progress": round(weekly_progress, 2),
-            "tier": tier,
-            "total_followers": total_followers
+            "tier": tier
         }
         
         final_score = calculate_brand_score(score_input, tier)
         
+        store_snapshot(
+            username=instagram_username or youtube_channel_id,
+            insta_data=insta_data,
+            yt_data=yt_data,
+            youtube_channel_id=youtube_channel_id
+        )
+        score_input["brand_score"] = final_score
+        upsert_brand_score(channel_id=youtube_channel_id, score_data=score_input)
         return {
             "details": score_input,
             "score": final_score,
@@ -924,19 +888,6 @@ def content_ideas(request: ContentSuggestions):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
 
-@app.post("/growth-suggestions")
-def growth_suggestion(request: GrowthSuggestion):
-    try:
-        followers = request.followers
-        result = get_growth_suggestions(followers)
-        
-        return {
-            "success": True,
-            "analysis": result
-        } 
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
-
 @app.post("/peak-time")
 def peak_time(request:PeakTime):
     try:
@@ -951,5 +902,116 @@ def peak_time(request:PeakTime):
         raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
 
 
+@app.post("/growth-suggestions")
+def growth_suggestion(request: GrowthSuggestion):
+    try:
+        channel_id = request.channel_id
+        result = get_growth_suggestions(channel_id)
+
+        return {
+            "success": True,
+            "analysis": result
+        } 
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
+
+@app.get("/youtube-trending")
+def get_youtube_trending(region_code: str = "IN", max_results: int = 10):
+    try:
+        url = "https://www.googleapis.com/youtube/v3/videos"
+        params = {
+            "part": "snippet",
+            "chart": "mostPopular",
+            "regionCode": region_code,
+            "maxResults": max_results,
+            "key": os.getenv("YOUTUBE_API_KEY")
+        }
+        response = requests.get(url, params=params)
+        data = response.json()
+
+        if "items" not in data:
+            raise HTTPException(status_code=500, detail="Failed to fetch trending videos from YouTube")
+
+        trending_topics = []
+        for item in data["items"]:
+            snippet = item["snippet"]
+            category_id = snippet.get("categoryId", "unknown")
+            category_name = YOUTUBE_CATEGORY_MAP.get(str(category_id), "Unknown")
+            trending_topics.append({
+                "title": snippet.get("title"),
+                "channelTitle": snippet.get("channelTitle"),
+                "categoryId": category_id,
+                "categoryName": category_name,
+                "tags": snippet.get("tags", []),
+                "publishedAt": snippet.get("publishedAt"),
+                "videoId": item.get("id"),
+                "thumbnail": snippet.get("thumbnails", {}).get("high", {}).get("url")
+            })
+
+        return {
+            "success": True,
+            "region": region_code,
+            "topics": trending_topics
+        }
+    except Exception as e:
+        log.error(f"Error fetching YouTube trending topics: {e}")
+        raise HTTPException(status_code=500, detail="Error fetching YouTube trending topics")
 
 
+@app.post("/youtube-carousel")
+def youtube_content_carousel(request: GrowthSuggestion, video_limit: int = 350):
+    
+    try:
+        youtube_data = get_youtube_data(request.channel_id, video_limit=video_limit)
+        video_data = youtube_data.get("video_data", [])
+        if not video_data:
+            raise HTTPException(status_code=404, detail="No video data found for this channel.")
+
+        type_stats = {
+            "Shorts": {"videos": 0, "total_engagement": 0, "total_views": 0},
+            "Live": {"videos": 0, "total_engagement": 0, "total_views": 0},
+            "Regular": {"videos": 0, "total_engagement": 0, "total_views": 0}
+        }
+
+        for video in video_data:
+            duration = video.get("duration_seconds", 0)
+            title = video.get("title", "").lower()
+            tags = [t.lower() for t in video.get("tags", [])]
+            is_short = (
+                duration <= 60 or
+                ("#shorts" in title or "shorts" in tags or "short" in tags)
+            )
+            is_live = "live" in title or video.get("description", "").lower().find("live") != -1
+
+            if is_short:
+                content_type = "Shorts"
+            elif is_live:
+                content_type = "Live"
+            else:
+                content_type = "Regular"
+
+            engagement = video.get("like_count", 0) + video.get("comment_count", 0)
+            views = video.get("view_count", 0)
+            type_stats[content_type]["videos"] += 1
+            type_stats[content_type]["total_engagement"] += engagement
+            type_stats[content_type]["total_views"] += views
+
+        carousel = []
+        for ctype, stats in type_stats.items():
+            carousel.append({
+                "content_type": ctype,
+                "videos": stats["videos"],
+                "total_engagement": stats["total_engagement"],
+                "total_views": stats["total_views"]
+            })
+
+        return {
+            "success": True,
+            "channel_id": request.channel_id,
+            "carousel": carousel
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error generating content carousel: {e}")
+    
+    
+    

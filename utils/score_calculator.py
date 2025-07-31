@@ -2,6 +2,7 @@ import logging
 from fastapi import HTTPException
 from typing import Dict, Any, Optional
 from datetime import datetime, timedelta
+from db.tracker import get_snapshot
 import math
 
 log = logging.getLogger(__name__)
@@ -229,7 +230,7 @@ def get_follower_growth(insta_data: dict, yt_data: dict, tier: str, username: Op
     
     if username:
         try:
-            from db.tracker import get_snapshot
+            
             historical_data = get_snapshot(username, weeks_ago=1)
             if historical_data:
                 insta_previous = historical_data.get("followers", insta_current * 0.995)
