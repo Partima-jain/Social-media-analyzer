@@ -19,7 +19,6 @@ from utils.suggestions import suggest_content,get_growth_suggestions
 from utils.users import hash_password, verify_password, create_access_token, verify_token,generate_otp, validate_email, send_email_otp, create_response
 from db.users_db import execute_query
 from utils.comment_analysis import analyze_channel
-from db.snapshot import store_snapshot
 from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta

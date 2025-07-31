@@ -3,7 +3,7 @@ from typing import List
 from openai import OpenAI
 import os
 from dotenv import load_dotenv
-from db.snapshot import get_latest_snapshots
+from db.tracker import get_latest_snapshots
 
 load_dotenv()
 
