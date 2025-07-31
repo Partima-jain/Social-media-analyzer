@@ -2,6 +2,9 @@ import json
 from typing import List
 from openai import OpenAI
 import os
+from db.youtube_db import YouTubeDatabase
+from collections import Counter
+import re
 from dotenv import load_dotenv
 from db.brand_score import get_brand_score
 
@@ -9,9 +12,77 @@ load_dotenv()
 
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
-def suggest_content(followers: str, domain: str):
+def get_ai_hashtags(title):
+    prompt = (
+        "You are a social media expert specializing in YouTube content optimization.\n\n"
+        f"Generate a list of 20 unique, relevant, and trending hashtags for the following YouTube video title:\n\n"
+        f"Title: {title}\n\n"
+        "The hashtags should:\n"
+        "- Be popular and currently trending.\n"
+        "- Be relevant to the title's topic.\n"
+        "- Include a mix of broad and niche tags.\n"
+        "- Be short (1–3 words max).\n"
+        "- Use lowercase.\n"
+        "- Only include hashtags (no explanations, no extra text).\n\n"
+        "Return the hashtags in a comma-separated list like: #example1, #example2, #example3..."
+    )
+
+    try:
+        response = client.chat.completions.create(
+            model="gpt-4",
+            messages=[
+                {"role": "user", "content": prompt}
+            ],
+            temperature=0.7,
+        max_tokens=100,
+        )
+        result_text = response.choices[0].message.content
+        ai_hashtags = re.findall(r"#\w+", result_text)
+        return list(set(tag.lower() for tag in ai_hashtags))[:20]
+    except Exception as e:
+        print(f"AI hashtag generation failed: {e}")
+        return []
+
+def get_hashtag_recommendations(channel_id: str, title: str, trending_titles: List[str], trending_tags: List[str]):
+    try:
+        
+        hashtag_pattern = re.compile(r"#\w+")
+        all_hashtags = []
+        videos = YouTubeDatabase.get_videos_by_channel_id(channel_id)
+        
+        for video in videos:
+            video_title = video.get("title", "")
+            all_hashtags.extend(hashtag_pattern.findall(video_title))
+
+        for trend_title in trending_titles:
+            all_hashtags.extend(hashtag_pattern.findall(trend_title))
+
+        all_hashtags.extend([f"#{tag}" for tag in trending_tags if tag])
+
+        cleaned = [tag.lower() for tag in all_hashtags if tag.strip()]
+        top_hashtags = [tag for tag, _ in Counter(cleaned).most_common(20)]
+
+        if not top_hashtags:
+            top_hashtags = get_ai_hashtags(title)
+        
+        return {
+            "hashtags": top_hashtags
+        }
+    except Exception as e:
+        print(f"Error analyzing hashtags for channel {channel_id}: {e}")
+        return {
+            "hashtags": []
+        }
+
+def suggest_content(followers: str, domain: str, trending_context: str = ""):
+    trending_part = (
+        f"\n\nHere are some currently trending topics in this niche: {trending_context}\n"
+        "Use these as inspiration to make your suggestions highly relevant and timely."
+        if trending_context else ""
+    )
     prompt = f"""
-        You are a top-tier content strategist. A influencer with "{followers}" followers  in the "{domain}" niche needs unique and impactful content ideas to grow their brand.
+        You are a top-tier content strategist. An influencer with "{followers}" followers in the "{domain}" niche needs unique and impactful content ideas to grow their brand.
+        {trending_part}
 
         Suggest 3 different ideas. For each idea, include:
         1. A creative and realistic content concept.
@@ -42,7 +113,6 @@ def suggest_content(followers: str, domain: str):
         print("Failed to parse JSON from model:")
         print(reply)
         return []
-
 
 def get_growth_suggestions(channel_id: str):
     if not channel_id:
