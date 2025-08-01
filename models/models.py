@@ -67,3 +67,7 @@ class ContentSuggestions(BaseModel):
     region_code: str = "IN"
     max_results: int = 10
     
+class YoutubeVideoRequest(BaseModel):
+    channel_id: str
+    Page_Number: int = 1
+    Page_Size: int = 10

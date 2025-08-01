@@ -1,4 +1,4 @@
-from db.models import Snapshot
+from db.models import YouTubeData
 from db.users_db import get_db_connection
 from db.youtube_db import YouTubeDatabase
 from datetime import datetime
@@ -6,9 +6,9 @@ from datetime import datetime
 def get_paginated_videos(channel_id: str, page: int = 1, page_size: int = 10):
     db = get_db_connection()
     try:
-        first_snapshot = db.query(Snapshot).filter(
-            Snapshot.channel_id == channel_id
-        ).order_by(Snapshot.timestamp.asc()).first()
+        first_snapshot = db.query(YouTubeData).filter(
+            YouTubeData.channel_id == channel_id
+        ).order_by(YouTubeData.timestamp.asc()).first()
         
         videos = YouTubeDatabase.get_videos_by_channel_id(channel_id)
         if not videos:
@@ -40,17 +40,17 @@ def get_paginated_videos(channel_id: str, page: int = 1, page_size: int = 10):
             }
             
         join_time = first_snapshot.timestamp
+        print(join_time)
+        # filtered_videos = [
+        #     video for video in videos
+        #     if video.get("published_at") and datetime.fromisoformat(video["published_at"]) >= join_time
+        # ]
 
-        filtered_videos = [
-            video for video in videos
-            if video.get("published_at") and datetime.fromisoformat(video["published_at"]) >= join_time
-        ]
-        
-        total_videos = len(filtered_videos)
+        total_videos = len(videos)
 
         start = (page - 1) * page_size
         end = start + page_size
-        paginated_videos = filtered_videos[start:end]
+        paginated_videos = videos[start:end]
 
         result = []
         for video in paginated_videos:
@@ -59,23 +59,23 @@ def get_paginated_videos(channel_id: str, page: int = 1, page_size: int = 10):
                 continue
             published_at_dt = datetime.fromisoformat(published_at)
 
-            before_snap = db.query(Snapshot).filter(
-                Snapshot.channel_id == channel_id,
-                Snapshot.timestamp <= published_at_dt
-            ).order_by(Snapshot.timestamp.desc()).first()
+            before_snap = db.query(YouTubeData).filter(
+                YouTubeData.channel_id == channel_id,
+                YouTubeData.timestamp <= published_at_dt
+            ).order_by(YouTubeData.timestamp.desc()).first()
 
-            after_snap = db.query(Snapshot).filter(
-                Snapshot.channel_id == channel_id,
-                Snapshot.timestamp > published_at_dt
-            ).order_by(Snapshot.timestamp.asc()).first()
+            after_snap = db.query(YouTubeData).filter(
+                YouTubeData.channel_id == channel_id,
+                YouTubeData.timestamp > published_at_dt
+            ).order_by(YouTubeData.timestamp.asc()).first()
 
             follower_gain = None
             if before_snap and after_snap:
                 follower_gain = after_snap.subscribers - before_snap.subscribers
             elif before_snap:
-                latest_snap = db.query(Snapshot).filter(
-                    Snapshot.channel_id == channel_id
-                ).order_by(Snapshot.timestamp.desc()).first()
+                latest_snap = db.query(YouTubeData).filter(
+                    YouTubeData.channel_id == channel_id
+                ).order_by(YouTubeData.timestamp.desc()).first()
                 if latest_snap:
                     follower_gain = latest_snap.subscribers - before_snap.subscribers
 

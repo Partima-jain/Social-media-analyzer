@@ -11,7 +11,7 @@ import secrets
 from fastapi.responses import RedirectResponse,HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,ContentSuggestions,GrowthSuggestion,PeakTime
+from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,ContentSuggestions,GrowthSuggestion,PeakTime,YoutubeVideoRequest
 from utils.score_calculator import calculate_brand_score,determine_influencer_tier,get_tier_weights,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
@@ -25,6 +25,7 @@ from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
 from utils.peak_time import get_best_posting_times
 from db.brand_score import upsert_brand_score,get_brand_score
+from utils.youtube_videos import get_paginated_videos
 import logging
 import time
 import os
@@ -1024,4 +1025,20 @@ async def video_uploaded(request: Request):
 
     return Response(status_code=204) 
     
+@app.post("/youtube-videos")
+def get_youtube_videos(request:YoutubeVideoRequest):
+    try:
+        channel_id= request.channel_id
+        Page_Number = request.Page_Number if request.Page_Number else 1
+        Page_Size = request.Page_Size if request.Page_Size else 10
+        videos = get_paginated_videos(channel_id=channel_id,page=Page_Number,page_size=Page_Size)
+        
+        return {
+            "success": True,
+            "Videos":videos
+            
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error While Fetching: {e}")
+
     
