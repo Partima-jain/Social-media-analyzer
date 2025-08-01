@@ -219,9 +219,9 @@ def get_posting_consistency(insta_data: dict, yt_data: dict, tier: str) -> float
         return yt_score * 0.8
     else:
         return 1
-    
-def get_follower_growth(insta_data: dict, yt_data: dict, tier: str, username: Optional[str] = None) -> float:
-  
+
+def get_follower_growth(insta_data: dict, yt_data: dict, tier: str, username: Optional[str] = None,channel_id: Optional[str] = None) -> float:
+
     insta_current = insta_data.get("followers", 0) if insta_data else 0
     yt_current = yt_data.get("subscribers", 0) if yt_data else 0
     
@@ -234,14 +234,22 @@ def get_follower_growth(insta_data: dict, yt_data: dict, tier: str, username: Op
             historical_data = get_snapshot(username, weeks_ago=1)
             if historical_data:
                 insta_previous = historical_data.get("followers", insta_current * 0.995)
-                yt_previous = historical_data.get("subscribers", yt_current * 0.995)
         except Exception as e:
             logging.exception(f"Error fetching historical snapshot for {username}: {e}")
-    
+    if channel_id:
+        try:
+            historical_data = get_snapshot(channel_id, weeks_ago=1)
+            if historical_data:
+                yt_previous = historical_data.get("subscriber_count", yt_current * 0.995)
+        except Exception as e:
+            logging.exception(f"Error fetching historical snapshot for {channel_id}: {e}")
+            
     if not username:
-        insta_previous = insta_data.get("followers_last_week", insta_current * 0.995) if insta_data else insta_current * 0.995
-        yt_previous = yt_data.get("subscribers_last_week", yt_current * 0.995) if yt_data else yt_current * 0.995
+        yt_previous = yt_current * 0.995
     
+    if not channel_id:
+        yt_previous = yt_current * 0.995
+        
     total_current = insta_current + yt_current
     total_previous = insta_previous + yt_previous
     
@@ -344,8 +352,8 @@ def get_content_velocity(insta_data: dict, yt_data: dict, tier: str) -> float:
     return round(min(score, 100.0), 2)
 
 
-def get_weekly_progress(insta_data: dict, yt_data: dict, username: Optional[str] = None) -> float:
-   
+def get_weekly_progress(insta_data: dict, yt_data: dict, username: Optional[str] = None, channel_id: Optional[str] = None) -> float:
+
     insta_current_followers = insta_data.get("followers", 0) if insta_data else 0
     yt_current_subscribers = yt_data.get("subscribers", 0) if yt_data else 0
     
@@ -356,19 +364,23 @@ def get_weekly_progress(insta_data: dict, yt_data: dict, username: Optional[str]
     yt_previous_subscribers = yt_current_subscribers
     insta_previous_posts = insta_current_posts
     yt_previous_videos = yt_current_videos
-    
     if username:
         try:
-            from db.tracker import get_snapshot
             historical_data = get_snapshot(username, weeks_ago=1)
             if historical_data:
                 insta_previous_followers = historical_data.get("followers", insta_current_followers)
-                yt_previous_subscribers = historical_data.get("subscribers", yt_current_subscribers)
                 insta_previous_posts = historical_data.get("posts", insta_current_posts)
-                yt_previous_videos = historical_data.get("videos", yt_current_videos)
         except Exception as e:
             logging.exception(f"Error fetching weekly progress data for {username}: {e}")
-    
+    if channel_id:
+        try:
+            historical_data = get_snapshot(channel_id, weeks_ago=1)
+            if historical_data:
+                yt_previous_subscribers = historical_data.get("subscriber_count", yt_current_subscribers)
+                yt_previous_videos = historical_data.get("total_video_count", yt_current_videos)
+        except Exception as e:
+            logging.exception(f"Error fetching weekly progress data for {channel_id}: {e}")
+
     total_current_followers = insta_current_followers + yt_current_subscribers
     total_previous_followers = insta_previous_followers + yt_previous_subscribers
     

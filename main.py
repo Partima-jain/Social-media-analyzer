@@ -1,10 +1,12 @@
 from typing import Optional, Dict, Any
-from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile
+from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response
+from fastapi.responses import PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
 import shutil
 import requests
 import urllib.parse
+from decimal import Decimal
 import secrets
 from fastapi.responses import RedirectResponse,HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -16,15 +18,18 @@ from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_a
 from utils.suggestions import get_hashtag_recommendations, suggest_content,get_growth_suggestions
 from utils.users import hash_password, verify_password, create_access_token, verify_token,generate_otp, validate_email, send_email_otp, create_response
 from db.users_db import execute_query
+from utils.websub import subscribe_to_channel
 from utils.comment_analysis import analyze_channel
 from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
 from utils.peak_time import get_best_posting_times
-from db.brand_score import upsert_brand_score
+from db.brand_score import upsert_brand_score,get_brand_score
 import logging
 import time
 import os
+import xml.etree.ElementTree as ET
+
 
 logging.basicConfig(
     level=logging.INFO,
@@ -480,7 +485,7 @@ async def oauth2callback(code: Optional[str] = None, state: Optional[str] = None
                 "<p><a href='/connect-youtube'>Try again</a></p>",
                 status_code=400
             )
-            
+        
         tokens = token_response.json()
         access_token = tokens.get("access_token")
         refresh_token = tokens.get("refresh_token")
@@ -523,7 +528,6 @@ async def oauth2callback(code: Optional[str] = None, state: Optional[str] = None
         channel_name = channel["snippet"]["title"]
         expires_in = tokens.get("expires_in", 3600)
         token_expires_at = datetime.utcnow() + timedelta(seconds=expires_in)
-        
         try:
             storage_success = YouTubeDatabase.store_oauth_tokens(
                 user_id=user_id,
@@ -550,7 +554,6 @@ async def oauth2callback(code: Optional[str] = None, state: Optional[str] = None
             status_code=500
         )
 
-
 @app.get("/youtube-status")
 async def get_youtube_status(user_id: int = Depends(get_current_user)):
     try:
@@ -576,7 +579,6 @@ async def get_youtube_status(user_id: int = Depends(get_current_user)):
             detail="Internal server error"
         )
 
-
 @app.post("/brand-score")
 async def analyze_brand(data: BrandScoreRequest):
     try:
@@ -599,10 +601,10 @@ async def analyze_brand(data: BrandScoreRequest):
         
         engagement_rate = get_engagement_rate(insta_data, yt_data, tier)
         posting_consistency = get_posting_consistency(insta_data, yt_data, tier)
-        follower_growth = get_follower_growth(insta_data, yt_data, tier, instagram_username)
+        follower_growth = get_follower_growth(insta_data, yt_data, tier, username=instagram_username, channel_id=youtube_channel_id)
         platform_diversity = get_platform_diversity(insta_data, yt_data)
         content_velocity = get_content_velocity(insta_data, yt_data, tier)
-        weekly_progress = get_weekly_progress(insta_data, yt_data, instagram_username)
+        weekly_progress = get_weekly_progress(insta_data, yt_data, username=instagram_username, channel_id=youtube_channel_id)
         
         score_input = {
             "engagement_rate": round(engagement_rate, 2),
@@ -616,14 +618,14 @@ async def analyze_brand(data: BrandScoreRequest):
         
         final_score = calculate_brand_score(score_input, tier)
         
-        # store_snapshot(
-        #     username=instagram_username or youtube_channel_id,
-        #     insta_data=insta_data,
-        #     yt_data=yt_data,
-        #     youtube_channel_id=youtube_channel_id
-        # )
+        previous_score = get_brand_score(channel_id = youtube_channel_id)
+        print(previous_score)
+        previous_engagement = Decimal(previous_score[0]["engagement_rate"]) if previous_score else 0
+        
+        
         score_input["brand_score"] = final_score
         upsert_brand_score(channel_id=youtube_channel_id, score_data=score_input)
+        score_input["previous_engagement"] = round(previous_engagement, 2)
         return {
             "details": score_input,
             "score": final_score,
@@ -642,10 +644,10 @@ def fetch_youtube_data(request: YouTubeRequest):
         if not request.youtube_channel_id or not request.youtube_channel_id.strip():
             raise HTTPException(status_code=400, detail="YouTube channel ID is required")
         
-        video_limit = request.video_limit if request.video_limit is not None else 1000
+        video_limit = request.video_limit if request.video_limit is not None else 200
         
-        if video_limit < 1:
-            video_limit = 50
+        if video_limit < 1 or video_limit > 200:
+            video_limit = 200
         
         existing_data = YouTubeDatabase.channel_data(request.youtube_channel_id)
         
@@ -678,7 +680,6 @@ def fetch_youtube_data(request: YouTubeRequest):
                             "channel_name": channel_data.get('channel_name', 'N/A'),
                             "total_subscribers": channel_data.get('subscriber_count', 0),
                             "total_videos": channel_data.get('total_video_count', 0),
-                            "total_views": channel_data.get('total_view_count', 0),
                             "videos_analyzed": len(video_data),
                             "playlists_found": existing_data.get('playlists_found', 0)
                         },
@@ -728,7 +729,6 @@ def fetch_youtube_data(request: YouTubeRequest):
                 "channel_name": channel_data.get('channel_name', 'N/A'),
                 "total_subscribers": channel_data.get('subscriber_count', 0),
                 "total_videos": channel_data.get('total_video_count', 0),
-                "total_views": channel_data.get('total_view_count', 0),
                 "videos_analyzed": len(video_data),
                 "playlists_found": len(playlist_data)
             },
@@ -772,7 +772,6 @@ def fetch_youtube_data(request: YouTubeRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
-
 @app.post("/youtube-channel-id")
 def get_channel_id(request: YouTubeURLRequest):
     try:
@@ -803,7 +802,6 @@ def get_channel_id(request: YouTubeURLRequest):
             detail=f"Internal server error: {str(e)}"
         )
 
-
 @app.get("/youtube-analytics/{channel_id}")
 def get_channel_data(channel_id: str):
     try:
@@ -820,7 +818,6 @@ def get_channel_data(channel_id: str):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error retrieving analytics for {channel_id}: {e}")
 
-
 @app.get("/youtube-channels")
 def get_channels():
     try:
@@ -832,7 +829,6 @@ def get_channels():
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error retrieving all channels: {e}")
-    
     
 @app.post("/comment-analyze")
 def analyze_comments(request: CommentAnalysisRequest):
@@ -856,7 +852,6 @@ def analyze_comments(request: CommentAnalysisRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error during analysis: {e}")
 
-
 @app.post("/peak-time")
 def peak_time(request:PeakTime):
     try:
@@ -869,7 +864,6 @@ def peak_time(request:PeakTime):
         } 
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
-
 
 @app.post("/growth-suggestions")
 def growth_suggestion(request: GrowthSuggestion):
@@ -995,6 +989,39 @@ def trending_content(request: ContentSuggestions):
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error in content dashboard: {e}")
-    
+
+@app.get("/webhook/youtube")
+async def verify_websub(hub_mode: str = "", hub_challenge: str = "", hub_topic: str = ""):
+    if hub_mode == "subscribe":
+        return PlainTextResponse(content=hub_challenge)
+    return {"status_code": 400}
+
+@app.post("/webhook/youtube")
+async def video_uploaded(request: Request):
+    print("Received YouTube webhook notification")
+    body = await request.body()
+    root = ET.fromstring(body)
+
+    namespace_yt = "{http://www.youtube.com/xml/schemas/2015}"
+    namespace_atom = "{http://www.w3.org/2005/Atom}"
+
+    for entry in root.findall(f"{namespace_atom}entry"):
+        video_id_elem = entry.find(f"{namespace_yt}videoId")
+        channel_id_elem = entry.find(f"{namespace_yt}channelId")
+        published_elem = entry.find(f"{namespace_atom}published")
+        title_elem = entry.find(f"{namespace_atom}title")
+
+        video_id = video_id_elem.text if video_id_elem is not None else ""
+        channel_id = channel_id_elem.text if channel_id_elem is not None else ""
+        published = published_elem.text if published_elem is not None else ""
+        title = title_elem.text if title_elem is not None else ""
+
+
+        logging.info(f"New Video Uploaded: {title} (ID: {video_id}) on channel {channel_id} at {published}")
+
+        if channel_id:
+            get_youtube_data(channel_id=channel_id)
+
+    return Response(status_code=204) 
     
     
