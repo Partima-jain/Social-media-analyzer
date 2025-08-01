@@ -491,7 +491,7 @@ async def oauth2callback(code: Optional[str] = None, state: Optional[str] = None
             token_expires_at=token_expires_at
         )
             
-        subscribe_to_channel(channel_id=channel_id,callback_url="https://43e976b8b60c.ngrok-free.app/webhook/youtube")
+        subscribe_to_channel(channel_id=channel_id,callback_url="https://buildos-ai.perimattic.dev/webhook/youtube")
         return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard?channel_id={channel_id}", status_code=302)
     except Exception as e:
         return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard", status_code=302)
