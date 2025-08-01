@@ -20,35 +20,6 @@ class User(Base):
 
     youtube_credentials = relationship("YouTubeCredentials", back_populates="user")
     
-class YoutubeSnapshot(Base):
-    __tablename__ = 'youtube_snapshot'
-
-    id = Column(BIGINT, primary_key=True, autoincrement=True)
-    channel_id = Column(String(255), index=True, nullable=False)
-    timestamp = Column(TIMESTAMP, default=datetime.utcnow, nullable=False)
-
-    subscribers = Column(BIGINT, nullable=True, default=0)
-    video_id = Column(String(256), nullable=True)
-    video_title = Column(Text, nullable=True)
-    views = Column(BIGINT, nullable=True, default=0)
-    likes = Column(BIGINT, nullable=True, default=0)
-    comments = Column(BIGINT, nullable=True, default=0)
-    
-
-    def to_dict(self):
-        return {
-            "id": self.id,
-            "channel_id": self.channel_id,
-            "timestamp": self.timestamp.isoformat(),
-            "subscribers": self.subscribers,
-            "video_id": self.video_id,
-            "video_title": self.video_title,
-            "views": self.views,
-            "likes": self.likes,
-            "comments": self.comments
-            
-        }
-        
 class BrandScore(Base):
     __tablename__ = 'brand_scores'
     id = Column(Integer, primary_key=True, autoincrement=True)  # New primary key
@@ -108,7 +79,7 @@ class YouTubeData(Base):
 
    
     def to_dict(self):
-        timestamp_str = self.timestamp.isoformat() if self.timestamp else None
+        timestamp_str = self.timestamp.isoformat()
         return {
             "id": self.id,
             "channel_id": self.channel_id,
