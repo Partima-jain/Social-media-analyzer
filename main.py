@@ -643,10 +643,10 @@ def fetch_youtube_data(request: YouTubeRequest):
         if not request.youtube_channel_id or not request.youtube_channel_id.strip():
             raise HTTPException(status_code=400, detail="YouTube channel ID is required")
         
-        video_limit = request.video_limit if request.video_limit is not None else 1000
+        video_limit = request.video_limit if request.video_limit is not None else 200
         
-        if video_limit < 1:
-            video_limit = 50
+        if video_limit < 1 or video_limit > 200:
+            video_limit = 200
         
         existing_data = YouTubeDatabase.channel_data(request.youtube_channel_id)
         
@@ -679,7 +679,6 @@ def fetch_youtube_data(request: YouTubeRequest):
                             "channel_name": channel_data.get('channel_name', 'N/A'),
                             "total_subscribers": channel_data.get('subscriber_count', 0),
                             "total_videos": channel_data.get('total_video_count', 0),
-                            "total_views": channel_data.get('total_view_count', 0),
                             "videos_analyzed": len(video_data),
                             "playlists_found": existing_data.get('playlists_found', 0)
                         },
@@ -729,7 +728,6 @@ def fetch_youtube_data(request: YouTubeRequest):
                 "channel_name": channel_data.get('channel_name', 'N/A'),
                 "total_subscribers": channel_data.get('subscriber_count', 0),
                 "total_videos": channel_data.get('total_video_count', 0),
-                "total_views": channel_data.get('total_view_count', 0),
                 "videos_analyzed": len(video_data),
                 "playlists_found": len(playlist_data)
             },

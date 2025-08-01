@@ -158,7 +158,7 @@ def get_youtube_metrics(channel_id, video_limit=10):
         
 
 
-def get_youtube_data(channel_id, video_limit=50, include_playlists=True):
+def get_youtube_data(channel_id, video_limit=200, include_playlists=True):
     
     log.info(f"Starting comprehensive YouTube data fetch for channel ID: {channel_id}")
     

@@ -97,7 +97,7 @@ class YouTubeDatabase:
                 channel_record.creation_date = creation_date
             channel_record.subscriber_count = summary.get('total_subscribers', 0)
             channel_record.video_count = summary.get('total_videos', 0)
-            channel_record.total_view_count = summary.get('total_view_count', 0)
+            channel_record.total_view_count = summary.get('total_views', 0)
             channel_record.country = channel_data.get('country', '')
             channel_record.profile_picture_url = channel_data.get('profile_picture_url', '')
             channel_record.banner_url = channel_data.get('banner_url', '')
@@ -107,9 +107,9 @@ class YouTubeDatabase:
             channel_record.total_views = video_analytics.get('total_views', 0)
             channel_record.total_likes = video_analytics.get('total_likes', 0)
             channel_record.total_comments = video_analytics.get('total_comments', 0)
-            channel_record.average_views = video_analytics.get('average_views', 0.0)
-            channel_record.average_likes = video_analytics.get('average_likes', 0.0)
-            channel_record.average_comments = video_analytics.get('average_comments', 0.0)
+            channel_record.average_views = video_analytics.get('avg_views_per_video', 0.0)
+            channel_record.average_likes = video_analytics.get('avg_likes_per_video', 0.0)
+            channel_record.average_comments = video_analytics.get('avg_comments_per_video', 0.0)
             channel_record.engagement_rate = video_analytics.get('engagement_rate', 0.0)
             
             db.add(channel_record)
