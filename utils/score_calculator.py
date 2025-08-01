@@ -26,7 +26,7 @@ def create_default_metrics(platform="instagram"):
     }
     
 
-def determine_influencer_tier(total_followers: int) -> str:
+def get_influencer_tier(total_followers: int) -> str:
     if total_followers < 100000:
         return "nano"
     elif total_followers < 1000000:

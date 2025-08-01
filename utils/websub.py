@@ -8,10 +8,12 @@ def subscribe_to_channel(channel_id: str, callback_url: str):
         "hub.mode": "subscribe",
         "hub.topic": topic_url,
         "hub.callback": callback_url,
-        "hub.verify": "async"
+        "hub.verify": "async",
+        "hub.lease_seconds": 864000
     }
 
-    response = requests.post(hub_url, data=data)
-    print(f"Subscription Status: {response.status_code} - {response.text}")
-    return response.status_code == 202
-
+    try:
+        response = requests.post(hub_url, data=data, timeout=10)
+        return response.status_code in (202, 204)
+    except Exception as e:
+        return False
