@@ -891,31 +891,6 @@ def trending_content(request: ContentSuggestions):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error in content dashboard: {e}")
 
-@app.get("/webhook/youtube")
-async def verify_websub(hub_mode: str = "", hub_challenge: str = "", hub_topic: str = ""):
-    if hub_mode == "subscribe":
-        return PlainTextResponse(content=hub_challenge)
-    return {"status_code": 400}
-
-@app.post("/webhook/youtube")
-async def video_uploaded(request: Request):
-    print("Received YouTube webhook notification")
-    body = await request.body()
-    root = ET.fromstring(body)
-
-    namespace_yt = "{http://www.youtube.com/xml/schemas/2015}"
-    namespace_atom = "{http://www.w3.org/2005/Atom}"
-
-    for entry in root.findall(f"{namespace_atom}entry"):
-        channel_id_elem = entry.find(f"{namespace_yt}channelId")
-
-        channel_id = channel_id_elem.text if channel_id_elem is not None else ""
-
-    if channel_id:
-        get_youtube_data(channel_id=channel_id)
-
-    return Response(status_code=204) 
-    
 @app.post("/youtube-videos")
 def get_youtube_videos(request:YoutubeVideoRequest):
     try:
@@ -932,4 +907,68 @@ def get_youtube_videos(request:YoutubeVideoRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error While Fetching: {e}")
 
+
+@app.get("/webhook/youtube")
+async def verify_websub(hub_mode: str = "", hub_challenge: str = "", hub_topic: str = ""):
+    if hub_mode == "subscribe":
+        return PlainTextResponse(content=hub_challenge)
+    return {"status_code": 400}
+
+@app.post("/webhook/youtube")
+async def video_uploaded(request: Request):
+    print("Received YouTube webhook notification")
     
+    body = await request.body()
+    print("RAW Webhook Body:\n", body.decode(errors="replace"))
+
+    try:
+        root = ET.fromstring(body)
+    except ET.ParseError as e:
+        print("XML Parse Error:", e)
+        return Response(status_code=204)
+
+    namespace_yt = "{http://www.youtube.com/xml/schemas/2015}"
+    namespace_atom = "{http://www.w3.org/2005/Atom}"
+
+    for entry in root.findall(f"{namespace_atom}entry"):
+        channel_id_elem = entry.find(f"{namespace_yt}channelId")
+        channel_id = channel_id_elem.text if channel_id_elem is not None else ""
+
+        if channel_id:
+            youtube_data = get_youtube_data(channel_id=channel_id)
+            
+            if youtube_data.get('error'):
+                error_msg = youtube_data['error'].lower()
+                raise HTTPException(status_code=404, detail=f"Error Occured: {error_msg}")
+                
+            channel_data = youtube_data.get('channel_data', {})
+            video_data = youtube_data.get('video_data', [])
+            playlist_data = youtube_data.get('playlist_data', [])
+            
+            video_analytics = compute_video_analytics(video_data)
+            
+            response = {
+                "success": True,
+                "channel_id": channel_id,
+                "summary": {
+                    "channel_name": channel_data.get('channel_name', 'N/A'),
+                    "total_subscribers": channel_data.get('subscriber_count', 0),
+                    "total_videos": channel_data.get('total_video_count', 0),
+                    "videos_analyzed": len(video_data),
+                    "playlists_found": len(playlist_data)
+                },
+                "video_analytics": video_analytics,
+                "channel_data": channel_data,
+                "video_data": video_data,
+                "playlist_data": playlist_data,
+                "metadata": {
+                    "fetched_at": datetime.utcnow().isoformat(),
+                    "video_limit_used": None,
+                    "playlists_included": True,
+                    "api_quota_used": "Comprehensive data fetch uses significant API quota"
+                }
+            }
+            YouTubeDatabase.insert_youtube_data(response)
+
+    return Response(status_code=204)
+
