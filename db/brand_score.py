@@ -25,7 +25,7 @@ def get_brand_score(channel_id: str):
         if not latest:
             return []
 
-        three_days_ago = latest.updated_at - timedelta(days=3)
+        three_days_ago = latest.updated_at - timedelta(days=7)
         previous = (
             db.query(BrandScore)
             .filter(
