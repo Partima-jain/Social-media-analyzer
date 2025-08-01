@@ -71,13 +71,13 @@ def get_paginated_videos(channel_id: str, page: int = 1, page_size: int = 10):
 
             follower_gain = None
             if before_snap and after_snap:
-                follower_gain = after_snap.subscribers - before_snap.subscribers
+                follower_gain = after_snap.subscriber_count - before_snap.subscriber_count
             elif before_snap:
                 latest_snap = db.query(YouTubeData).filter(
                     YouTubeData.channel_id == channel_id
                 ).order_by(YouTubeData.timestamp.desc()).first()
                 if latest_snap:
-                    follower_gain = latest_snap.subscribers - before_snap.subscribers
+                    follower_gain = latest_snap.subscriber_count - before_snap.subscriber_count
 
             result.append({
                 "video_id": video.get("video_id"),

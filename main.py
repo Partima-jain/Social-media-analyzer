@@ -652,58 +652,56 @@ def fetch_youtube_data(request: YouTubeRequest):
         
         existing_data = YouTubeDatabase.channel_data(request.youtube_channel_id)
         
-        if not request.force_refresh and existing_data:
+        data_timestamp = datetime.fromisoformat(existing_data.get('timestamp', ''))
+        time_difference = datetime.utcnow() - data_timestamp
+        if not request.force_refresh and existing_data and time_difference.total_seconds() < 3 * 3600:
             try:
-                data_timestamp = datetime.fromisoformat(existing_data.get('timestamp', ''))
-                time_difference = datetime.utcnow() - data_timestamp
-                
-                if time_difference.days < 3:
-                    channel_data = {
-                        'channel_name': existing_data.get('channel_name', ''),
-                        'subscriber_count': existing_data.get('subscriber_count', 0),
-                        'total_video_count': existing_data.get('total_video_count', 0),
-                        'total_view_count': existing_data.get('total_view_count', 0),
-                        'description': existing_data.get('description', ''),
-                        'country': existing_data.get('country', ''),
-                        'profile_picture_url': existing_data.get('profile_picture_url', ''),
-                        'banner_url': existing_data.get('banner_url', ''),
-                        'creation_date': existing_data.get('creation_date', '')
-                    }
+                channel_data = {
+                    'channel_name': existing_data.get('channel_name', ''),
+                    'subscriber_count': existing_data.get('subscriber_count', 0),
+                    'total_video_count': existing_data.get('total_video_count', 0),
+                    'total_view_count': existing_data.get('total_view_count', 0),
+                    'description': existing_data.get('description', ''),
+                    'country': existing_data.get('country', ''),
+                    'profile_picture_url': existing_data.get('profile_picture_url', ''),
+                    'banner_url': existing_data.get('banner_url', ''),
+                    'creation_date': existing_data.get('creation_date', '')
+                }
                     
-                    video_data = existing_data.get('videos', [])
+                video_data = existing_data.get('videos', [])
 
-                    video_analytics = compute_video_analytics(video_data)
+                video_analytics = compute_video_analytics(video_data)
             
-                    return {
-                        "success": True,
-                        "channel_id": request.youtube_channel_id,
-                        "summary": {
-                            "channel_name": channel_data.get('channel_name', 'N/A'),
-                            "total_subscribers": channel_data.get('subscriber_count', 0),
-                            "total_videos": channel_data.get('total_video_count', 0),
-                            "videos_analyzed": len(video_data),
-                            "playlists_found": existing_data.get('playlists_found', 0)
-                        },
-                        "video_analytics": video_analytics,
-                        "channel_data": channel_data,
-                        "video_data": video_data[:video_limit],
-                        "playlist_data": [],
-                        "metadata": {
-                            "fetched_at": existing_data.get('timestamp', ''),
-                            "video_limit_used": len(video_data),
-                            "playlists_included": request.include_playlists,
-                            "data_source": "database_cache",
-                            "cache_age_days": time_difference.days,
+                return {
+                    "success": True,
+                    "channel_id": request.youtube_channel_id,
+                    "summary": {
+                        "channel_name": channel_data.get('channel_name', 'N/A'),
+                        "total_subscribers": channel_data.get('subscriber_count', 0),
+                        "total_videos": channel_data.get('total_video_count', 0),
+                        "videos_analyzed": len(video_data),
+                        "playlists_found": existing_data.get('playlists_found', 0)
+                    },
+                    "video_analytics": video_analytics,
+                    "channel_data": channel_data,
+                    "video_data": video_data[:video_limit],
+                    "playlist_data": [],
+                    "metadata": {
+                        "fetched_at": existing_data.get('timestamp', ''),
+                        "video_limit_used": len(video_data),
+                        "playlists_included": request.include_playlists,
+                        "data_source": "database_cache",
+                        "cache_age_days": time_difference.days,
                             "api_quota_used": "data from Database"
                         },
-                        "database_storage": {
-                            "success": True,
-                            "analytics_id": existing_data.get('id'),
-                            "videos_stored": len(video_data),
-                            "video_table": existing_data.get('video_table', ''),
-                            "message": f"Using Data data from Database fetched : {time_difference.days} days ago"
-                        }
+                    "database_storage": {
+                        "success": True,
+                        "analytics_id": existing_data.get('id'),
+                        "videos_stored": len(video_data),
+                        "video_table": existing_data.get('video_table', ''),
+                        "message": f"Using Data data from Database fetched : {time_difference.seconds} days ago"
                     }
+                }
             except Exception:
                 pass
             
