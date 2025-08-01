@@ -54,12 +54,16 @@ class HashtagRecommendations(BaseModel):
     channel_id:str
     title:str    
     
-class ContentSuggestions(BaseModel):
-    followers:str
-    domain:str
-    
 class GrowthSuggestion(BaseModel):
     channel_id:str
     
 class PeakTime(BaseModel):
     channel_id:str
+    
+class ContentSuggestions(BaseModel):
+    channel_id:str  
+    followers:str
+    category:str
+    region_code: str = "IN"
+    max_results: int = 10
+    

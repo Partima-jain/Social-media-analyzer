@@ -13,8 +13,7 @@ from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, 
 from utils.score_calculator import calculate_brand_score,determine_influencer_tier,get_tier_weights,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
-from db.tracker import store_snapshot, get_snapshot
-from utils.suggestions import suggest_content,get_growth_suggestions
+from utils.suggestions import get_hashtag_recommendations, suggest_content,get_growth_suggestions
 from utils.users import hash_password, verify_password, create_access_token, verify_token,generate_otp, validate_email, send_email_otp, create_response
 from db.users_db import execute_query
 from utils.comment_analysis import analyze_channel
@@ -24,7 +23,6 @@ from datetime import datetime, timedelta
 from utils.peak_time import get_best_posting_times
 from db.brand_score import upsert_brand_score
 import logging
-from utils.hashtags import get_hashtag_recommendations
 import time
 import os
 
@@ -538,13 +536,13 @@ async def oauth2callback(code: Optional[str] = None, state: Optional[str] = None
             
             if storage_success:
                 log.info(f"Successfully connected YouTube channel {channel_id} for user {user_id}")
-            else:
-                log.error(f"Failed to store tokens for user {user_id}")
-                
+
+            return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard?channel_id={channel_id}", status_code=302)
+
         except Exception as db_error:
             log.error(f"Failed to store tokens for user {user_id}: {db_error}")
 
-            return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard", status_code=200)
+            return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard?channel_id={channel_id}", status_code=200)
     except Exception as e:
         log.error(f"Unexpected error in oauth2callback: {e}")
         return HTMLResponse(
@@ -618,12 +616,12 @@ async def analyze_brand(data: BrandScoreRequest):
         
         final_score = calculate_brand_score(score_input, tier)
         
-        store_snapshot(
-            username=instagram_username or youtube_channel_id,
-            insta_data=insta_data,
-            yt_data=yt_data,
-            youtube_channel_id=youtube_channel_id
-        )
+        # store_snapshot(
+        #     username=instagram_username or youtube_channel_id,
+        #     insta_data=insta_data,
+        #     yt_data=yt_data,
+        #     youtube_channel_id=youtube_channel_id
+        # )
         score_input["brand_score"] = final_score
         upsert_brand_score(channel_id=youtube_channel_id, score_data=score_input)
         return {
@@ -673,7 +671,6 @@ def fetch_youtube_data(request: YouTubeRequest):
 
                     video_analytics = compute_video_analytics(video_data)
             
-                    
                     return {
                         "success": True,
                         "channel_id": request.youtube_channel_id,
@@ -859,34 +856,6 @@ def analyze_comments(request: CommentAnalysisRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error during analysis: {e}")
 
-@app.post("/recommended-hashtags")
-def analyze_hashtags(request: HashtagRecommendations):
-    try:
-        channel_id = request.channel_id
-        title = request.title
-        result = get_hashtag_recommendations(channel_id,title)
-        
-        return {
-            "success": True,
-            "analysis": result
-        }
-
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
-
-@app.post("/suggest-content")
-def content_ideas(request: ContentSuggestions):
-    try:
-        followers = request.followers
-        domain = request.domain
-        result = suggest_content(followers,domain)
-        
-        return {
-            "success": True,
-            "analysis": result
-        } 
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
 
 @app.post("/peak-time")
 def peak_time(request:PeakTime):
@@ -914,49 +883,6 @@ def growth_suggestion(request: GrowthSuggestion):
         } 
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
-
-@app.get("/youtube-trending")
-def get_youtube_trending(region_code: str = "IN", max_results: int = 10):
-    try:
-        url = "https://www.googleapis.com/youtube/v3/videos"
-        params = {
-            "part": "snippet",
-            "chart": "mostPopular",
-            "regionCode": region_code,
-            "maxResults": max_results,
-            "key": os.getenv("YOUTUBE_API_KEY")
-        }
-        response = requests.get(url, params=params)
-        data = response.json()
-
-        if "items" not in data:
-            raise HTTPException(status_code=500, detail="Failed to fetch trending videos from YouTube")
-
-        trending_topics = []
-        for item in data["items"]:
-            snippet = item["snippet"]
-            category_id = snippet.get("categoryId", "unknown")
-            category_name = YOUTUBE_CATEGORY_MAP.get(str(category_id), "Unknown")
-            trending_topics.append({
-                "title": snippet.get("title"),
-                "channelTitle": snippet.get("channelTitle"),
-                "categoryId": category_id,
-                "categoryName": category_name,
-                "tags": snippet.get("tags", []),
-                "publishedAt": snippet.get("publishedAt"),
-                "videoId": item.get("id"),
-                "thumbnail": snippet.get("thumbnails", {}).get("high", {}).get("url")
-            })
-
-        return {
-            "success": True,
-            "region": region_code,
-            "topics": trending_topics
-        }
-    except Exception as e:
-        log.error(f"Error fetching YouTube trending topics: {e}")
-        raise HTTPException(status_code=500, detail="Error fetching YouTube trending topics")
-
 
 @app.post("/youtube-carousel")
 def youtube_content_carousel(request: GrowthSuggestion, video_limit: int = 350):
@@ -1012,6 +938,63 @@ def youtube_content_carousel(request: GrowthSuggestion, video_limit: int = 350):
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error generating content carousel: {e}")
+
+@app.post("/trending-content")
+def trending_content(request: ContentSuggestions):
+    try:
+        channel_id = request.channel_id
+        followers = request.followers
+        category_name = request.category
+        region_code = request.region_code or "IN"
+        max_results = request.max_results or 20
+        category_id = None
+        
+        for key, value in YOUTUBE_CATEGORY_MAP.items():
+            if value.lower() == category_name.lower():
+                category_id = key
+                break
+            
+        if not category_id:
+            raise HTTPException(status_code=400, detail=f"Invalid or unsupported category: {category_name}")
+
+        youtube_api_key = os.getenv("YOUTUBE_API_KEY")
+        url = "https://www.googleapis.com/youtube/v3/videos"
+        params = {
+            "part": "snippet",
+            "chart": "mostPopular",
+            "regionCode": region_code,
+            "maxResults": max_results,
+            "videoCategoryId": category_id,
+            "key": youtube_api_key
+        }
+        
+        response = requests.get(url, params=params)
+        data = response.json()
+
+        trending_titles = []
+        trending_tags = []
+        for item in data.get("items", []):
+            snippet = item.get("snippet", {})
+            vid_category_id = snippet.get("categoryId")
+            if vid_category_id != category_id:
+                continue
+            trending_titles.append(snippet.get("title", ""))
+            trending_tags.extend(snippet.get("tags", []))
+
+        trending_context = ", ".join(trending_titles[:10]) 
+        suggestions = suggest_content(followers, category_name, trending_context)
+
+        get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
+        hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
+
+
+        return {
+            "success": True,
+            "content": suggestions,
+            "hashtags": hashtags
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error in content dashboard: {e}")
     
     
     
