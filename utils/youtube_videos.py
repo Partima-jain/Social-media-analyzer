@@ -41,11 +41,7 @@ def get_paginated_videos(channel_id: str, page: int = 1, page_size: int = 10):
             
         join_time = first_snapshot.timestamp
         print(join_time)
-        # filtered_videos = [
-        #     video for video in videos
-        #     if video.get("published_at") and datetime.fromisoformat(video["published_at"]) >= join_time
-        # ]
-
+        
         total_videos = len(videos)
 
         start = (page - 1) * page_size

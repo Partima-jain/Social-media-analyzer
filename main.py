@@ -12,7 +12,7 @@ from fastapi.responses import RedirectResponse,HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,ContentSuggestions,GrowthSuggestion,PeakTime,YoutubeVideoRequest
-from utils.score_calculator import calculate_brand_score,determine_influencer_tier,get_tier_weights,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
+from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_tier_weights,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
 from utils.suggestions import get_hashtag_recommendations, suggest_content,get_growth_suggestions
@@ -167,8 +167,6 @@ async def signup(user_data: UserSignup):
             token=token
         )
 
-    except HTTPException:
-        raise
     except Exception as e:
         print(f"Error in signup: {e}")
         raise HTTPException(status_code=500, detail="Error creating user")
@@ -207,8 +205,6 @@ async def login(user_data: UserLogin):
             token=token
         )
         
-    except HTTPException:
-        raise
     except Exception as e:
         print(f"Error in login: {e}")
         raise HTTPException(
@@ -268,8 +264,6 @@ async def forgot_password(email_data: ForgotPassword):
             otp=otp
         )
         
-    except HTTPException:
-        raise
     except Exception as e:
         log.error(f"Error in forgot password for {email_data.email}: {e}")
         raise HTTPException(
@@ -329,9 +323,7 @@ async def verify_otp(otp_data: VerifyOTP):
             message="OTP verified successfully",
             status=True
         )
-        
-    except HTTPException:
-        raise
+       
     except Exception as e:
         print(f"Error in verify OTP: {e}")
         raise HTTPException(
@@ -364,9 +356,6 @@ async def change_password(password_data: ChangePassword):
             message="Password changed successfully",
             status=True
         )
-        
-    except HTTPException:
-        raise
     except Exception as e:
         print(f"Error in change password: {e}")
         raise HTTPException(
@@ -439,10 +428,7 @@ async def connect_youtube(user_id: int = Depends(get_current_user)):
         log.info(f"Generating OAuth URL for user {user_id}")
         return {"auth_url": auth_url, "success": True}
         
-    except HTTPException:
-        raise
     except Exception as e:
-        log.error(f"Error in connect_youtube: {e}")
         raise HTTPException(
             status_code=500,
             detail="Failed to generate authorization URL"
@@ -452,23 +438,11 @@ async def connect_youtube(user_id: int = Depends(get_current_user)):
 async def oauth2callback(code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None):
     try:
         if error:
-            log.error(f"OAuth error: {error}")
-            return HTMLResponse(
-                f"<h1>Authorization Error</h1><p>Error: {error}</p>"
-                f"<p><a href='/connect-youtube'>Try again</a></p>",
-                status_code=400
-            )
+            return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard", status_code=302)
         
-        try:
-            state_token, user_id = state.split(":", 1)
-            user_id = int(user_id)
-        except ValueError:
-            log.error(f"Invalid state parameter: {state}")
-            return HTMLResponse(
-                "<h1>Security Error</h1><p>Invalid request state</p>",
-                status_code=400
-            )
-        
+        state_token, user_id = state.split(":", 1)
+        user_id = int(user_id)
+
         token_data = {
             "code": code,
             "client_id": CLIENT_ID,
@@ -480,23 +454,15 @@ async def oauth2callback(code: Optional[str] = None, state: Optional[str] = None
         token_response = requests.post(TOKEN_URL, data=token_data, timeout=30)
         
         if token_response.status_code != 200:
-            log.error(f"Token exchange failed: {token_response.status_code} - {token_response.text}")
-            return HTMLResponse(
-                "<h1>Authentication Error</h1><p>Failed to exchange authorization code</p>"
-                "<p><a href='/connect-youtube'>Try again</a></p>",
-                status_code=400
-            )
+            return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard", status_code=302)
         
         tokens = token_response.json()
         access_token = tokens.get("access_token")
         refresh_token = tokens.get("refresh_token")
         
         if not access_token:
-            log.error("No access token received from Google")
-            return HTMLResponse(
-                "<h1>Authentication Error</h1><p>Invalid token response</p>",
-                status_code=400
-            )
+            return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard", status_code=302)
+        
         headers = {"Authorization": f"Bearer {access_token}"}
         yt_response = requests.get(
             "https://www.googleapis.com/youtube/v3/channels?part=id,snippet&mine=true",
@@ -505,55 +471,32 @@ async def oauth2callback(code: Optional[str] = None, state: Optional[str] = None
         )
         
         if yt_response.status_code != 200:
-            log.error(f"YouTube API error: {yt_response.status_code} - {yt_response.text}")
-            return HTMLResponse(
-                "<h1>YouTube API Error</h1><p>Failed to fetch channel information</p>"
-                f"<p>Status: {yt_response.status_code}</p>",
-                status_code=400
-            )
-        
+            return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard", status_code=302)
+
         yt_data = yt_response.json()
-        log.info(f"YouTube API response for user {user_id}: {yt_data}")
 
         if not yt_data.get("items"):
-            return HTMLResponse(
-                "<h1>No YouTube Channel Found</h1>"
-                "<p>No YouTube channel associated with this Google account</p>"
-                "<p>Please make sure you have a YouTube channel and try again</p>"
-                "<p><a href='/connect-youtube'>Try again</a></p>",
-                status_code=404
-            )
-
+            return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard", status_code=302)
+        
         channel = yt_data["items"][0]
         channel_id = channel["id"]
         channel_name = channel["snippet"]["title"]
         expires_in = tokens.get("expires_in", 3600)
         token_expires_at = datetime.utcnow() + timedelta(seconds=expires_in)
-        try:
-            storage_success = YouTubeDatabase.store_oauth_tokens(
-                user_id=user_id,
-                channel_id=channel_id,
-                channel_name=channel_name,
-                access_token=access_token,
-                refresh_token=refresh_token,
-                token_expires_at=token_expires_at
-            )
-            
-            if storage_success:
-                log.info(f"Successfully connected YouTube channel {channel_id} for user {user_id}")
-
-            return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard?channel_id={channel_id}", status_code=302)
-
-        except Exception as db_error:
-            log.error(f"Failed to store tokens for user {user_id}: {db_error}")
-
-            return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard?channel_id={channel_id}", status_code=200)
-    except Exception as e:
-        log.error(f"Unexpected error in oauth2callback: {e}")
-        return HTMLResponse(
-            "<h1>Server Error</h1><p>An unexpected error occurred. Please try again.</p>",
-            status_code=500
+        
+        YouTubeDatabase.store_oauth_tokens(
+            user_id=user_id,
+            channel_id=channel_id,
+            channel_name=channel_name,
+            access_token=access_token,
+            refresh_token=refresh_token,
+            token_expires_at=token_expires_at
         )
+            
+        # subscribe_to_channel(channel_id=channel_id,callback_url="https://43e976b8b60c.ngrok-free.app//webhook/youtube")
+        return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard?channel_id={channel_id}", status_code=302)
+    except Exception as e:
+        return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard", status_code=302)
 
 @app.get("/youtube-status")
 async def get_youtube_status(user_id: int = Depends(get_current_user)):
@@ -574,7 +517,6 @@ async def get_youtube_status(user_id: int = Depends(get_current_user)):
             }
             
     except Exception as e:
-        log.error(f"Error getting YouTube status for user {user_id}: {e}")
         raise HTTPException(
             status_code=500,
             detail="Internal server error"
@@ -589,7 +531,6 @@ async def analyze_brand(data: BrandScoreRequest):
         insta_data = fetch_instagram_metrics(instagram_username) if instagram_username else create_default_metrics("instagram")
         yt_data = get_youtube_metrics(youtube_channel_id) if youtube_channel_id else create_default_metrics("youtube")
 
-        log.info("Fetched Instagram and YouTube metrics")
         
         total_followers = 0
         if insta_data:
@@ -597,7 +538,7 @@ async def analyze_brand(data: BrandScoreRequest):
         if yt_data:
             total_followers += yt_data.get("subscribers", 0)
         
-        tier = determine_influencer_tier(total_followers)
+        tier = get_influencer_tier(total_followers)
         log.info(f"Determined tier: {tier} for {total_followers} total followers")
         
         engagement_rate = get_engagement_rate(insta_data, yt_data, tier)
@@ -636,16 +577,13 @@ async def analyze_brand(data: BrandScoreRequest):
         }
         
     except Exception as e:
-        log.exception("Error during brand analysis")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/youtube-data")
 def fetch_youtube_data(request: YouTubeRequest):
     try:
-        if not request.youtube_channel_id or not request.youtube_channel_id.strip():
-            raise HTTPException(status_code=400, detail="YouTube channel ID is required")
-        
-        video_limit = request.video_limit if request.video_limit is not None else 200
+       
+        video_limit = request.video_limit if request.video_limit else 200
         
         if video_limit < 1 or video_limit > 200:
             video_limit = 200
@@ -705,11 +643,7 @@ def fetch_youtube_data(request: YouTubeRequest):
             except Exception:
                 pass
             
-        youtube_data = get_youtube_data(
-            channel_id=request.youtube_channel_id,
-            video_limit=video_limit,
-            include_playlists=request.include_playlists
-        )
+        youtube_data = get_youtube_data(channel_id=request.youtube_channel_id,video_limit=video_limit,include_playlists=request.include_playlists)
         
         if youtube_data.get('error'):
             error_msg = youtube_data['error'].lower()
@@ -742,30 +676,9 @@ def fetch_youtube_data(request: YouTubeRequest):
                 "api_quota_used": "Comprehensive data fetch uses significant API quota"
             }
         }
-        
-        try:
-            storage_result = YouTubeDatabase.insert_youtube_data(response)
-            if storage_result["success"]:
-                response["database_storage"] = {
-                    "success": True,
-                    "analytics_id": storage_result["analytics_id"],
-                    "videos_stored": storage_result["videos_stored"],
-                    "video_table": storage_result["video_table"],
-                    "message": f"Stored channel analytics and {storage_result['videos_stored']} videos"
-                }
-            else:
-                response["database_storage"] = {
-                    "success": False,
-                    "error": storage_result["error"],
-                    "message": "Failed to store data in database"
-                }
-        except Exception as db_error:
-            response["database_storage"] = {
-                "success": False,
-                "error": str(db_error),
-                "message": "Database storage failed"
-            }
-        
+        storage_result = YouTubeDatabase.insert_youtube_data(response)
+        if not storage_result["success"]:
+            response["database_storage"] = {"success": False,"error": storage_result["error"],"message": "Failed to store data in database"}
         return response
         
     except Exception as e:
@@ -789,17 +702,8 @@ def get_channel_id(request: YouTubeURLRequest):
             "message": "Channel ID extracted successfully"
         }
         
-    except ValueError as e:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid YouTube URL: {str(e)}"
-        )
     except Exception as e:
-        log.error(f"Error extracting channel ID from URL {request.youtube_url}: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Internal server error: {str(e)}"
-        )
+        raise HTTPException(status_code=500,detail=f"Internal server error: {str(e)}")
 
 @app.get("/youtube-analytics/{channel_id}")
 def get_channel_data(channel_id: str):
@@ -1005,21 +909,12 @@ async def video_uploaded(request: Request):
     namespace_atom = "{http://www.w3.org/2005/Atom}"
 
     for entry in root.findall(f"{namespace_atom}entry"):
-        video_id_elem = entry.find(f"{namespace_yt}videoId")
         channel_id_elem = entry.find(f"{namespace_yt}channelId")
-        published_elem = entry.find(f"{namespace_atom}published")
-        title_elem = entry.find(f"{namespace_atom}title")
 
-        video_id = video_id_elem.text if video_id_elem is not None else ""
         channel_id = channel_id_elem.text if channel_id_elem is not None else ""
-        published = published_elem.text if published_elem is not None else ""
-        title = title_elem.text if title_elem is not None else ""
 
-
-        logging.info(f"New Video Uploaded: {title} (ID: {video_id}) on channel {channel_id} at {published}")
-
-        if channel_id:
-            get_youtube_data(channel_id=channel_id)
+    if channel_id:
+        get_youtube_data(channel_id=channel_id)
 
     return Response(status_code=204) 
     

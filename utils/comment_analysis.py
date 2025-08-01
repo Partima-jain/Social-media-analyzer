@@ -196,11 +196,12 @@ def analyze_comments(comments):
     if not comments:
         return {
             'total_comments': 0,
-            'positive': {'count': 0, 'percentage': 0, 'comments': []},
-            'negative': {'count': 0, 'percentage': 0, 'comments': []},
-            'neutral': {'count': 0, 'percentage': 0, 'comments': []},
-            'average_polarity': 0,
-            'average_subjectivity': 0
+            "positive_comments" :0,
+            'positive_percentage': 0,
+            "negative_comments" :0,
+            'negative_percentage': 0,
+            "neutral_comments" :0,
+            'neutral_percentage': 0
         }
 
     sentiment_results = {'positive': [], 'negative': [], 'neutral': []}
