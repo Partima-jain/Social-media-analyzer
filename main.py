@@ -536,13 +536,13 @@ async def oauth2callback(code: Optional[str] = None, state: Optional[str] = None
             
             if storage_success:
                 log.info(f"Successfully connected YouTube channel {channel_id} for user {user_id}")
-            else:
-                log.error(f"Failed to store tokens for user {user_id}")
-                
+
+            return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard?channel_id={channel_id}", status_code=302)
+
         except Exception as db_error:
             log.error(f"Failed to store tokens for user {user_id}: {db_error}")
 
-            return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard", status_code=200)
+            return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard?channel_id={channel_id}", status_code=200)
     except Exception as e:
         log.error(f"Unexpected error in oauth2callback: {e}")
         return HTMLResponse(
