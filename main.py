@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import requests
 import urllib.parse
+from decimal import Decimal
 import secrets
 from fastapi.responses import RedirectResponse,HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -23,7 +24,7 @@ from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
 from utils.peak_time import get_best_posting_times
-from db.brand_score import upsert_brand_score
+from db.brand_score import upsert_brand_score,get_brand_score
 import logging
 import time
 import os
@@ -617,14 +618,14 @@ async def analyze_brand(data: BrandScoreRequest):
         
         final_score = calculate_brand_score(score_input, tier)
         
-        # store_snapshot(
-        #     username=instagram_username or youtube_channel_id,
-        #     insta_data=insta_data,
-        #     yt_data=yt_data,
-        #     youtube_channel_id=youtube_channel_id
-        # )
+        previous_score = get_brand_score(channel_id = youtube_channel_id)
+        print(previous_score)
+        previous_engagement = Decimal(previous_score[0]["engagement_rate"]) if previous_score else 0
+        
+        
         score_input["brand_score"] = final_score
         upsert_brand_score(channel_id=youtube_channel_id, score_data=score_input)
+        score_input["previous_engagement"] = round(previous_engagement, 2)
         return {
             "details": score_input,
             "score": final_score,
