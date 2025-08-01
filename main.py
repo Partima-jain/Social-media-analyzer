@@ -13,7 +13,6 @@ from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, 
 from utils.score_calculator import calculate_brand_score,determine_influencer_tier,get_tier_weights,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
-from db.tracker import store_snapshot, get_snapshot
 from utils.suggestions import get_hashtag_recommendations, suggest_content,get_growth_suggestions
 from utils.users import hash_password, verify_password, create_access_token, verify_token,generate_otp, validate_email, send_email_otp, create_response
 from db.users_db import execute_query
@@ -617,12 +616,12 @@ async def analyze_brand(data: BrandScoreRequest):
         
         final_score = calculate_brand_score(score_input, tier)
         
-        store_snapshot(
-            username=instagram_username or youtube_channel_id,
-            insta_data=insta_data,
-            yt_data=yt_data,
-            youtube_channel_id=youtube_channel_id
-        )
+        # store_snapshot(
+        #     username=instagram_username or youtube_channel_id,
+        #     insta_data=insta_data,
+        #     yt_data=yt_data,
+        #     youtube_channel_id=youtube_channel_id
+        # )
         score_input["brand_score"] = final_score
         upsert_brand_score(channel_id=youtube_channel_id, score_data=score_input)
         return {
@@ -672,7 +671,6 @@ def fetch_youtube_data(request: YouTubeRequest):
 
                     video_analytics = compute_video_analytics(video_data)
             
-                    
                     return {
                         "success": True,
                         "channel_id": request.youtube_channel_id,

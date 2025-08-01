@@ -69,7 +69,7 @@ def send_email_otp(email: str, otp: str) -> bool:
         message = Mail(
             from_email=os.getenv('SENDGRID_EMAIL'),
             to_emails=email,
-            subject='OTP for Password Reset',
+            subject='Please use this OTP for verification',
             plain_text_content=f'Your OTP is {otp}'
         )
         

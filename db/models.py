@@ -20,37 +20,33 @@ class User(Base):
 
     youtube_credentials = relationship("YouTubeCredentials", back_populates="user")
     
-class Snapshot(Base):
-    __tablename__ = 'snapshots'
+class YoutubeSnapshot(Base):
+    __tablename__ = 'youtube_snapshot'
 
     id = Column(BIGINT, primary_key=True, autoincrement=True)
-    username = Column(VARCHAR(255), index=True, nullable=False)
+    channel_id = Column(String(255), index=True, nullable=False)
     timestamp = Column(TIMESTAMP, default=datetime.utcnow, nullable=False)
 
-    followers = Column(BIGINT, nullable=True, default=0)
-    posts = Column(Integer, nullable=True, default=0)
-    avg_likes = Column(DECIMAL(10, 2), nullable=True, default=0.0)
-    avg_comments = Column(DECIMAL(10, 2), nullable=True, default=0.0)
-
-    videos = Column(Integer, nullable=True, default=0)
     subscribers = Column(BIGINT, nullable=True, default=0)
-    avg_views = Column(DECIMAL(15, 2), nullable=True, default=0.0)
-    channel_id = Column(VARCHAR(255), nullable=True, index=True)
+    video_id = Column(String(256), nullable=True)
+    video_title = Column(Text, nullable=True)
+    views = Column(BIGINT, nullable=True, default=0)
+    likes = Column(BIGINT, nullable=True, default=0)
+    comments = Column(BIGINT, nullable=True, default=0)
     
 
     def to_dict(self):
         return {
-            "followers": self.followers,
-            "posts": self.posts,
-            "avg_likes": self.avg_likes,
-            "avg_comments": self.avg_comments,
-            "videos": self.videos,
-            "subscribers": self.subscribers,
-            "avg_views": self.avg_views,
-            "channel_id": self.channel_id,
-            "username": self.username,
             "id": self.id,
-            "timestamp": self.timestamp.isoformat()
+            "channel_id": self.channel_id,
+            "timestamp": self.timestamp.isoformat(),
+            "subscribers": self.subscribers,
+            "video_id": self.video_id,
+            "video_title": self.video_title,
+            "views": self.views,
+            "likes": self.likes,
+            "comments": self.comments
+            
         }
         
 class BrandScore(Base):
