@@ -20,7 +20,7 @@ from utils.users import hash_password, verify_password, create_access_token, ver
 from db.users_db import execute_query
 from utils.websub import subscribe_to_channel
 from utils.comment_analysis import analyze_channel
-from utils.content_analyzer import get_clarity_score, get_virality_score, get_platform_fit_score,get_intrigue_score
+from utils.content_analyzer import get_virality_score,evaluate_content
 from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
@@ -979,16 +979,12 @@ async def analyze_content(payload: ContentInput):
         text = payload.content
         channel_id = payload.channel_id
 
-        clarity = get_clarity_score(text)
-        platform_fit = get_platform_fit_score(text)
         virality = get_virality_score(text, channel_id=channel_id)
-        intrigue = get_intrigue_score(text)
+        evaluation = evaluate_content(text)
 
         return {
-            "clarity_score": clarity,
-            "platform_fit": platform_fit,
             "virality_score": virality,
-            "intrigue_score": intrigue
+            "evaluation": evaluation
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error analyzing content: {str(e)}")

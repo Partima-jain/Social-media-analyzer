@@ -1,48 +1,37 @@
 from openai import OpenAI
+import cohere
 import os
-from sentence_transformers import SentenceTransformer, util
-from transformers import pipeline
-import textstat
+import numpy as np
+import re
 from dotenv import load_dotenv
 from db.youtube_db import YouTubeDatabase
+from sklearn.metrics.pairwise import cosine_similarity
+
 
 load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-model = SentenceTransformer('all-MiniLM-L6-v2')
-classifier = pipeline("zero-shot-classification")
-zero_shot = pipeline("zero-shot-classification", model="facebook/bart-large-mnli")
+co = cohere.ClientV2(os.getenv("COHERE_API_KEY"))
 
 
-
-def get_clarity_score(text: str) -> int:
-    prompt = f"""
-    Evaluate the clarity of the following content. Rate it on a scale from 0 to 100, where 100 is extremely clear, well-structured, and easy to understand:
-
-    Content:
-    \"\"\"{text}\"\"\"
-
-    Respond with only a single number.
-    """
-
-    response = client.chat.completions.create(
-        model="gpt-4",
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.3
+def cohere_embed(texts):
+    if isinstance(texts, str):
+        texts = [texts]
+    text_inputs = [{"content": [{"type": "text", "text": t}]} for t in texts]
+    response = co.embed(
+    inputs=text_inputs,
+    model="embed-v4.0",
+    input_type="classification",
+    embedding_types=["float"],
     )
 
-    score_text = response.choices[0].message.content.strip()
-    try:
-        return min(max(int(score_text), 0), 100)
-    except:
-        return 0
+    return response.embeddings.float_
        
-
-
 def get_viral_samples(channel_id=None):
     like_ratio=0.05
     videos = YouTubeDatabase.get_videos_by_channel_id(channel_id)
 
     viral_texts = []
+    avg_texts = []
     for video in videos:
         views = video.get("view_count", 0)
         likes = video.get("like_count", 0)
@@ -51,84 +40,113 @@ def get_viral_samples(channel_id=None):
        
         if (views > 0 and likes > 0 and likes / views > like_ratio):
             viral_texts.append(video["title"])
+        else:
+            avg_texts.append(video["title"])
 
-    return viral_texts[:50]
+    return viral_texts[:50], avg_texts[:50]
 
 def get_virality_score(text, channel_id=None):
-    viral_samples = get_viral_samples(channel_id)
-
-    if viral_samples:
-        try:
-            emb_input = model.encode(text, convert_to_tensor=True)
-            emb_viral = model.encode(viral_samples, convert_to_tensor=True)
-            score = util.cos_sim(emb_input, emb_viral).max().item()
-            return round(score * 100, 2)
-        except Exception as e:
-            print(f"Embedding similarity error: {e}")
+    viral_samples, avg_samples = get_viral_samples(channel_id)
 
     try:
-        labels = ["viral"]
-        result = zero_shot(text, candidate_labels=labels, multi_label=True)
-        viral_score = result["scores"][result["labels"].index("viral")]
-        return round(viral_score * 100, 2)
+        emb_input = cohere_embed([text])
+        emb_viral = cohere_embed(viral_samples)
+        emb_avg = cohere_embed(avg_samples)
+
+        viral_sim = cosine_similarity(emb_input, emb_viral)[0].max()
+        avg_sim = cosine_similarity(emb_input, emb_avg)[0].max()
+
+        raw_score = (viral_sim - avg_sim + 1) / 2 * 100
+        return round(min(max(raw_score, 0), 100), 2)
     except Exception as e:
-        print(f"Zero-shot fallback error: {e}")
-        return 0
-
-platform_labels = {
-    "Instagram Reel": (
-        "Visually engaging, fast-paced, trendy hooks, often uses music or effects, "
-        "strong opening within 1 second, designed for high shareability and looping, "
-        "uses popular sounds and relevant hashtags"
-    ),
-    "YouTube Shorts": (
-        "Short-form vertical video (under 60s), punchy storytelling, high energy delivery, "
-        "clear message in first 2 seconds, visual hooks, uses platform memes or challenges, "
-        "aimed at retention and replays"
-    ),
-    "YouTube Video": (
-        "Long-form horizontal video (5–15 mins), structured storytelling, in-depth content, "
-        "educational or entertaining, includes intro-hook, context, value, and CTA, "
-        "well-edited with audience retention strategies (chapters, teasers, engagement prompts)"
-    ),
-    "Podcast": (
-        "Voice-first, deep-dive discussions or storytelling, emotionally resonant or educational, "
-        "conversational tone, clear audio quality, hooks within first minute, "
-        "targets passive listening (commutes, workouts), ideal for building authority or narrative depth"
-    )
-}
+        print(f"[ERROR] Cohere scoring failed: {e}")
+        return 0.0
 
 
-def get_platform_fit_score(text):
-    scores = {}
+
+def parse_scores(raw_text: str):
+    try:
+        scores = {}
+        platform_scores = {}
+
+        for line in raw_text.splitlines():
+            line = line.strip()
+            if not line or ':' not in line:
+                continue
+
+            key, rest = line.split(":", 1)
+            key = key.strip().lower()
+            match = re.search(r"\d+", rest)
+
+            if not match:
+                continue
+
+            score = int(match.group())
+
+            if key in {"clarity", "intrigue", "virality"}:
+                scores[key] = score
+            elif key.startswith("instagram") or key.startswith("youtube") or key.startswith("podcast"):
+                platform_scores[key] = score
+
+        scores["platform_fit"] = platform_scores
+        return scores
+
+    except Exception as e:
+        print(f"[ERROR] Score parsing failed: {e}")
+        return {
+            "clarity": 0,
+            "intrigue": 0,
+            "virality": 0,
+            "platform_fit": {
+                "instagram reel": 0,
+                "youtube short": 0,
+                "youtube video": 0,
+                "podcast": 0
+            }
+        }
     
-    result = classifier(
-        text,
-        candidate_labels=list(platform_labels.keys()),
-        hypothesis_template="This content is best suited for {}."
-    )
-
-    for label, score in zip(result['labels'], result['scores']):
-        scores[label] = round(score * 100, 2)
-
-    return scores
-
-def get_intrigue_score(text: str) -> int:
-    first_sentence = text.split('.')[0].strip()
-
+def evaluate_content(text: str):
     prompt = f"""
-    Rate the intrigue level of the following hook from 0 to 100. Consider curiosity, emotional appeal, suspense, and uniqueness.
-    Hook:
-    "{first_sentence}" Respond with only a single number.
-    """
+You are a world-class content strategist, deeply experienced in analyzing short-form and long-form content for creators ranging from beginners to global celebrities. You understand cultural, linguistic, and regional nuances in how content performs across platforms worldwide.
+
+Analyze the following **hook** and score it across four key criteria:
+
+---
+
+1. **Clarity (0–100)**  
+   → How easily can the general audience (regardless of region or language) understand the core idea or value proposition? Consider language simplicity, structure, and intention clarity.
+
+2. **Intrigue (0–100)**  
+   → How well does it spark curiosity, suspense, emotional pull, novelty, or a desire to continue watching/listening?
+
+3. **Platform Fit (0–100 for each platform)**  
+   → How suitable is this hook (tone, structure, attention-grabbing nature) for:
+   - Instagram Reel
+   - YouTube Short
+   - YouTube Video (long-form)
+   - Podcast
+
+---
+
+Respond **strictly** in this structured format:
+
+Clarity: <score> - <brief reason>  
+Intrigue: <score> - <brief reason>  
+Platform Fit:  
+ Instagram Reel: <score> - <brief reason>  
+ YouTube Short: <score> - <brief reason>  
+ YouTube Video: <score> - <brief reason>  
+ Podcast: <score> - <brief reason>
+
+---
+
+Hook (can be in any language or regional dialect):
+\"\"\"{text}\"\"\"
+"""
     response = client.chat.completions.create(
         model="gpt-4",
         messages=[{"role": "user", "content": prompt}],
         temperature=0.3
     )
-
-    score_text = response.choices[0].message.content
-    
-    base_score = min(max(int(score_text.strip()), 0), 100)
-    return min(base_score, 100)
-
+    scores = parse_scores(response.choices[0].message.content.strip())
+    return scores
