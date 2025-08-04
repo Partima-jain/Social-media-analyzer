@@ -11,7 +11,7 @@ import secrets
 from fastapi.responses import RedirectResponse,HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,ContentSuggestions,GrowthSuggestion,PeakTime,YoutubeVideoRequest
+from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,ContentSuggestions,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput
 from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_tier_weights,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
@@ -20,6 +20,7 @@ from utils.users import hash_password, verify_password, create_access_token, ver
 from db.users_db import execute_query
 from utils.websub import subscribe_to_channel
 from utils.comment_analysis import analyze_channel
+from utils.content_analyzer import get_clarity_score, get_virality_score, get_platform_fit_score,get_intrigue_score
 from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
@@ -972,3 +973,24 @@ async def video_uploaded(request: Request):
 
     return Response(status_code=204)
 
+@app.post("/content-analyze")
+async def analyze_content(payload: ContentInput):
+    try:
+        text = payload.content
+        channel_id = payload.channel_id
+
+        clarity = get_clarity_score(text)
+        platform_fit = get_platform_fit_score(text)
+        virality = get_virality_score(text, channel_id=channel_id)
+        intrigue = get_intrigue_score(text)
+
+        return {
+            "clarity_score": clarity,
+            "platform_fit": platform_fit,
+            "virality_score": virality,
+            "intrigue_score": intrigue
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error analyzing content: {str(e)}")
+    
+    

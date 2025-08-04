@@ -71,3 +71,7 @@ class YoutubeVideoRequest(BaseModel):
     channel_id: str
     Page_Number: int = 1
     Page_Size: int = 10
+
+class ContentInput(BaseModel):
+    content: str
+    channel_id:str
