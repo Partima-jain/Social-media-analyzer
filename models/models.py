@@ -75,3 +75,11 @@ class YoutubeVideoRequest(BaseModel):
 class ContentInput(BaseModel):
     content: str
     channel_id:str
+    
+class ContentAppeal(BaseModel):
+    content: str
+
+class ModifyContent(BaseModel):
+    content:str
+    tone:str
+

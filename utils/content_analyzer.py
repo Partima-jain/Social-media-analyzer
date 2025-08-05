@@ -6,6 +6,7 @@ import re
 from dotenv import load_dotenv
 from db.youtube_db import YouTubeDatabase
 from sklearn.metrics.pairwise import cosine_similarity
+import json
 
 
 load_dotenv()
@@ -107,42 +108,38 @@ def parse_scores(raw_text: str):
     
 def evaluate_content(text: str):
     prompt = f"""
-You are a world-class content strategist, deeply experienced in analyzing short-form and long-form content for creators ranging from beginners to global celebrities. You understand cultural, linguistic, and regional nuances in how content performs across platforms worldwide.
+    You are a world-class strategist specializing in analyzing **captions and hooks** used in short-form and long-form video content. You deeply understand how these elements impact viewer behavior across platforms like Instagram, YouTube, and podcasts, accounting for cultural, linguistic, and regional nuances.
 
-Analyze the following **hook** and score it across four key criteria:
+    Analyze the following **caption or hook** — this may represent either the visual text shown to the viewer, or the spoken opening lines of a video. Evaluate it across three key criteria:
 
----
+    ---
 
-1. **Clarity (0–100)**  
-   → How easily can the general audience (regardless of region or language) understand the core idea or value proposition? Consider language simplicity, structure, and intention clarity.
+    1. **Clarity (0–100)**  
+    → How easily can a broad audience understand the message or value being communicated? Consider simplicity, structure, directness, and clarity of intent.
 
-2. **Intrigue (0–100)**  
-   → How well does it spark curiosity, suspense, emotional pull, novelty, or a desire to continue watching/listening?
+    2. **Intrigue (0–100)**  
+    → How well does it create curiosity, emotional pull, suspense, or a sense of novelty that encourages viewers to keep watching or listening?
 
-3. **Platform Fit (0–100 for each platform)**  
-   → How suitable is this hook (tone, structure, attention-grabbing nature) for:
-   - Instagram Reel
-   - YouTube Short
-   - YouTube Video (long-form)
-   - Podcast
+    3. **Platform Fit (0–100 per platform)**  
+    → How well does the **style, structure, tone, and engagement style** of the caption or hook align with the following platforms:
+    - Instagram Reels
+    - YouTube Shorts
+    - YouTube Videos (long-form)
+    - Podcasts
+    ---
+    Respond **strictly** in this format:
 
----
-
-Respond **strictly** in this structured format:
-
-Clarity: <score> - <brief reason>  
-Intrigue: <score> - <brief reason>  
-Platform Fit:  
- Instagram Reel: <score> - <brief reason>  
- YouTube Short: <score> - <brief reason>  
- YouTube Video: <score> - <brief reason>  
- Podcast: <score> - <brief reason>
-
----
-
-Hook (can be in any language or regional dialect):
-\"\"\"{text}\"\"\"
-"""
+    Clarity: <score> - <brief reason>  
+    Intrigue: <score> - <brief reason>  
+    Platform Fit:  
+     Instagram Reels: <score> - <brief reason>  
+     YouTube Shorts: <score> - <brief reason>  
+     YouTube Videos: <score> - <brief reason>  
+     Podcast: <score> - <brief reason>
+    ---
+    Video Content (caption or Hook content):
+    "{text}"
+    """
     response = client.chat.completions.create(
         model="gpt-4",
         messages=[{"role": "user", "content": prompt}],
@@ -150,3 +147,91 @@ Hook (can be in any language or regional dialect):
     )
     scores = parse_scores(response.choices[0].message.content.strip())
     return scores
+
+
+def get_appealing_percentages(text: str):
+    prompt = f"""
+You are a cultural analyst and cation strategist.
+Analyze the following **caption or video hook**, and estimate what percentage of its appeal aligns with each of the following age groups based on tone, references, style, and emotional triggers:
+- **Gen Z (1997–2012)**: Internet-native, fast-paced, meme-driven, informal, irony-heavy
+- **Millennials (1981–1996)**: Emotionally engaging, nostalgic, structured, socially conscious
+- **Gen X (1965–1980)**: Practical, direct, skeptical, prefers substance and clarity
+Hook:{text}
+
+Respond only in this JSON format:
+{{
+  "Gen Z": <percent>,
+  "Millennials": <percent>,
+  "Gen X": <percent>
+}}
+    """
+
+    response = client.chat.completions.create(
+        model="gpt-4",
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0.4
+    )
+    return json.loads(response.choices[0].message.content.strip())
+
+
+tones = [
+    "Bold",
+  "Playful",
+  "Serious",
+  "Persuasive",
+  "Informative",
+  "Conversational",
+  "Optimistic",
+  "Humorous",
+  "Confident",
+  "Friendly",
+  "Professional",
+  "Empowering",
+  "Authentic",
+  "Urgent",
+  "Inspirational",
+  "Caring",
+  "Sincere",
+  "Direct",
+  "Thoughtful",
+  "Engaging",
+  "Creative",
+  "Passionate",
+  "Respectful",
+  "Witty",
+  "Inspirational",
+  "Emotional",
+  "Authoritative",
+  "Casual",
+  "Educational",
+  "Controversial",
+  "Urgent",
+  "Professional",
+  "Empathetic",
+  "Dramatic",
+  "Minimalist",
+  "Conversational",
+  "Nostalgic"
+]
+
+def get_modify_content(content:str, tone:str):
+    prompt = f"""
+You are a culturally aware, multilingual copywriter specializing in tone shifts.
+
+Your task is to rewrite the given content using the desired tone. Tone must be clearly reflected in sentence structure, word choice, and rhythm — **not just vocabulary**.
+
+Do NOT translate regional expressions into English.
+Maintain hashtags and original language unless instructed otherwise.
+Respect code-mixed format (Hindi + English,Punjabi + English, Gujrati etc) if used.
+Content:"{content}"
+Desired Tone: "{tone}"
+Respond ONLY with the rewritten content — no extra text, no explanation, no quotation marks.
+
+"""
+    response = client.chat.completions.create(
+        model="gpt-4",
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0.3
+    )
+    return response.choices[0].message.content.strip()
+
