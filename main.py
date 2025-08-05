@@ -107,7 +107,7 @@ async def request_otp(email_data: ForgotPassword):
         )
 
         send_email_otp(email_data.email, otp)
-        return {"message": "OTP sent successfully", "status": True, "otp": otp}
+        return {"message": "OTP sent successfully", "status": True}
     except Exception as e:
         print(f"Error sending OTP: {e}")
         raise HTTPException(status_code=500, detail="Failed to send OTP")
@@ -170,7 +170,7 @@ async def signup(user_data: UserSignup):
 
     except Exception as e:
         print(f"Error in signup: {e}")
-        raise HTTPException(status_code=500, detail="Error creating user")
+        raise HTTPException(status_code=500, detail=f"Error creating user: {e}")
 
 @app.post("/users/login", response_model=UserResponse)
 async def login(user_data: UserLogin):
@@ -261,8 +261,7 @@ async def forgot_password(email_data: ForgotPassword):
         
         return UserResponse(
             message="OTP sent successfully you can check your email",
-            status=True,
-            otp=otp
+            status=True
         )
         
     except Exception as e:
