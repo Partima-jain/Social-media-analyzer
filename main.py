@@ -11,7 +11,7 @@ import secrets
 from fastapi.responses import RedirectResponse,HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,ContentSuggestions,GrowthSuggestion,PeakTime,YoutubeVideoRequest
+from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,ContentSuggestions,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent
 from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_tier_weights,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
@@ -20,6 +20,7 @@ from utils.users import hash_password, verify_password, create_access_token, ver
 from db.users_db import execute_query
 from utils.websub import subscribe_to_channel
 from utils.comment_analysis import analyze_channel
+from utils.content_analyzer import get_virality_score,evaluate_content,get_appealing_percentages,get_modify_content
 from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
@@ -971,4 +972,45 @@ async def video_uploaded(request: Request):
             YouTubeDatabase.insert_youtube_data(response)
 
     return Response(status_code=204)
+
+@app.post("/content-analyze")
+async def analyze_content(payload: ContentInput):
+    try:
+        text = payload.content
+        channel_id = payload.channel_id
+
+        virality = get_virality_score(text, channel_id=channel_id)
+        evaluation = evaluate_content(text)
+
+        return {
+            "virality_score": virality,
+            "evaluation": evaluation
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error analyzing content: {str(e)}")
+
+@app.post("/content-appeal")
+async def analyze_content_appeal(request: ContentAppeal):   
+    try:
+        content = request.content
+
+        appealing_percentages = get_appealing_percentages(content)
+
+        return appealing_percentages
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error analyzing content appeal: {str(e)}")    
+    
+@app.post("/modify-content")
+async def modify_content(request: ModifyContent):
+    try:
+        content = request.content
+        tone = request.tone
+
+        result = get_modify_content(content, tone)
+        return {
+            "content":result
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error modifying content: {str(e)}")
+
 
