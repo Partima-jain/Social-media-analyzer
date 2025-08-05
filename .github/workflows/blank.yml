@@ -42,6 +42,7 @@ jobs:
         echo "SENDGRID_API_KEY=${{ secrets.SENDGRID_API_KEY }}" >> .env
         echo "SENDGRID_EMAIL=${{ secrets.SENDGRID_EMAIL }}" >> .env
         echo "JWT_SECRET=${{ secrets.JWT_SECRET }}" >> .env
+        echo "COHERE_API_KEY=${{ secrets.COHERE_API_KEY }}" >> .env
 
     - name: Login to Amazon ECR
       run: |
