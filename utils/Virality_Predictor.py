@@ -276,3 +276,46 @@ def get_vocabulary_appeal(text):
             "summary": "Given Content is not clear for analysis",
             "score": 0.0
         }
+        
+def get_virality_suggestions(content):
+    prompt = f"""
+        You are a content strategist helping creators increase virality.
+
+        Here’s the content:
+        \"\"\"{content}\"\"\"
+
+        Give 3 highly specific, actionable suggestions in short (10-12 words each) to increase its virality.
+
+        Your suggestions should focus on:
+        - Improving the **hook**
+        - Increasing **clarity and relatability**
+        - Making it more **shareable or emotional**
+        - Improving **structure or pacing** (if video/script)
+        - Adding **platform-specific tweaks** (e.g., for Instagram Reels, YouTube Shorts, etc.)
+
+        Output only JSON like this:
+        {{
+        "suggestions": [
+            "Start with a provocative question to grab attention",
+            "Replace generic phrases with niche-specific slang",
+            "Add an emotional twist or personal story in the middle"
+        ]
+        }}
+        """
+    try:
+        response = client.chat.completions.create(
+            model="gpt-4",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.7,
+            max_tokens=150
+        )
+
+        raw = response.choices[0].message.content.strip()
+        data = json.loads(raw)
+        return data.get("suggestions", [])
+
+    except Exception as e:
+        print(f"[Virality Suggestion GPT error] {e}")
+        return ["Could not generate suggestions due to an internal error."]        
+        
+        
