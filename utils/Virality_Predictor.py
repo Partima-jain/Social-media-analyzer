@@ -16,6 +16,41 @@ client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 co = cohere.ClientV2(os.getenv("COHERE_API_KEY"))
 
 
+
+def get_youtube_trends(region_code, category_id, max_results=20):
+    youtube_api_key = os.getenv("YOUTUBE_API_KEY")
+    url = "https://www.googleapis.com/youtube/v3/videos"
+    params = {
+        "part": "snippet",
+        "chart": "mostPopular",
+        "regionCode": region_code,
+        "maxResults": max_results,
+        "videoCategoryId": category_id,
+        "key": youtube_api_key
+    }
+
+    try:
+        response = requests.get(url, params=params)
+        data = response.json()
+
+        trending_titles = []
+        trending_tags = []
+
+        for item in data.get("items", []):
+            snippet = item.get("snippet", {})
+            vid_category_id = snippet.get("categoryId")
+            if vid_category_id != category_id:
+                continue
+            trending_titles.append(snippet.get("title", ""))
+            trending_tags.extend(snippet.get("tags", []))
+
+        return trending_titles, trending_tags
+
+    except Exception as e:
+        print(f"[Trending Fetch Error] {e}")
+        return [], []
+
+
 def cohere_embed(texts):
     if isinstance(texts, str):
         texts = [texts]
@@ -187,38 +222,38 @@ def suggest_content(followers: str, domain: str, trending_context: str = ""):
         return []
 
 
-def get_youtube_trends(region_code, category_id, max_results=20):
-    youtube_api_key = os.getenv("YOUTUBE_API_KEY")
-    url = "https://www.googleapis.com/youtube/v3/videos"
-    params = {
-        "part": "snippet",
-        "chart": "mostPopular",
-        "regionCode": region_code,
-        "maxResults": max_results,
-        "videoCategoryId": category_id,
-        "key": youtube_api_key
-    }
+GENERATION_PROMPTS = {
+    "Gen Z": "This content appeals to Gen Z",
+    "Millennials": "This content appeals to Millennials",
+    "Gen X": "This content appeals to Gen X"
+}
 
+def get_vocabulary_appeal(content: str):
     try:
-        response = requests.get(url, params=params)
-        data = response.json()
+        content_emb = cohere_embed([content])
+        gen_embeds = cohere_embed(list(GENERATION_PROMPTS.values()))
 
-        trending_titles = []
-        trending_tags = []
+        scores = cosine_similarity(content_emb, gen_embeds)[0]
+        
+        appeal = {
+            generation: round(score * 100, 2)
+            for generation, score in zip(GENERATION_PROMPTS.keys(), scores)
+        }
 
-        for item in data.get("items", []):
-            snippet = item.get("snippet", {})
-            vid_category_id = snippet.get("categoryId")
-            if vid_category_id != category_id:
-                continue
-            trending_titles.append(snippet.get("title", ""))
-            trending_tags.extend(snippet.get("tags", []))
+        sorted_appeal = sorted(appeal.items(), key=lambda x: -x[1])
+        output = " · ".join([f"{gen} ({score}%)" for gen, score in sorted_appeal])
 
-        return trending_titles, trending_tags
+        return {
+            "vocabulary_appeal": output,
+            "raw_scores": appeal
+        }
 
     except Exception as e:
-        print(f"[Trending Fetch Error] {e}")
-        return [], []
+        print(f"[Error] Vocabulary appeal scoring failed: {e}")
+        return {
+            "vocabulary_appeal": "Unable to compute",
+            "raw_scores": {}
+        }
 
 
 
