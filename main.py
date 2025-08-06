@@ -1,6 +1,6 @@
 from typing import Optional, Dict, Any
 from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response,File, Form
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse,RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
 import shutil
@@ -8,7 +8,6 @@ import requests
 import urllib.parse
 from decimal import Decimal
 import secrets
-from fastapi.responses import RedirectResponse,HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ContentSuggestions
@@ -21,7 +20,6 @@ from utils.websub import subscribe_to_channel
 from utils.comment_analysis import analyze_channel
 from utils.content_analyzer import evaluate_content,get_appealing_percentages,get_modify_content
 from utils.Virality_Predictor import get_youtube_trends,get_virality_score,get_hashtag_recommendations,suggest_content,get_virality_suggestions,get_image_based_analysis
-from utils.video_analysis import get_video_based_analysis
 from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
@@ -29,7 +27,6 @@ from utils.peak_time import get_best_posting_times
 from db.brand_score import upsert_brand_score,get_brand_score
 from utils.youtube_videos import get_paginated_videos
 import logging
-import tempfile
 import time
 import os
 import xml.etree.ElementTree as ET
@@ -1036,19 +1033,3 @@ async def image_analysis(
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
-
-@app.post("/video-analysis")
-async def video_analysis(video: UploadFile = File(...),caption: str = Form(...)):
-    try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as tmp:
-            content = await video.read()
-            tmp.write(content)
-            tmp.flush()
-
-        result = get_video_based_analysis(tmp.name,caption)
-        return {"content":result}
-
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
-
-        
