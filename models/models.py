@@ -59,16 +59,7 @@ class GrowthSuggestion(BaseModel):
     
 class PeakTime(BaseModel):
     channel_id:str
-    
-class ContentSuggestions(BaseModel):
-    content:str
-    channel_id:str  
-    followers:str
-    category:str
-    hashtags: Optional[List[str]] = None
-    region_code: str = "IN"
-    max_results: int = 20
-    
+
 class YoutubeVideoRequest(BaseModel):
     channel_id: str
     Page_Number: int = 1
@@ -83,13 +74,17 @@ class ContentAppeal(BaseModel):
 class ModifyContent(BaseModel):
     content:str
     tone:str
-
+    
 class ContentVirality(BaseModel):
-    content: str
-    channel_id: str
-    target_platform: str
-    target_audience: str
-    hashtags: List[str]
+    content:str
+    channel_id:str  
+    followers:str
+    category:str
+    hashtags: Optional[List[str]] = None
     region_code: str = "IN"
-    max_results: int = 10
-
+    max_results: int = 20
+    
+class ContentSuggestions(BaseModel):
+     content:str
+     
+     

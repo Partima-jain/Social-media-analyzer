@@ -9,7 +9,7 @@ from collections import Counter
 import json
 from db.youtube_db import YouTubeDatabase
 from sklearn.metrics.pairwise import cosine_similarity
-import numpy as np
+import base64
 
 load_dotenv()
 
@@ -286,9 +286,103 @@ def get_virality_suggestions(content):
         }
 
     except Exception as e:
-        print(f"[Combined GPT error] {e}")
         return {
             "summary": "Language appeal unclear",
             "score": 0.0,
-            "suggestions": ["Could not generate suggestions due to an internal error."]
+            "suggestions": [f"Internal Server Error: {e}"]
         }
+
+def get_image_based_analysis(text, image_bytes):
+    image_base64 = base64.b64encode(image_bytes).decode("utf-8")
+
+    prompt = f"""
+    You are a content strategist and media analyst.
+
+    You are given:
+    1. Visual Content (image)
+    2. Caption / Script: \"\"\"{text}\"\"\"
+    Your tasks:
+    ---
+    1. Vocabulary Appeal Analysis (from the text)**
+
+    - Identify age group most appealed: Gen Z / Millennials / Gen X  
+    - Give a 6–9 word sentence summarizing why  
+    - Give a score (0–100) for strength of appeal
+
+    ---
+
+    2. Image-Text Fusion Insight**
+
+    - Describe in 1 short sentence how the image enhances or weakens the text.
+
+    ---
+
+    3. Virality Suggestions (consider both)**
+
+    Give 3 short (10–12 word) suggestions for making this content and image analysis to go more viral.  
+    Suggestions can relate to:
+    - Hook, tone, relatability
+    - Visual composition or mood
+    - Platform fit (Reels, Shorts, etc.)
+
+    ---
+
+    Respond in JSON like this:
+    {{
+    "vocabulary_appeal": "<short sentence>",
+    "vocabulary_score": <float>,
+    "image_text_comment": "<short sentence>",
+    "suggestions": [
+        "<suggestion 1>",
+        "<suggestion 2>",
+        "<suggestion 3>"
+    ]
+    }}
+    """
+
+    try:
+        response = client.chat.completions.create(
+            model="gpt-4o",
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": f"data:image/jpeg;base64,{image_base64}"
+                            }
+                        }
+                    ]
+                }
+            ],
+            temperature=0.8,
+            max_tokens=500
+        )
+        raw = response.choices[0].message.content.strip()
+
+        if raw.startswith("```json"):
+            raw = raw.removeprefix("```json").removesuffix("```").strip()
+        elif raw.startswith("```"):
+            raw = raw.removeprefix("```").removesuffix("```").strip()
+
+        data = json.loads(raw)
+
+
+        return {
+            "summary": data.get("vocabulary_appeal", ""),
+            "score": round(float(data.get("vocabulary_score", 0.0)), 2),
+            "suggestions": data.get("suggestions", [])
+        }
+
+    except Exception as e:
+        print(f"[Multimodal GPT error] {e}")
+        return {
+            "summary": "Language appeal unclear",
+            "score": 0.0,
+            "image_text_comment": "Image content could not be analyzed.",
+            "suggestions": [f"Internal Server Error: {e}"]
+        }
+
+

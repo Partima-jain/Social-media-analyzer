@@ -1,5 +1,5 @@
 from typing import Optional, Dict, Any
-from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response
+from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response,File, Form
 from fastapi.responses import PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
@@ -11,7 +11,7 @@ import secrets
 from fastapi.responses import RedirectResponse,HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,ContentSuggestions,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality
+from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ContentSuggestions
 from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_growth_suggestions,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
@@ -20,7 +20,7 @@ from db.users_db import execute_query
 from utils.websub import subscribe_to_channel
 from utils.comment_analysis import analyze_channel
 from utils.content_analyzer import evaluate_content,get_appealing_percentages,get_modify_content
-from utils.Virality_Predictor import get_youtube_trends,get_virality_score,get_hashtag_recommendations,suggest_content,get_virality_suggestions
+from utils.Virality_Predictor import get_youtube_trends,get_virality_score,get_hashtag_recommendations,suggest_content,get_virality_suggestions,get_image_based_analysis
 from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
@@ -951,7 +951,7 @@ async def modify_content(request: ModifyContent):
         raise HTTPException(status_code=500, detail=f"Error modifying content: {str(e)}")
 
 @app.post("/virality-predictor")
-def virality_predictor(request: ContentSuggestions):
+def virality_predictor(request: ContentVirality):
     try:
         content = request.content
         channel_id = request.channel_id
@@ -988,22 +988,49 @@ def virality_predictor(request: ContentSuggestions):
         virality = scores["virality_score"]
         historical_match = scores["historical_match_score"]
         
-        virality_summary = get_virality_suggestions(content)
-        vocabulary_summary = virality_summary["summary"]
-        vocabulary_score = virality_summary["score"]
-        virality_suggestions = virality_summary["suggestions"]
-
         return {
             "success": True,
             "content": suggestions,
             "hashtags": hashtags,
             "virality_score": virality,
-            "historical_match_score": historical_match,
+            "historical_match_score": historical_match
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
+
+@app.post("/content-suggestion")
+async def content_suggestion(request : ContentSuggestions):
+    try:
+        content = request.content
+        virality_summary = get_virality_suggestions(content)
+        vocabulary_summary = virality_summary["summary"]
+        vocabulary_score = virality_summary["score"]
+        virality_suggestions = virality_summary["suggestions"]
+        return {
+            "success": True,
             "vocabulary_summary":vocabulary_summary,
             "vocabulary_score":vocabulary_score,
             "Suggestions":virality_suggestions
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
-
-
+        
+@app.post("/image-analysis")
+async def image_analysis(
+    content: str = Form(...),
+    image: UploadFile = File(...)
+):
+    try:
+        image_bytes = await image.read()
+        virality_summary = get_image_based_analysis(content, image_bytes)
+        vocabulary_summary = virality_summary["summary"]
+        vocabulary_score = virality_summary["score"]
+        virality_suggestions = virality_summary["suggestions"]
+        return {
+            "success": True,
+            "vocabulary_summary":vocabulary_summary,
+            "vocabulary_score":vocabulary_score,
+            "Suggestions":virality_suggestions
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
