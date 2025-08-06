@@ -66,7 +66,13 @@ def get_virality_score(text, channel_id=None, trending_titles=None):
         avg_sim = cosine_similarity(emb_input, emb_avg)[0].max()
 
         raw_score = (viral_sim + 0.3 * trending_sim - avg_sim + 1) / 2 * 100
-        return round(min(max(raw_score, 0), 100), 2)
+        virality_score = round(min(max(raw_score, 0), 100), 2)
+        historical_match_score = round(viral_sim * 100, 2)
+
+        return {
+            "virality_score": virality_score,
+            "historical_match_score": historical_match_score
+        }
     except Exception as e:
         print(f"[ERROR] Cohere scoring failed: {e}")
         return 0.0
@@ -215,24 +221,5 @@ def get_youtube_trends(region_code, category_id, max_results=20):
         return [], []
 
 
-def get_historical_match_score(text, channel_id=None):
-    try:
-        viral_samples, avg_sample = get_viral_samples(channel_id)
-
-        if not viral_samples:
-            return 0.0
-
-        emb_input = cohere_embed([text])
-        emb_viral = cohere_embed(viral_samples)
-
-        similarities = cosine_similarity(emb_input, emb_viral)[0]
-        match_score = max(similarities)
-
-        return round(match_score * 100, 2)
-    except Exception as e:
-        print(f"[Historical Match Error] {e}")
-        return 0.0
 
 
-    
- 

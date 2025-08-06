@@ -984,15 +984,18 @@ def virality_predictor(request: ContentSuggestions):
         get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
         hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
 
-        virality_score = get_virality_score(content, channel_id, trending_titles[:20])
-        historical_match_score = get_historical_match_score(content, channel_id)
+        scores = get_virality_score(content, channel_id, trending_titles[:20])
+
+        virality = scores["virality_score"]
+        historical_match = scores["historical_match_score"]
+
 
         return {
             "success": True,
             "content": suggestions,
             "hashtags": hashtags,
-            "virality_score": virality_score,
-            "historical_match_score": historical_match_score
+            "virality_score": virality,
+            "historical_match_score": historical_match
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
