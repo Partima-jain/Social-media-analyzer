@@ -997,10 +997,29 @@ def virality_predictor(request: ContentSuggestions):
             "hashtags": hashtags,
             "virality_score": virality,
             "historical_match_score": historical_match,
-            "vocabulary_appeal": vocabulary_appeal,
+            "vocabulary": vocabulary_appeal,
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
 
+from pydantic import BaseModel
+class ContentRequest(BaseModel):
+    content: str
 
+@app.post("/vocabulary-appeal")
+def content_analyzer(request: ContentRequest):
+    try:
+        content = request.content
+        vocabulary_appeal = get_vocabulary_appeal(content)
+        appeal = vocabulary_appeal["vocabulary_appeal"]
+        score = vocabulary_appeal["vocabulary_score"]
+        
+        return {
+            "success": True,
+            "analysis": {
+                "vocabulary_appeal": appeal,"Score":score
+            }
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error analyzing content: {str(e)}")
 

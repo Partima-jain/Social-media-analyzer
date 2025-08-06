@@ -9,6 +9,7 @@ from collections import Counter
 import json
 from db.youtube_db import YouTubeDatabase
 from sklearn.metrics.pairwise import cosine_similarity
+import numpy as np
 
 load_dotenv()
 
@@ -73,8 +74,6 @@ def get_viral_samples(channel_id=None):
     for video in videos:
         views = video.get("view_count", 0)
         likes = video.get("like_count", 0)
-        comments = video.get("comment_count", 0)
-
        
         if (views > 0 and likes > 0 and likes / views > like_ratio):
             viral_texts.append(video["title"])
@@ -221,40 +220,59 @@ def suggest_content(followers: str, domain: str, trending_context: str = ""):
         print(reply)
         return []
 
-
-GENERATION_PROMPTS = {
-    "Gen Z": "This content appeals to Gen Z",
-    "Millennials": "This content appeals to Millennials",
-    "Gen X": "This content appeals to Gen X"
-}
-
-def get_vocabulary_appeal(content: str):
+def get_vocabulary_appeal(text):
     try:
-        content_emb = cohere_embed([content])
-        gen_embeds = cohere_embed(list(GENERATION_PROMPTS.values()))
+        prompt = f"""
+        You're an expert in media psychology and audience targeting.
 
-        scores = cosine_similarity(content_emb, gen_embeds)[0]
+        Evaluate the following content based on its vocabulary and tone:
+        "{text}"
+
+        Your job:
+        1. Identify the *age group* this content appeals to most, from:
+        • Gen Z (13–25)
+        • Millennials (26–40)
+        • Gen X (41–55)
+
+        2. Write a **6–9 word, natural-sounding** sentence summarizing this, focusing on the *language appeal*. It should sound audience-smart, not robotic.
+
+        Example outputs:
+        - "Relatable slang connects instantly with Gen Z"
+        - "Millennials will vibe with this practical tone"
+        - "Straightforward vocabulary suits Gen X professionals"
+        - "Trendy phrasing speaks Gen Z’s language"
+        - "Confident tone matches Millennial energy"
+
+        3. Give a **percentage score** (0–100) showing how strongly it appeals to that audience based on language.
+
+        **Return only in JSON** like this:
+        {{
+        "vocabulary_appeal": "<your short sentence>",
+        "vocabulary_score": <float>
+        }}
+        """
+
+        response = client.chat.completions.create(
+            model="gpt-4",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.9,
+            max_tokens=100
+        )
+
+        raw_text = response.choices[0].message.content
         
-        appeal = {
-            generation: round(score * 100, 2)
-            for generation, score in zip(GENERATION_PROMPTS.keys(), scores)
-        }
-
-        sorted_appeal = sorted(appeal.items(), key=lambda x: -x[1])
-        output = " · ".join([f"{gen} ({score}%)" for gen, score in sorted_appeal])
-
+        data = json.loads(raw_text)
+        summary = data.get("vocabulary_appeal", "").strip()
+        score = float(data.get("vocabulary_score", 0.0))
+        
         return {
-            "vocabulary_appeal": output,
-            "raw_scores": appeal
+            "summary": summary,
+            "score": round(score, 2)
         }
 
     except Exception as e:
-        print(f"[Error] Vocabulary appeal scoring failed: {e}")
+        print(f"[Vocabulary Appeal GPT error] {e}")
         return {
-            "vocabulary_appeal": "Unable to compute",
-            "raw_scores": {}
+            "summary": "Given Content is not clear for analysis",
+            "score": 0.0
         }
-
-
-
-
