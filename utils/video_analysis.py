@@ -30,7 +30,7 @@ def extract_key_frames(video_path):
     cap = cv2.VideoCapture(video_path)
     fps = cap.get(cv2.CAP_PROP_FPS)
 
-    for start_time, _ in scene_list[:3]:
+    for start_time, _ in scene_list[:5]:
         frame_idx = int(start_time.get_seconds() * fps)
         cap.set(cv2.CAP_PROP_POS_FRAMES, frame_idx)
         success, frame = cap.read()
