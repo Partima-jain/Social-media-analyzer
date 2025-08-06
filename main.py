@@ -20,7 +20,7 @@ from db.users_db import execute_query
 from utils.websub import subscribe_to_channel
 from utils.comment_analysis import analyze_channel
 from utils.content_analyzer import evaluate_content,get_appealing_percentages,get_modify_content
-from utils.Virality_Predictor import get_youtube_trends,get_virality_score,get_hashtag_recommendations,suggest_content
+from utils.Virality_Predictor import get_youtube_trends,get_virality_score,get_hashtag_recommendations,suggest_content,get_historical_match_score
 from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
@@ -985,12 +985,14 @@ def virality_predictor(request: ContentSuggestions):
         hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
 
         virality_score = get_virality_score(content, channel_id, trending_titles[:20])
+        historical_match_score = get_historical_match_score(content, channel_id)
 
         return {
             "success": True,
             "content": suggestions,
             "hashtags": hashtags,
-            "virality_score": virality_score
+            "virality_score": virality_score,
+            "historical_match_score": historical_match_score
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")

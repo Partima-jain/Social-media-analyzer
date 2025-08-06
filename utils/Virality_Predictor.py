@@ -213,5 +213,26 @@ def get_youtube_trends(region_code, category_id, max_results=20):
     except Exception as e:
         print(f"[Trending Fetch Error] {e}")
         return [], []
+
+
+def get_historical_match_score(text, channel_id=None):
+    try:
+        viral_samples, avg_sample = get_viral_samples(channel_id)
+
+        if not viral_samples:
+            return 0.0
+
+        emb_input = cohere_embed([text])
+        emb_viral = cohere_embed(viral_samples)
+
+        similarities = cosine_similarity(emb_input, emb_viral)[0]
+        match_score = max(similarities)
+
+        return round(match_score * 100, 2)
+    except Exception as e:
+        print(f"[Historical Match Error] {e}")
+        return 0.0
+
+
     
-    
+ 

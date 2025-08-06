@@ -160,8 +160,8 @@ def get_appealing_percentages(text: str):
     prompt = f"""
 You are a cultural analyst and cation strategist.
 Analyze the following **caption or video hook**, and estimate How much percent of its appeal aligns with each of the following age groups based on tone, references, style, and emotional triggers:
-- **Gen Z (1997–2012)**: Internet-native, fast-paced, meme-driven, informal, irony-heavy
-- **Millennials (1981–1996)**: Emotionally engaging, nostalgic, structured, socially conscious
+- **Gen Z (1997–2012)**: Internet-native, fast-paced, meme-driven, informal, irony-heavy,trendy slang, Relatable tone, Modern references
+- **Millennials (1981–1996)**: Emotionally engaging, nostalgic, structured, socially conscious,Professional tone
 - **Gen X (1965–1980)**: Practical, direct, skeptical, prefers substance and clarity
 Hook:{text}
 
