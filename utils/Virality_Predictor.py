@@ -1,16 +1,76 @@
-import json
-from typing import List
-from openai import OpenAI
+import cohere
 import os
-from db.youtube_db import YouTubeDatabase
-from collections import Counter
-import re
 from dotenv import load_dotenv
-from db.brand_score import get_brand_score
+from openai import OpenAI
+import re
+import requests
+from typing import List
+from collections import Counter
+import json
+from db.youtube_db import YouTubeDatabase
+from sklearn.metrics.pairwise import cosine_similarity
 
 load_dotenv()
 
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+co = cohere.ClientV2(os.getenv("COHERE_API_KEY"))
+
+
+def cohere_embed(texts):
+    if isinstance(texts, str):
+        texts = [texts]
+    text_inputs = [{"content": [{"type": "text", "text": t}]} for t in texts]
+    response = co.embed(
+    inputs=text_inputs,
+    model="embed-v4.0",
+    input_type="classification",
+    embedding_types=["float"],
+    )
+
+    return response.embeddings.float_
+       
+def get_viral_samples(channel_id=None):
+    like_ratio=0.05
+    videos = YouTubeDatabase.get_videos_by_channel_id(channel_id)
+
+    viral_texts = []
+    avg_texts = []
+    for video in videos:
+        views = video.get("view_count", 0)
+        likes = video.get("like_count", 0)
+        comments = video.get("comment_count", 0)
+
+       
+        if (views > 0 and likes > 0 and likes / views > like_ratio):
+            viral_texts.append(video["title"])
+        else:
+            avg_texts.append(video["title"])
+
+    return viral_texts[:50], avg_texts[:50]
+
+def get_virality_score(text, channel_id=None, trending_titles=None):
+    viral_samples, avg_samples = get_viral_samples(channel_id)
+
+    try:
+        emb_input = cohere_embed([text])
+        emb_viral = cohere_embed(viral_samples)
+        emb_avg = cohere_embed(avg_samples)
+
+        if trending_titles:
+            emb_trending = cohere_embed(trending_titles[:30])
+            trending_sim = cosine_similarity(emb_input, emb_trending)[0].max()
+        else:
+            trending_sim = 0
+            
+        viral_sim = cosine_similarity(emb_input, emb_viral)[0].max()
+        avg_sim = cosine_similarity(emb_input, emb_avg)[0].max()
+
+        raw_score = (viral_sim + 0.3 * trending_sim - avg_sim + 1) / 2 * 100
+        return round(min(max(raw_score, 0), 100), 2)
+    except Exception as e:
+        print(f"[ERROR] Cohere scoring failed: {e}")
+        return 0.0
+
 
 def get_ai_hashtags(title):
     prompt = (
@@ -58,13 +118,18 @@ def get_hashtag_recommendations(channel_id: str, title: str, trending_titles: Li
             all_hashtags.extend(hashtag_pattern.findall(trend_title))
 
         all_hashtags.extend([f"#{tag}" for tag in trending_tags if tag])
-
+        
+        
         cleaned = [tag.lower() for tag in all_hashtags if tag.strip()]
         top_hashtags = [tag for tag, _ in Counter(cleaned).most_common(20)]
 
-        if not top_hashtags:
-            top_hashtags = get_ai_hashtags(title)
-        
+        if len(top_hashtags) < 15:
+            ai_tags = get_ai_hashtags(title)
+            for tag in ai_tags:
+                if tag not in top_hashtags:
+                    top_hashtags.append(tag)
+            top_hashtags = top_hashtags[:20]
+            
         return {
             "hashtags": top_hashtags
         }
@@ -73,6 +138,7 @@ def get_hashtag_recommendations(channel_id: str, title: str, trending_titles: Li
         return {
             "hashtags": []
         }
+
 
 def suggest_content(followers: str, domain: str, trending_context: str = ""):
     trending_part = (
@@ -114,72 +180,38 @@ def suggest_content(followers: str, domain: str, trending_context: str = ""):
         print(reply)
         return []
 
-def get_growth_suggestions(channel_id: str):
-    if not channel_id:
-        return ["Channel ID is required to fetch growth suggestions."]
-    
-    snapshots = get_brand_score(channel_id)
-    if not snapshots:
-        return ["No data found for this channel. Please generate a brand score first."]
 
-    if len(snapshots) == 1:
-        snap = snapshots[0]
-        prompt = f"""
-            You are a growth strategist for influencers and personal brands.
-            Here are the latest metrics for a channel:
-            Engagement Rate: {snap['engagement_rate']}
-            Posting Consistency: {snap['posting_consistency']}
-            Follower Growth: {snap['follower_growth']}
-            Platform Diversity: {snap['platform_diversity']}
-            Content Velocity: {snap['content_velocity']}
-            Weekly Progress: {snap['weekly_progress']}
-            Brand Score: {snap['brand_score']}
-            Tier: {snap['tier']}
-            Based on these, give 3 specific, actionable suggestions on which areas to focus on for growth.
-            Output only the 3 suggestions in bullet points.
-        """
-    else:
-        latest = snapshots[0]
-        previous = snapshots[1]
-        prompt = f"""
-            You are a growth strategist for influencers and personal brands.
-            Here are the two most recent snapshots for a channel:
-            Latest Metrics:
-            Engagement Rate: {latest['engagement_rate']}
-            Posting Consistency: {latest['posting_consistency']}
-            Follower Growth: {latest['follower_growth']}
-            Platform Diversity: {latest['platform_diversity']}
-            Content Velocity: {latest['content_velocity']}
-            Weekly Progress: {latest['weekly_progress']}
-            Brand Score: {latest['brand_score']}
-            Tier: {latest['tier']}
-            Previous Metrics:
-            Engagement Rate: {previous['engagement_rate']}
-            Posting Consistency: {previous['posting_consistency']}
-            Follower Growth: {previous['follower_growth']}
-            Platform Diversity: {previous['platform_diversity']}
-            Content Velocity: {previous['content_velocity']}
-            Weekly Progress: {previous['weekly_progress']}
-            Brand Score: {previous['brand_score']}
-            Tier: {previous['tier']}
-            Analyze the changes and trends. Give 3 specific, actionable suggestions on which areas the user should focus on to improve their growth, mentioning improvements or declines.
-            Output only the 3 suggestions in bullet points.
-        """
-    
+def get_youtube_trends(region_code, category_id, max_results=20):
+    youtube_api_key = os.getenv("YOUTUBE_API_KEY")
+    url = "https://www.googleapis.com/youtube/v3/videos"
+    params = {
+        "part": "snippet",
+        "chart": "mostPopular",
+        "regionCode": region_code,
+        "maxResults": max_results,
+        "videoCategoryId": category_id,
+        "key": youtube_api_key
+    }
+
     try:
-        response = client.chat.completions.create(
-            model="gpt-4",
-            messages=[
-                {"role": "system", "content": "You are a smart, sharp, growth-focused content strategist."},
-                {"role": "user", "content": prompt},
-            ],
-            temperature=0.9,
-            max_tokens=300,
-        )
-        ai_suggestions_raw = response.choices[0].message.content.strip()
-        suggestions = [s.strip("-• \n") for s in ai_suggestions_raw.split("\n") if s.strip()]
+        response = requests.get(url, params=params)
+        data = response.json()
+
+        trending_titles = []
+        trending_tags = []
+
+        for item in data.get("items", []):
+            snippet = item.get("snippet", {})
+            vid_category_id = snippet.get("categoryId")
+            if vid_category_id != category_id:
+                continue
+            trending_titles.append(snippet.get("title", ""))
+            trending_tags.extend(snippet.get("tags", []))
+
+        return trending_titles, trending_tags
+
     except Exception as e:
-        suggestions = [f"AI generation failed: {str(e)}"]
-
-    return suggestions
-
+        print(f"[Trending Fetch Error] {e}")
+        return [], []
+    
+    

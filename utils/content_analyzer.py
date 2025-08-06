@@ -108,36 +108,43 @@ def parse_scores(raw_text: str):
     
 def evaluate_content(text: str):
     prompt = f"""
-    You are a world-class strategist specializing in analyzing **captions and hooks** used in short-form and long-form video content. You deeply understand how these elements impact viewer behavior across platforms like Instagram, YouTube, and podcasts, accounting for cultural, linguistic, and regional nuances.
+    You are a world-class strategist specializing in analyzing **captions and hooks** used in short-form and long-form video content. You understand what makes content go viral across platforms like Instagram, YouTube, and podcasts.
 
-    Analyze the following **caption or hook** — this may represent either the visual text shown to the viewer, or the spoken opening lines of a video. Evaluate it across three key criteria:
+    Analyze the following **caption or hook**. Evaluate it across four key criteria:
 
     ---
 
     1. **Clarity (0–100)**  
-    → How easily can a broad audience understand the message or value being communicated? Consider simplicity, structure, directness, and clarity of intent.
+    → How easy is it to understand? Is the message clear and structured?
 
     2. **Intrigue (0–100)**  
-    → How well does it create curiosity, emotional pull, suspense, or a sense of novelty that encourages viewers to keep watching or listening?
+    → Does it spark curiosity, emotion, suspense, or novelty?
 
-    3. **Platform Fit (0–100 per platform)**  
-    → How well does the **style, structure, tone, and engagement style** of the caption or hook align with the following platforms:
+    3. **Virality (0–100)**  
+    → Based on structure, language, emotional impact, and trends, how likely is this to go viral?
+
+    4. **Platform Fit (0–100 per platform)**  
+    → How well does it match the audience and style of each platform:
     - Instagram Reels
     - YouTube Shorts
-    - YouTube Videos (long-form)
+    - YouTube Videos
     - Podcasts
+
     ---
+
     Respond **strictly** in this format:
 
     Clarity: <score> - <brief reason>  
     Intrigue: <score> - <brief reason>  
+    Virality: <score> - <brief reason>  
     Platform Fit:  
      Instagram Reels: <score> - <brief reason>  
      YouTube Shorts: <score> - <brief reason>  
      YouTube Videos: <score> - <brief reason>  
      Podcast: <score> - <brief reason>
+
     ---
-    Video Content (caption or Hook content):
+    Caption or Hook:
     "{text}"
     """
     response = client.chat.completions.create(
@@ -152,7 +159,7 @@ def evaluate_content(text: str):
 def get_appealing_percentages(text: str):
     prompt = f"""
 You are a cultural analyst and cation strategist.
-Analyze the following **caption or video hook**, and estimate what percentage of its appeal aligns with each of the following age groups based on tone, references, style, and emotional triggers:
+Analyze the following **caption or video hook**, and estimate How much percent of its appeal aligns with each of the following age groups based on tone, references, style, and emotional triggers:
 - **Gen Z (1997–2012)**: Internet-native, fast-paced, meme-driven, informal, irony-heavy
 - **Millennials (1981–1996)**: Emotionally engaging, nostalgic, structured, socially conscious
 - **Gen X (1965–1980)**: Practical, direct, skeptical, prefers substance and clarity
