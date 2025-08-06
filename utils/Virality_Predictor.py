@@ -129,7 +129,7 @@ def get_ai_hashtags(title):
 
     try:
         response = client.chat.completions.create(
-            model="gpt-4",
+            model="gpt-3.5-turbo",
             messages=[
                 {"role": "user", "content": prompt}
             ],
@@ -206,7 +206,7 @@ def suggest_content(followers: str, domain: str, trending_context: str = ""):
         """
 
     response = client.chat.completions.create(
-        model="gpt-4",
+        model="gpt-3.5-turbo",
         messages=[{"role": "user", "content": prompt}],
         temperature=0.85,
     )
@@ -223,39 +223,20 @@ def suggest_content(followers: str, domain: str, trending_context: str = ""):
 
 def get_virality_suggestions(content):
     prompt = f"""
-    You are a content strategist and media psychologist.
+     You are a content strategist and analyst.
 
-    Here is the content:
-    \"\"\"{content}\"\"\"
-
-    Perform two tasks:
-
+    Analyze the following caption : \"\"\"{content}\"\"\"
+    Your tasks:
     ---
-
-    **1. Vocabulary Appeal Analysis**
-
-    • Identify the age group this content appeals to most:
-    - Gen Z (13–25)
-    - Millennials (26–40)
-    - Gen X (41–55)
-
-    • Write a **6–9 word** sentence describing why it appeals to them.
-
-    • Give a **percentage score (0–100)** showing how strongly the language appeals.
-
+    1. Vocabulary Appeal Analysis (from the text)**
+    - Identify age group most appealed: Gen Z / Millennials / Gen X  
+    - Give a 6–9 word sentence summarizing why  
+    - Give a score (0–100) for strength of appeal
     ---
-
-    **2. Virality Suggestions**
-
-    Give 3 highly specific, **short suggestions (10–12 words each)** to improve virality. Focus on:
-    - Hook
-    - Clarity or relatability
-    - Shareability or emotion
-    - Structure or pacing
-    - Platform-fit (YouTube Shorts, Reels, etc.)
-
+    2. Virality Suggestions (consider both)
+    Give 3 short (10–12 word) suggestions for making this content and image analysis to go more viral.  
     ---
-
+    
     Respond only in JSON like this:
     {{
     "vocabulary_appeal": "<short sentence>",
@@ -270,7 +251,7 @@ def get_virality_suggestions(content):
 
     try:
         response = client.chat.completions.create(
-            model="gpt-4",
+            model="gpt-3.5-turbo",
             messages=[{"role": "user", "content": prompt}],
             temperature=0.8,
             max_tokens=250
@@ -298,40 +279,22 @@ def get_image_based_analysis(text, image_bytes):
     prompt = f"""
     You are a content strategist and media analyst.
 
-    You are given:
-    1. Visual Content (image)
-    2. Caption / Script: \"\"\"{text}\"\"\"
+    Analyze the following caption and image. Caption: \"\"\"{text}\"\"\"
     Your tasks:
     ---
     1. Vocabulary Appeal Analysis (from the text)**
-
     - Identify age group most appealed: Gen Z / Millennials / Gen X  
     - Give a 6–9 word sentence summarizing why  
     - Give a score (0–100) for strength of appeal
-
     ---
-
-    2. Image-Text Fusion Insight**
-
-    - Describe in 1 short sentence how the image enhances or weakens the text.
-
-    ---
-
-    3. Virality Suggestions (consider both)**
-
+    2. Virality Suggestions (consider both)
     Give 3 short (10–12 word) suggestions for making this content and image analysis to go more viral.  
-    Suggestions can relate to:
-    - Hook, tone, relatability
-    - Visual composition or mood
-    - Platform fit (Reels, Shorts, etc.)
-
     ---
 
     Respond in JSON like this:
     {{
     "vocabulary_appeal": "<short sentence>",
     "vocabulary_score": <float>,
-    "image_text_comment": "<short sentence>",
     "suggestions": [
         "<suggestion 1>",
         "<suggestion 2>",

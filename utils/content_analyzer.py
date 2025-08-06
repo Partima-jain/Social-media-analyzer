@@ -158,23 +158,23 @@ def evaluate_content(text: str):
 
 def get_appealing_percentages(text: str):
     prompt = f"""
-You are a cultural analyst and cation strategist.
-Analyze the following **caption or video hook**, and estimate How much percent of its appeal aligns with each of the following age groups based on tone, references, style, and emotional triggers:
-- **Gen Z (1997–2012)**: Internet-native, fast-paced, meme-driven, informal, irony-heavy,trendy slang, Relatable tone, Modern references
-- **Millennials (1981–1996)**: Emotionally engaging, nostalgic, structured, socially conscious,Professional tone
-- **Gen X (1965–1980)**: Practical, direct, skeptical, prefers substance and clarity
-Hook:{text}
+    You are a cultural analyst and cation strategist.
+    Analyze the following **caption or video hook**, and estimate How much percent of its appeal aligns with each of the following age groups based on tone, references, style, and emotional triggers:
+    - **Gen Z (1997–2012)**: Internet-native, fast-paced, meme-driven, informal, irony-heavy,trendy slang, Relatable tone, Modern references
+    - **Millennials (1981–1996)**: Emotionally engaging, nostalgic, structured, socially conscious,Professional tone
+    - **Gen X (1965–1980)**: Practical, direct, skeptical, prefers substance and clarity
+    Hook:{text}
 
-Respond only in this JSON format:
-{{
-  "Gen Z": <percent>,
-  "Millennials": <percent>,
-  "Gen X": <percent>
-}}
-    """
+    Respond only in this JSON format:
+    {{
+    "Gen Z": <percent>,
+    "Millennials": <percent>,
+    "Gen X": <percent>
+    }}
+        """
 
     response = client.chat.completions.create(
-        model="gpt-4",
+        model="gpt-3.5-turbo",
         messages=[{"role": "user", "content": prompt}],
         temperature=0.4
     )
@@ -236,7 +236,7 @@ Respond ONLY with the rewritten content — no extra text, no explanation, no qu
 
 """
     response = client.chat.completions.create(
-        model="gpt-4",
+        model="gpt-3.5-turbo",
         messages=[{"role": "user", "content": prompt}],
         temperature=0.3
     )
