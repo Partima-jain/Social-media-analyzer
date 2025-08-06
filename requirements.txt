@@ -93,4 +93,5 @@ opencv-python-headless==4.10.0.82
 pillow==10.3.0
 python-dotenv==1.0.1
 torch==2.2.2
+scenedetect==0.6.2
 git+https://github.com/openai/whisper.git
