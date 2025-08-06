@@ -1,5 +1,5 @@
 from pydantic import BaseModel, EmailStr
-from typing import Optional
+from typing import Optional,List
 
 class UserSignup(BaseModel):
     name: str
@@ -59,14 +59,7 @@ class GrowthSuggestion(BaseModel):
     
 class PeakTime(BaseModel):
     channel_id:str
-    
-class ContentSuggestions(BaseModel):
-    channel_id:str  
-    followers:str
-    category:str
-    region_code: str = "IN"
-    max_results: int = 10
-    
+
 class YoutubeVideoRequest(BaseModel):
     channel_id: str
     Page_Number: int = 1
@@ -74,7 +67,6 @@ class YoutubeVideoRequest(BaseModel):
 
 class ContentInput(BaseModel):
     content: str
-    channel_id:str
     
 class ContentAppeal(BaseModel):
     content: str
@@ -82,4 +74,17 @@ class ContentAppeal(BaseModel):
 class ModifyContent(BaseModel):
     content:str
     tone:str
-
+    
+class ContentVirality(BaseModel):
+    content:str
+    channel_id:str  
+    followers:str
+    category:str
+    hashtags: Optional[List[str]] = None
+    region_code: str = "IN"
+    max_results: int = 20
+    
+class ContentSuggestions(BaseModel):
+     content:str
+     
+     

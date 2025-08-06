@@ -1,6 +1,6 @@
 from typing import Optional, Dict, Any
-from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response
-from fastapi.responses import PlainTextResponse
+from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response,File, Form
+from fastapi.responses import PlainTextResponse,RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
 import shutil
@@ -8,19 +8,18 @@ import requests
 import urllib.parse
 from decimal import Decimal
 import secrets
-from fastapi.responses import RedirectResponse,HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,ContentSuggestions,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent
-from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_tier_weights,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
+from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ContentSuggestions
+from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_growth_suggestions,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
-from utils.suggestions import get_hashtag_recommendations, suggest_content,get_growth_suggestions
 from utils.users import hash_password, verify_password, create_access_token, verify_token,generate_otp, validate_email, send_email_otp, create_response
 from db.users_db import execute_query
 from utils.websub import subscribe_to_channel
 from utils.comment_analysis import analyze_channel
-from utils.content_analyzer import get_virality_score,evaluate_content,get_appealing_percentages,get_modify_content
+from utils.content_analyzer import evaluate_content,get_appealing_percentages,get_modify_content
+from utils.Virality_Predictor import get_youtube_trends,get_virality_score,get_hashtag_recommendations,suggest_content,get_virality_suggestions,get_image_based_analysis
 from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
@@ -834,63 +833,6 @@ def youtube_content_carousel(request: GrowthSuggestion, video_limit: int = 350):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error generating content carousel: {e}")
 
-@app.post("/trending-content")
-def trending_content(request: ContentSuggestions):
-    try:
-        channel_id = request.channel_id
-        followers = request.followers
-        category_name = request.category
-        region_code = request.region_code or "IN"
-        max_results = request.max_results or 20
-        category_id = None
-        
-        for key, value in YOUTUBE_CATEGORY_MAP.items():
-            if value.lower() == category_name.lower():
-                category_id = key
-                break
-            
-        if not category_id:
-            raise HTTPException(status_code=400, detail=f"Invalid or unsupported category: {category_name}")
-
-        youtube_api_key = os.getenv("YOUTUBE_API_KEY")
-        url = "https://www.googleapis.com/youtube/v3/videos"
-        params = {
-            "part": "snippet",
-            "chart": "mostPopular",
-            "regionCode": region_code,
-            "maxResults": max_results,
-            "videoCategoryId": category_id,
-            "key": youtube_api_key
-        }
-        
-        response = requests.get(url, params=params)
-        data = response.json()
-
-        trending_titles = []
-        trending_tags = []
-        for item in data.get("items", []):
-            snippet = item.get("snippet", {})
-            vid_category_id = snippet.get("categoryId")
-            if vid_category_id != category_id:
-                continue
-            trending_titles.append(snippet.get("title", ""))
-            trending_tags.extend(snippet.get("tags", []))
-
-        trending_context = ", ".join(trending_titles[:10]) 
-        suggestions = suggest_content(followers, category_name, trending_context)
-
-        get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
-        hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
-
-
-        return {
-            "success": True,
-            "content": suggestions,
-            "hashtags": hashtags
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error in content dashboard: {e}")
-
 @app.post("/youtube-videos")
 def get_youtube_videos(request:YoutubeVideoRequest):
     try:
@@ -972,23 +914,18 @@ async def video_uploaded(request: Request):
 
     return Response(status_code=204)
 
-@app.post("/content-analyze")
+@app.post("/hook-analyze")
 async def analyze_content(payload: ContentInput):
     try:
         text = payload.content
-        channel_id = payload.channel_id
-
-        virality = get_virality_score(text, channel_id=channel_id)
+        
         evaluation = evaluate_content(text)
 
-        return {
-            "virality_score": virality,
-            "evaluation": evaluation
-        }
+        return evaluation
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error analyzing content: {str(e)}")
 
-@app.post("/content-appeal")
+@app.post("/hook-appeal")
 async def analyze_content_appeal(request: ContentAppeal):   
     try:
         content = request.content
@@ -999,7 +936,7 @@ async def analyze_content_appeal(request: ContentAppeal):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error analyzing content appeal: {str(e)}")    
     
-@app.post("/modify-content")
+@app.post("/modify-hook")
 async def modify_content(request: ModifyContent):
     try:
         content = request.content
@@ -1012,4 +949,87 @@ async def modify_content(request: ModifyContent):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error modifying content: {str(e)}")
 
+@app.post("/virality-predictor")
+def virality_predictor(request: ContentVirality):
+    try:
+        content = request.content
+        channel_id = request.channel_id
+        followers = request.followers
+        category_name = request.category
+        hashtags= request.hashtags or []
+        region_code = request.region_code or "IN"
+        max_results = request.max_results or 20
+        category_id = None
+        
+        for key, value in YOUTUBE_CATEGORY_MAP.items():
+            if value.lower() == category_name.lower():
+                category_id = key
+                break
+            
+        if not category_id:
+            raise HTTPException(status_code=400, detail=f"Invalid category: {category_name}")
 
+        trending_titles, trending_tags = get_youtube_trends(region_code=region_code, category_id=category_id, max_results=max_results)
+
+        if hashtags:
+            trending_tags.extend([f"#{tag.lstrip('#')}" for tag in hashtags])
+
+        trending_tags = list(dict.fromkeys(trending_tags))
+
+        trending_context = ", ".join(trending_titles) 
+        suggestions = suggest_content(followers, category_name, trending_context)
+
+        get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
+        hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
+
+        scores = get_virality_score(content, channel_id, trending_titles[:20])
+
+        virality = scores["virality_score"]
+        historical_match = scores["historical_match_score"]
+        
+        return {
+            "success": True,
+            "content": suggestions,
+            "hashtags": hashtags,
+            "virality_score": virality,
+            "historical_match_score": historical_match
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
+
+@app.post("/content-suggestion")
+async def content_suggestion(request : ContentSuggestions):
+    try:
+        content = request.content
+        virality_summary = get_virality_suggestions(content)
+        vocabulary_summary = virality_summary["summary"]
+        vocabulary_score = virality_summary["score"]
+        virality_suggestions = virality_summary["suggestions"]
+        return {
+            "success": True,
+            "vocabulary_summary":vocabulary_summary,
+            "vocabulary_score":vocabulary_score,
+            "Suggestions":virality_suggestions
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
+        
+@app.post("/image-analysis")
+async def image_analysis(
+    content: str = Form(...),
+    image: UploadFile = File(...)
+):
+    try:
+        image_bytes = await image.read()
+        virality_summary = get_image_based_analysis(content, image_bytes)
+        vocabulary_summary = virality_summary["summary"]
+        vocabulary_score = virality_summary["score"]
+        virality_suggestions = virality_summary["suggestions"]
+        return {
+            "success": True,
+            "vocabulary_summary":vocabulary_summary,
+            "vocabulary_score":vocabulary_score,
+            "Suggestions":virality_suggestions
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
