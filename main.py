@@ -20,7 +20,7 @@ from db.users_db import execute_query
 from utils.websub import subscribe_to_channel
 from utils.comment_analysis import analyze_channel
 from utils.content_analyzer import evaluate_content,get_appealing_percentages,get_modify_content
-from utils.Virality_Predictor import get_youtube_trends,get_virality_score,get_hashtag_recommendations,suggest_content,get_vocabulary_appeal,get_virality_suggestions
+from utils.Virality_Predictor import get_youtube_trends,get_virality_score,get_hashtag_recommendations,suggest_content,get_virality_suggestions
 from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
@@ -987,10 +987,11 @@ def virality_predictor(request: ContentSuggestions):
 
         virality = scores["virality_score"]
         historical_match = scores["historical_match_score"]
-
-        vocabulary_appeal = get_vocabulary_appeal(content)
         
-        virality_suggestions = get_virality_suggestions(content)
+        virality_summary = get_virality_suggestions(content)
+        vocabulary_summary = virality_summary["summary"]
+        vocabulary_score = virality_summary["score"]
+        virality_suggestions = virality_summary["suggestions"]
 
         return {
             "success": True,
@@ -998,7 +999,8 @@ def virality_predictor(request: ContentSuggestions):
             "hashtags": hashtags,
             "virality_score": virality,
             "historical_match_score": historical_match,
-            "vocabulary": vocabulary_appeal,
+            "vocabulary_summary":vocabulary_summary,
+            "vocabulary_score":vocabulary_score,
             "Suggestions":virality_suggestions
         }
     except Exception as e:

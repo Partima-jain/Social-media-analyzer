@@ -220,102 +220,75 @@ def suggest_content(followers: str, domain: str, trending_context: str = ""):
         print(reply)
         return []
 
-def get_vocabulary_appeal(text):
-    try:
-        prompt = f"""
-        You're an expert in media psychology and audience targeting.
 
-        Evaluate the following content based on its vocabulary and tone:
-        "{text}"
-
-        Your job:
-        1. Identify the *age group* this content appeals to most, from:
-        • Gen Z (13–25)
-        • Millennials (26–40)
-        • Gen X (41–55)
-
-        2. Write a **6–9 word, natural-sounding** sentence summarizing this, focusing on the *language appeal*. It should sound audience-smart, not robotic.
-
-        Example outputs:
-        - "Relatable slang connects instantly with Gen Z"
-        - "Millennials will vibe with this practical tone"
-        - "Straightforward vocabulary suits Gen X professionals"
-        - "Trendy phrasing speaks Gen Z’s language"
-        - "Confident tone matches Millennial energy"
-
-        3. Give a **percentage score** (0–100) showing how strongly it appeals to that audience based on language.
-
-        **Return only in JSON** like this:
-        {{
-        "vocabulary_appeal": "<your short sentence>",
-        "vocabulary_score": <float>
-        }}
-        """
-
-        response = client.chat.completions.create(
-            model="gpt-4",
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.9,
-            max_tokens=100
-        )
-
-        raw_text = response.choices[0].message.content
-        
-        data = json.loads(raw_text)
-        summary = data.get("vocabulary_appeal", "").strip()
-        score = float(data.get("vocabulary_score", 0.0))
-        
-        return {
-            "summary": summary,
-            "score": round(score, 2)
-        }
-
-    except Exception as e:
-        print(f"[Vocabulary Appeal GPT error] {e}")
-        return {
-            "summary": "Given Content is not clear for analysis",
-            "score": 0.0
-        }
-        
 def get_virality_suggestions(content):
     prompt = f"""
-        You are a content strategist helping creators increase virality.
+    You are a content strategist and media psychologist.
 
-        Here’s the content:
-        \"\"\"{content}\"\"\"
+    Here is the content:
+    \"\"\"{content}\"\"\"
 
-        Give 3 highly specific, actionable suggestions in short (10-12 words each) to increase its virality.
+    Perform two tasks:
 
-        Your suggestions should focus on:
-        - Improving the **hook**
-        - Increasing **clarity and relatability**
-        - Making it more **shareable or emotional**
-        - Improving **structure or pacing** (if video/script)
-        - Adding **platform-specific tweaks** (e.g., for Instagram Reels, YouTube Shorts, etc.)
+    ---
 
-        Output only JSON like this:
-        {{
-        "suggestions": [
-            "Start with a provocative question to grab attention",
-            "Replace generic phrases with niche-specific slang",
-            "Add an emotional twist or personal story in the middle"
-        ]
-        }}
-        """
+    **1. Vocabulary Appeal Analysis**
+
+    • Identify the age group this content appeals to most:
+    - Gen Z (13–25)
+    - Millennials (26–40)
+    - Gen X (41–55)
+
+    • Write a **6–9 word** sentence describing why it appeals to them.
+
+    • Give a **percentage score (0–100)** showing how strongly the language appeals.
+
+    ---
+
+    **2. Virality Suggestions**
+
+    Give 3 highly specific, **short suggestions (10–12 words each)** to improve virality. Focus on:
+    - Hook
+    - Clarity or relatability
+    - Shareability or emotion
+    - Structure or pacing
+    - Platform-fit (YouTube Shorts, Reels, etc.)
+
+    ---
+
+    Respond only in JSON like this:
+    {{
+    "vocabulary_appeal": "<short sentence>",
+    "vocabulary_score": <float>,
+    "suggestions": [
+        "<suggestion 1>",
+        "<suggestion 2>",
+        "<suggestion 3>"
+    ]
+    }}
+    """
+
     try:
         response = client.chat.completions.create(
             model="gpt-4",
             messages=[{"role": "user", "content": prompt}],
-            temperature=0.7,
-            max_tokens=150
+            temperature=0.8,
+            max_tokens=250
         )
 
         raw = response.choices[0].message.content.strip()
         data = json.loads(raw)
-        return data.get("suggestions", [])
+
+        return {
+            "summary": data.get("vocabulary_appeal", "").strip(),
+            "score": round(float(data.get("vocabulary_score", 0.0)), 2),
+            "suggestions": data.get("suggestions", [])
+        }
 
     except Exception as e:
-        print(f"[Virality Suggestion GPT error] {e}")
-        return ["Could not generate suggestions due to an internal error."]        
-        
-        
+        print(f"[Combined GPT error] {e}")
+        return {
+            "summary": "Language appeal unclear",
+            "score": 0.0,
+            "suggestions": ["Could not generate suggestions due to an internal error."]
+        }
