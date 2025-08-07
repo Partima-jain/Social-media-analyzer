@@ -77,3 +77,23 @@ class InstagramDatabase:
             return {"success": False, "error": "database_error"}
         finally:
             db.close()
+    
+    @staticmethod
+    def delete_instagram_credentials(user_id: int) -> dict:
+        db = SessionLocal()
+        try:
+            cred = db.query(InstagramCredentials).filter(
+                InstagramCredentials.user_id == user_id
+            ).first()
+            if cred:
+                db.delete(cred)
+                db.commit()
+                return {"success": True}
+            else:
+                return {"success": False, "error": "No credentials found"}
+        except Exception as e:
+            log.error(f"Database error deleting Instagram credentials: {e}")
+            db.rollback()
+            return {"success": False, "error": "database_error"}
+        finally:
+            db.close()

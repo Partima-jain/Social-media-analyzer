@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BuildOS-AI Test Interface</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .section {
+            margin-bottom: 30px;
+            padding: 20px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+        }
+        .button {
+            padding: 10px 20px;
+            margin: 5px;
+            border: none;
+            border-radius: 5px;
+            background-color: #007bff;
+            color: white;
+            cursor: pointer;
+        }
+        .button:hover {
+            background-color: #0056b3;
+        }
+        #response {
+            margin-top: 20px;
+            padding: 10px;
+            background-color: #f8f9fa;
+            border-radius: 5px;
+            white-space: pre-wrap;
+        }
+        .input-group {
+            margin: 10px 0;
+        }
+        input, textarea {
+            margin: 5px 0;
+            padding: 5px;
+            width: 100%;
+            box-sizing: border-box;
+        }
+    </style>
+</head>
+<body>
+    <h1>BuildOS-AI Test Interface</h1>
+
+    <div class="section">
+        <h2>Authentication</h2>
+        <button class="button" onclick="login()">Login</button>
+        <button class="button" onclick="signup()">Signup</button>
+        <div class="input-group">
+            <input type="email" id="email" placeholder="Email">
+            <input type="password" id="password" placeholder="Password">
+        </div>
+    </div>
+
+    <div class="section">
+        <h2>Social Connections</h2>
+        <button class="button" onclick="connectFacebook()">Connect Facebook</button>
+    </div>
+
+    <div id="response"></div>
+
+    <script>
+        const API_BASE = 'http://localhost:8000';
+        let token = localStorage.getItem('token');
+
+        // Handle OAuth redirects
+        window.onload = function() {
+            const urlParams = new URLSearchParams(window.location.search);
+            const code = urlParams.get('code');
+            const state = urlParams.get('state');
+            const error = urlParams.get('error');
+            const storedState = localStorage.getItem('facebook_state');
+
+            if (code && state) {
+                if (state !== storedState) {
+                    showResponse({
+                        error: "Invalid state parameter",
+                        details: "Possible CSRF attack"
+                    });
+                    return;
+                }
+                // Clear stored state
+                localStorage.removeItem('facebook_state');
+                
+                // Handle the OAuth callback
+                if (window.location.pathname.includes('facebook')) {
+                    handleFacebookCallback(code, state);
+                }
+            } else if (error) {
+                showResponse({
+                    error: "OAuth Error",
+                    details: error,
+                    description: urlParams.get('error_description')
+                });
+            }
+        };
+
+        function showResponse(data) {
+            document.getElementById('response').textContent = JSON.stringify(data, null, 2);
+        }
+
+        async function makeRequest(endpoint, method = 'GET', body = null) {
+            const headers = {
+                'Content-Type': 'application/json'
+            };
+            if (token) {
+                headers['Authorization'] = `Bearer ${token}`;
+            }
+
+            const response = await fetch(`${API_BASE}${endpoint}`, {
+                method,
+                headers,
+                body: body ? JSON.stringify(body) : null
+            });
+
+            const data = await response.json();
+            showResponse(data);
+            return data;
+        }
+
+        async function login() {
+            const email = document.getElementById('email').value;
+            const password = document.getElementById('password').value;
+            const data = await makeRequest('/users/login', 'POST', { email, password });
+            if (data.token) {
+                token = data.token;
+                localStorage.setItem('token', token);
+            }
+        }
+
+        async function signup() {
+            const email = document.getElementById('email').value;
+            const password = document.getElementById('password').value;
+            const data = await makeRequest('/users/signup', 'POST', { 
+                email, 
+                password,
+                name: email.split('@')[0]
+            });
+        }
+
+        
+async function connectFacebook() {
+    try {
+        const data = await makeRequest('/connect-facebook');
+        if (data.auth_url) {
+            // Store current state for validation after redirect
+            const authUrl = new URL(data.auth_url);
+            localStorage.setItem('facebook_state', authUrl.searchParams.get('state'));
+            
+            // Add test mode indicator to UI
+            if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+                showResponse({
+                    status: 'info',
+                    message: 'Running in development mode - using test configuration'
+                });
+            }
+            
+            window.location.href = authUrl.toString();        async function checkAppeal() {
+            const content = document.getElementById('content').value;
+            await makeRequest('/hook-appeal', 'POST', { content });
+        }
+
+        async function predictVirality() {
+            const content = document.getElementById('content').value;
+            const youtubeChannel = document.getElementById('youtubeChannel').value;
+            await makeRequest('/virality-predictor', 'POST', {
+                content,
+                channel_id: youtubeChannel,
+                category: "Entertainment",
+                followers: 1000
+            });
+        }
+
+        async function handleFacebookCallback(code, state) {
+            try {
+                const data = await makeRequest(`/oauth2callback/facebook?code=${code}&state=${state}`);
+                if (data.success) {
+                    showResponse({
+                        success: true,
+                        message: "Successfully connected Facebook account"
+                    });
+                }
+            } catch (error) {
+                const errorMessage = error.message || '';
+                let helpMessage = '';
+                
+                if (errorMessage.includes('not active')) {
+                    helpMessage = 'The Facebook App is in Development mode. Please ensure you are added as a tester or make the app live.';
+                } else if (errorMessage.includes('domain')) {
+                    helpMessage = 'The domain is not authorized. Add it to the Facebook App settings.';
+                }
+                
+                showResponse({
+                    error: "Failed to complete Facebook connection",
+                    details: errorMessage,
+                    help: helpMessage,
+                    action: "Please contact the app administrator or try again after being added as a tester"
+                });
+            }
+        }
+    </script>
+</body>
+</html>

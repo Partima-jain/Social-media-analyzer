@@ -1164,5 +1164,18 @@ async def instagram_oauth_callback(code: str = None, state: str = None, error: s
         log.error(f"Error in Instagram OAuth callback: {e}")
         return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=unexpected_error")
 
+@app.delete("/disconnect-instagram")
+async def disconnect_instagram(current_user: int = Depends(get_current_user)):
+   
+    try:
+        result = InstagramDatabase.delete_instagram_credentials(user_id=current_user)
+        if result.get("success"):
+            return {"success": True, "message": "Instagram credentials deleted"}
+        else:
+            return {"success": False, "error": result.get("error", "Unknown error")}
+    except Exception as e:
+        log.error(f"Error deleting Instagram credentials: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error")
+
 
 
