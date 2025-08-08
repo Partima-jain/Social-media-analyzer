@@ -67,7 +67,8 @@ class YoutubeVideoRequest(BaseModel):
 
 class ContentInput(BaseModel):
     content: str
-    
+    platform: str
+
 class ContentAppeal(BaseModel):
     content: str
 

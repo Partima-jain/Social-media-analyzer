@@ -25,6 +25,7 @@ from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
 from utils.peak_time import get_best_posting_times
 from db.brand_score import upsert_brand_score,get_brand_score
+from db.instagram_db import InstagramDatabase
 from utils.youtube_videos import get_paginated_videos
 import logging
 import time
@@ -73,6 +74,9 @@ REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI")
 SCOPE = "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/userinfo.email"
 AUTH_BASE = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
+INSTAGRAM_CLIENT_ID = os.getenv("INSTAGRAM_CLIENT_ID")
+INSTAGRAM_CLIENT_SECRET = os.getenv("INSTAGRAM_CLIENT_SECRET")
+INSTAGRAM_REDIRECT_URI = os.getenv("INSTAGRAM_REDIRECT_URI")
 
 uploads_dir = Path("uploads")
 uploads_dir.mkdir(exist_ok=True)
@@ -849,7 +853,6 @@ def get_youtube_videos(request:YoutubeVideoRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error While Fetching: {e}")
 
-
 @app.get("/webhook/youtube")
 async def verify_websub(hub_mode: str = "", hub_challenge: str = "", hub_topic: str = ""):
     if hub_mode == "subscribe":
@@ -918,8 +921,9 @@ async def video_uploaded(request: Request):
 async def analyze_content(payload: ContentInput):
     try:
         text = payload.content
+        platform = payload.platform
         
-        evaluation = evaluate_content(text)
+        evaluation = evaluate_content(text,platform)
 
         return evaluation
     except Exception as e:
@@ -1033,3 +1037,145 @@ async def image_analysis(
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
+
+@app.get("/connect-instagram")
+async def connect_instagram(user_id: int = Depends(get_current_user)):
+
+    state = secrets.token_urlsafe(32)
+    encoded_state = f"{state}:{user_id}"
+    params = {
+        "client_id": INSTAGRAM_CLIENT_ID,
+        "redirect_uri": INSTAGRAM_REDIRECT_URI,
+        "state": encoded_state,
+        "scope": "email,public_profile,business_management,ads_management,instagram_basic",  # Add more as needed
+        "response_type": "code",
+        "auth_type": "rerequest"
+    }
+    
+    if os.getenv("ENVIRONMENT") == "development":
+        params.update({
+            "auth_type": "rerequest",
+            "debug": "true",
+            "fields": "name,email,business_management,ads_management,instagram_basic"
+        })
+    
+    auth_url = f"https://www.facebook.com/v19.0/dialog/oauth?{urllib.parse.urlencode(params)}"
+    return {"auth_url": auth_url, "success": True}
+
+@app.get("/oauth2callback/instagram")
+async def instagram_oauth_callback(code: str = None, state: str = None, error: str = None):
+    if error:
+        return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=oauth_error")
+    
+    try:
+        if not all([INSTAGRAM_CLIENT_ID, INSTAGRAM_CLIENT_SECRET, INSTAGRAM_REDIRECT_URI]):
+            log.error("Missing Instagram OAuth credentials")
+            return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=oauth_config_error")
+            
+        state_token, user_id = state.split(":", 1)
+        user_id = int(user_id)
+
+        token_data = {
+            "client_id": INSTAGRAM_CLIENT_ID,
+            "client_secret": INSTAGRAM_CLIENT_SECRET,
+            "redirect_uri": INSTAGRAM_REDIRECT_URI,
+            "code": code
+        }
+        token_response = requests.get(
+            "https://graph.facebook.com/v19.0/oauth/access_token",
+            params=token_data
+        )
+        if token_response.status_code != 200:
+            return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=token_error")
+        tokens = token_response.json()
+        short_lived_token = tokens.get("access_token")
+
+        long_lived_token_data = {
+            "grant_type": "fb_exchange_token",
+            "client_id": INSTAGRAM_CLIENT_ID,
+            "client_secret": INSTAGRAM_CLIENT_SECRET,
+            "fb_exchange_token": short_lived_token
+        }
+        long_lived_response = requests.get(
+            "https://graph.facebook.com/v19.0/oauth/access_token",
+            params=long_lived_token_data
+        )
+        if long_lived_response.status_code != 200:
+            return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=long_lived_token_error")
+        long_lived_tokens = long_lived_response.json()
+        access_token = long_lived_tokens.get("access_token")
+        expires_in = long_lived_tokens.get("expires_in", 5184000)
+        token_expires_at = datetime.utcnow() + timedelta(seconds=expires_in)
+
+        pages_response = requests.get(
+            "https://graph.facebook.com/v19.0/me/accounts",
+            params={"access_token": access_token}
+        )
+        if pages_response.status_code != 200:
+            return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=fb_pages_error")
+        pages = pages_response.json().get("data", [])
+        instagram_id = None
+        username = None
+
+        for page in pages:
+            page_id = page.get("id")
+            page_access_token = page.get("access_token")
+            ig_response = requests.get(
+                f"https://graph.facebook.com/v19.0/{page_id}",
+                params={
+                    "fields": "instagram_business_account",
+                    "access_token": page_access_token or access_token
+                }
+            )
+            if ig_response.status_code == 200:
+                ig_data = ig_response.json()
+                ig_account = ig_data.get("instagram_business_account")
+                if ig_account and ig_account.get("id"):
+                    instagram_id = ig_account["id"]
+                    
+                    ig_user_response = requests.get(
+                        f"https://graph.facebook.com/v19.0/{instagram_id}",
+                        params={
+                            "fields": "username",
+                            "access_token": access_token
+                        }
+                    )
+                    if ig_user_response.status_code == 200:
+                        username = ig_user_response.json().get("username")
+                    break
+
+        if not instagram_id:
+            return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=no_instagram_account")
+
+        store_result = InstagramDatabase.store_instagram_credentials(
+            user_id=user_id,
+            instagram_id=instagram_id,
+            username=username,
+            access_token=access_token,
+            token_expires_at=token_expires_at
+        )
+        if not store_result["success"]:
+            return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard?error={store_result['error']}")
+        
+        return RedirectResponse(
+            url="https://buildos-fe.perimattic.dev/dashboard?instagram_connected=1"
+        )
+    except Exception as e:
+        log.error(f"Error in Instagram OAuth callback: {e}")
+        return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=unexpected_error")
+
+@app.delete("/disconnect-instagram")
+async def disconnect_instagram(current_user: int = Depends(get_current_user)):
+   
+    try:
+        result = InstagramDatabase.delete_instagram_credentials(user_id=current_user)
+        if result.get("success"):
+            return {"success": True, "message": "Instagram credentials deleted"}
+        else:
+            return {"success": False, "error": result.get("error", "Unknown error")}
+    except Exception as e:
+        log.error(f"Error deleting Instagram credentials: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+

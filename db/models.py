@@ -19,6 +19,7 @@ class User(Base):
     updated_at = Column(TIMESTAMP, server_default=text('CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP'))
 
     youtube_credentials = relationship("YouTubeCredentials", back_populates="user")
+    instagram_credentials = relationship("InstagramCredentials", back_populates="user")
     
 class BrandScore(Base):
     __tablename__ = 'brand_scores'
@@ -56,7 +57,6 @@ class YouTubeData(Base):
     channel_id = Column(VARCHAR(255), nullable=False, index=True)
     timestamp = Column(TIMESTAMP, default=datetime.utcnow, nullable=False)
     
-    # Channel Info
     channel_name = Column(VARCHAR(500), nullable=True)
     description = Column(LONGTEXT, nullable=True)
     creation_date = Column(TIMESTAMP, nullable=True)
@@ -123,6 +123,37 @@ class YouTubeCredentials(Base):
             "token_expires_at": self.token_expires_at.isoformat() if self.token_expires_at else None,
             "connected_at": self.connected_at.isoformat() if self.connected_at else None,
             "banner_url": self.banner_url,
+        }
+
+class InstagramCredentials(Base):
+    __tablename__ = 'instagram_credentials'
+    
+    id = Column(BIGINT, primary_key=True, autoincrement=True)
+    user_id = Column(INTEGER, ForeignKey('users.id'), nullable=False)
+    instagram_id = Column(VARCHAR(255), nullable=False)
+    username = Column(VARCHAR(255), nullable=True)
+    access_token = Column(TEXT, nullable=True)
+    refresh_token = Column(TEXT, nullable=True)
+    token_expires_at = Column(TIMESTAMP, nullable=True)
+    is_connected = Column(Boolean, default=False)
+    connected_at = Column(TIMESTAMP, nullable=True)
+    profile_picture_url = Column(TEXT, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    user = relationship("User", back_populates="instagram_credentials")
+
+    def to_dict(self):
+        return {
+            "instagram_id": self.instagram_id,
+            "username": self.username,
+            "user_id": self.user_id,
+            "is_connected": self.is_connected,
+            "access_token": self.access_token,
+            "refresh_token": self.refresh_token,
+            "token_expires_at": self.token_expires_at.isoformat(),
+            "connected_at": self.connected_at.isoformat(),
+            "profile_picture_url": self.profile_picture_url,
         }
 
 def create_channel_video_table(channel_id):

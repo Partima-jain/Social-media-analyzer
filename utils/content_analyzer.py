@@ -106,11 +106,11 @@ def parse_scores(raw_text: str):
             }
         }
     
-def evaluate_content(text: str):
+def evaluate_content(text: str, platform: str):
     prompt = f"""
     You are a world-class strategist specializing in analyzing **captions and hooks** used in short-form and long-form video content. You understand what makes content go viral across platforms like Instagram, YouTube, and podcasts.
 
-    Analyze the following **caption or hook**. Evaluate it across four key criteria:
+    Analyze the following **caption or hook** for {platform.upper()}. Evaluate it across four key criteria AND provide real-time feedback:
 
     ---
 
@@ -123,55 +123,107 @@ def evaluate_content(text: str):
     3. **Virality (0–100)**  
     → Based on structure, language, emotional impact, and trends, how likely is this to go viral?
 
-    4. **Platform Fit (0–100 per platform)**  
-    → How well does it match the audience and style of each platform:
-    - Instagram Reels
-    - YouTube Shorts
-    - YouTube Videos
-    - Podcasts
+    4. **Platform Fit (0–100)**  
+    → How well does it match the audience and style of {platform}?
+
+    5. **Real-time Feedback Array**
+    → Provide 3-5 specific, actionable feedback points for {platform} optimization
 
     ---
 
     Respond **strictly** in this format:
 
-    Clarity: <score> - <brief reason>  
-    Intrigue: <score> - <brief reason>  
-    Virality: <score> - <brief reason>  
-    Platform Fit:  
-     Instagram Reels: <score> - <brief reason>  
-     YouTube Shorts: <score> - <brief reason>  
-     YouTube Videos: <score> - <brief reason>  
-     Podcast: <score> - <brief reason>
+    Clarity: <score>  
+    Intrigue: <score>
+    Virality: <score>
+    Platform Fit: <score>
+    Feedback: ["<feedback1>", "<feedback2>", "<feedback3>", "<feedback4>", "<feedback5>"]
 
     ---
     Caption or Hook:
     "{text}"
+    Platform: {platform}
     """
+    
     response = client.chat.completions.create(
         model="gpt-4",
         messages=[{"role": "user", "content": prompt}],
         temperature=0.3
     )
+
     scores = parse_scores(response.choices[0].message.content.strip())
+    scores["selected_platform"] = platform
+    
     return scores
 
+def parse_scores(raw_text: str):
+    try:
+        scores = {}
+        feedback_list = []
+
+        for line in raw_text.splitlines():
+            line = line.strip()
+            if not line or ':' not in line:
+                continue
+
+            key, rest = line.split(":", 1)
+            key = key.strip().lower()
+            
+            if key in {"clarity", "intrigue", "virality", "platform fit"}:
+                match = re.search(r"\d+", rest)
+                if match:
+                    scores[key.replace(" ", "_")] = int(match.group())
+            
+            elif key == "feedback":
+                feedback_match = re.search(r'\[(.*?)\]', rest, re.DOTALL)
+                if feedback_match:
+                    feedback_str = feedback_match.group(1)
+                    feedback_list = [
+                        item.strip().strip('"').strip("'") 
+                        for item in re.split(r'",\s*"|",\s*\'|",|\'",|\'",\'', feedback_str)
+                        if item.strip().strip('"').strip("'")
+                    ]
+
+        scores["real_time_feedback"] = feedback_list
+        return scores
+
+    except Exception as e:
+        print(f"[ERROR] Score parsing with feedback failed: {e}")
+        return {
+            "clarity": 0,
+            "intrigue": 0,
+            "virality": 0,
+            "platform_fit": 0,
+            "real_time_feedback": ["Error generating feedback"]
+        }
 
 def get_appealing_percentages(text: str):
     prompt = f"""
-    You are a cultural analyst and cation strategist.
-    Analyze the following **caption or video hook**, and estimate How much percent of its appeal aligns with each of the following age groups based on tone, references, style, and emotional triggers:
-    - **Gen Z (1997–2012)**: Internet-native, fast-paced, meme-driven, informal, irony-heavy,trendy slang, Relatable tone, Modern references
-    - **Millennials (1981–1996)**: Emotionally engaging, nostalgic, structured, socially conscious,Professional tone
-    - **Gen X (1965–1980)**: Practical, direct, skeptical, prefers substance and clarity
-    Hook:{text}
+        You are a cultural analyst and caption strategist.
 
-    Respond only in this JSON format:
-    {{
-    "Gen Z": <percent>,
-    "Millennials": <percent>,
-    "Gen X": <percent>
-    }}
-        """
+        Analyze the following **caption or video hook**, and score how strongly it appeals to each of these age groups — **independently, out of 100** — based on its tone, references, vocabulary, pacing, emotional style, and cultural relevance.
+
+        Age groups to evaluate:
+
+        - **Gen Z (1997–2012)**: Internet-native, meme-driven, fast-paced, informal, irony-heavy, uses modern slang, short-form content tone, highly relatable, hypercurrent pop culture references.
+        - **Millennials (1981–1996)**: Emotionally resonant, nostalgic references, structured and story-driven, socially aware, semi-formal to professional tone.
+        - **Gen X (1965–1980)**: Practical and skeptical, prefers clarity and depth, straightforward communication, less trend-focused, values substance over flash.
+
+        Caption or Hook:
+        \"\"\"{text}\"\"\"
+
+        Respond only in **valid JSON** like:
+        {{
+        "Gen Z": <score out of 100>,
+        "Millennials": <score out of 100>,
+        "Gen X": <score out of 100>
+        }}
+
+        Each score must be:
+        - An integer between 0 and 100
+        - Scored independently (do **not** sum to 100)
+        - No extra text — only the JSON object
+    """
 
     response = client.chat.completions.create(
         model="gpt-3.5-turbo",
