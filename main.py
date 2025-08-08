@@ -853,7 +853,6 @@ def get_youtube_videos(request:YoutubeVideoRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error While Fetching: {e}")
 
-
 @app.get("/webhook/youtube")
 async def verify_websub(hub_mode: str = "", hub_challenge: str = "", hub_topic: str = ""):
     if hub_mode == "subscribe":
@@ -922,8 +921,9 @@ async def video_uploaded(request: Request):
 async def analyze_content(payload: ContentInput):
     try:
         text = payload.content
+        platform = payload.platform
         
-        evaluation = evaluate_content(text)
+        evaluation = evaluate_content(text,platform)
 
         return evaluation
     except Exception as e:
