@@ -988,7 +988,9 @@ def virality_predictor(request: ContentVirality):
         get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
         hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
 
-        scores = get_virality_score(content, channel_id, trending_titles[:20])
+        combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags)
+
+        scores = get_virality_score(combined_text, channel_id, trending_titles[:20])
 
         virality = scores["virality_score"]
         historical_match = scores["historical_match_score"]
@@ -1192,6 +1194,7 @@ async def video_virality_analysis(
         region_code = req.region_code or "IN"
         max_results = req.max_results or 20
         hashtags_str = req.hashtags or ""
+        
 
         category_id = None
         for key, value in YOUTUBE_CATEGORY_MAP.items():
@@ -1226,7 +1229,9 @@ async def video_virality_analysis(
         video_result = analyze_video(tmp_path, content, region_code=region_code, category_id=category_id)
         video_score = float(video_result.get("virality_score", 0.0))
 
-        text_scores = get_virality_score(content, channel_id, trending_titles[:20])
+        combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags_str)
+
+        text_scores = get_virality_score(combined_text, channel_id, trending_titles[:20])
         content_virality = float(text_scores.get("virality_score", 0.0))
         historical_match_score = float(text_scores.get("historical_match_score", 0.0))
         
@@ -1240,7 +1245,7 @@ async def video_virality_analysis(
             "historical_match_score": historical_match_score,
             "virality_score": final_virality,
             "content": suggestions,
-            "hashtags": hashtags
+            "hashtags": hashtags,
         }
     except HTTPException:
         raise
