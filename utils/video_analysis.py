@@ -1,39 +1,16 @@
-import cv2
-import numpy as np
 import re
+import numpy as np
+import cv2
 from PIL import Image
-from utils.Virality_Predictor import get_youtube_trends
-try:
-    import cv2
-except Exception:
-    cv2 = None
-
-try:
-    from PIL import Image
-except Exception:
-    Image = None
-
-try:
-    import torch
-    import clip
-except Exception:
-    torch = None
-    clip = None
-
-try:
-    from transformers import pipeline
-except Exception:
-    pipeline = None
-
-try:
-    import textstat
-except Exception:
-    textstat = None
-
+import torch
+import clip
+from transformers import pipeline
+import textstat
+FER = True
 try:
     from fer import FER
-except Exception:
-    FER = None
+except ImportError:
+    FER = False
 
 
 def get_frames(video_path: str, max_frames: int = 32):
@@ -58,7 +35,7 @@ def get_frames(video_path: str, max_frames: int = 32):
     cap.release()
     return frames
 
-def clip_score(frames, text: str):
+def get_clip_score(frames, text: str):
     if not frames or clip is None or torch is None:
         return 0.0
     try:
@@ -82,241 +59,220 @@ def clip_score(frames, text: str):
 def get_emotion(frames):
     if not frames:
         return 0.0
+    
     if FER is None or cv2 is None:
         try:
-            vals = []
+            color_variance_scores = []
             for img in frames:
                 arr = np.array(img)
-                rg = np.abs(arr[..., 0] - arr[..., 1]).mean()
-                yb = np.abs(0.5 * (arr[..., 0] + arr[..., 1]) - arr[..., 2]).mean()
-                vals.append(rg + yb)
-            c = float(np.mean(vals)) if vals else 0.0
-            return max(0.0, min(100.0, (c / 50.0) * 100.0))
+                red_green_diff = np.abs(arr[..., 0] - arr[..., 1]).mean()
+                yellow_blue_diff = np.abs(0.5 * (arr[..., 0] + arr[..., 1]) - arr[..., 2]).mean()
+                color_variance_scores.append(red_green_diff + yellow_blue_diff)
+            avg_color_variance = float(np.mean(color_variance_scores)) if color_variance_scores else 0.0
+            return max(0.0, min(100.0, (avg_color_variance / 50.0) * 100.0))
         except Exception:
             return 0.0
+
     try:
-        emo = FER(mtcnn=True)
-        pos, n = 0, 0
+        emotion_detector = FER(mtcnn=True)
+        positive_emotion_sum = 0.0
+        detected_faces_count = 0
+        
         for img in frames[:12]:
             arr = np.array(img)
-            det = emo.detect_emotions(arr) or []
-            for d in det:
-                e = d.get("emotions", {})
-                pos += max(0.0, e.get("happy", 0.0) + 0.5 * e.get("neutral", 0.0) - 0.5 * e.get("sad", 0.0))
-                n += 1
-        if n == 0:
+            detections = emotion_detector.detect_emotions(arr) or []
+            for detection in detections:
+                emotions = detection.get("emotions", {})
+                positive_emotion_sum += max(
+                    0.0, 
+                    emotions.get("happy", 0.0) + 0.5 * emotions.get("neutral", 0.0) - 0.5 * emotions.get("sad", 0.0)
+                )
+                detected_faces_count += 1
+        
+        if detected_faces_count == 0:
             return 0.0
-        return max(0.0, min(100.0, (pos / n) * 100.0))
+        
+        avg_positive_emotion = positive_emotion_sum / detected_faces_count
+        return max(0.0, min(100.0, avg_positive_emotion * 100.0))
+    
     except Exception:
         return 0.0
 
+
 def get_readability(text: str):
-    if not text:
-        return 0.0
-    if textstat is None:
-        words = len(text.split())
-        punct = sum(1 for c in text if c in ".!?")
-        return float(min(1.0, words / 200.0) * 60.0 + min(1.0, punct / 10.0) * 40.0)
     try:
-        fre = textstat.flesch_reading_ease(text)
-        fre = max(0.0, min(100.0, fre))
-        sl = max(1, textstat.avg_sentence_length(text))
-        var = max(0.0, min(40.0, (20.0 / sl) * 10.0))
-        return float(max(0.0, min(100.0, fre * 0.7 + var)))
+        flesch_score = textstat.flesch_reading_ease(text)
+        flesch_score = max(0.0, min(100.0, flesch_score))
+        
+        avg_sentence_len = max(1, textstat.avg_sentence_length(text))
+        
+        sentence_length_factor = max(0.0, min(40.0, (20.0 / avg_sentence_len) * 10.0))
+        
+        readability_score = flesch_score * 0.7 + sentence_length_factor
+        
+        return float(max(0.0, min(100.0, readability_score)))
     except Exception:
         return 0.0
 
 def get_sentiment(text: str):
     if not text or not text.strip():
         return 0.0
-    if pipeline is None:
-        print("[ERROR] Transformers pipeline not available for sentiment analysis.")
-        text = text.lower()
-        positive = {"great","amazing","win","best","wow","success","love","awesome","excited"}
-        negative = {"bad","worst","hate","fail","terrible","boring","awful","sad","angry"}
-        pos_count = sum(word in text for word in positive)
-        neg_count = sum(word in text for word in negative)
-        exclamatory_count = text.count("!")
-        raw = (pos_count - neg_count) * 10 + min(exclamatory_count, 5) * 3
-        return float(max(5.0, min(95.0, 50 + raw)))
+
     try:
         try:
             clf = pipeline("sentiment-analysis", model="cardiffnlp/twitter-roberta-base-sentiment")
         except Exception:
             clf = pipeline("sentiment-analysis")
-    except Exception:
-        return 0.0
-    try:
-        r = clf(text[:1000])[0]
-        lab = str(r.get("label", "")).lower()
-        sc = float(r.get("score", 0.5))
-        if lab in {"label_0", "negative"}:
-            m = "negative"
-        elif lab in {"label_1", "neutral"}:
-            m = "neutral"
-        elif lab in {"label_2", "positive"}:
-            m = "positive"
+
+        sentiment = clf(text[:1000])[0]
+        label = str(sentiment.get("label", "")).lower()
+        score = float(sentiment.get("score", 0.5))
+
+        if label in {"label_0", "negative"}:
+            return float(max(10.0, 40 - score * 30))
+        elif label in {"label_1", "neutral"}:
+            return float(40 + score * 20)
+        elif label in {"label_2", "positive"}:
+            return float(60 + score * 40)
         else:
-            m = lab
-        if m == "positive":
-            return float(60 + sc * 40)
-        if m == "negative":
-            return float(max(10.0, 40 - sc * 30))
-        return float(40 + sc * 20)
+            return float(50.0)
+
     except Exception:
-        return 0.0
+        try:
+            text_lower = text.lower()
+            positive = {"great", "amazing", "win", "best", "wow", "success", "love", "awesome", "excited"}
+            negative = {"bad", "worst", "hate", "fail", "terrible", "boring", "awful", "sad", "angry"}
+            pos_count = sum(word in text_lower for word in positive)
+            neg_count = sum(word in text_lower for word in negative)
+            exclamatory_count = text.count("!")
+            raw = (pos_count - neg_count) * 10 + min(exclamatory_count, 5) * 3
+            return float(max(5.0, min(95.0, 50 + raw)))
+        except Exception:
+            return 0.0
+
 
 def get_hooks(text: str):
     if not text:
         return 0.0
-    q = text.count("?")
-    ex = text.count("!")
-    nums = sum(ch.isdigit() for ch in text)
-    caps = sum(1 for w in re.findall(r"\b[A-Z]{3,}\b", text))
-    s = 0
-    s += min(q, 3) * 10
-    s += min(ex, 3) * 6
-    s += min(nums, 5) * 4
-    s += min(caps, 3) * 5
-    return max(0.0, min(100.0, s))
+    try:
+        classifier = pipeline("zero-shot-classification", model="facebook/bart-large-mnli")
+        candidate_labels = ["engaging", "boring", "clickbait", "informative"]
+        result = classifier(text, candidate_labels)
+        scores = dict(zip(result['labels'], result['scores']))
+        hook_score = scores.get("engaging", 0.0) + scores.get("clickbait", 0.0)
+        return min(100.0, hook_score * 100)
+    except Exception:
+        return 0.0
 
-def mix_scores(a: float, b: float):
-    v = 0.55 * a + 0.45 * b 
-    return round(max(0.0, min(100.0, v)), 2)
 
 def get_alignment(frames, text: str) -> float:
     if cv2 is None or not frames:
         return 0.0
     try:
-        gs = []
+        gray_frames = []
         for img in frames:
             arr = np.array(img)
-            g = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY) if arr.ndim == 3 else arr
-            gs.append(g)
+            gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY) if arr.ndim == 3 else arr
+            gray_frames.append(gray)
 
-        face_ratio = 0.0
+        face_presence_ratio = 0.0
         try:
-            cp = getattr(cv2, "data", None)
-            cd = getattr(cp, "haarcascades", "")
-            xml = cd + "haarcascade_frontalface_default.xml" if cd else ""
-            face = cv2.CascadeClassifier(xml) if xml else None
-            if face and not face.empty():
-                hits, n = 0, 0
-                step = max(1, len(gs)//12 or 1)
-                for g in gs[::step]:
-                    f = face.detectMultiScale(g, scaleFactor=1.1, minNeighbors=3, minSize=(30, 30))
-                    hits += 1 if len(f) > 0 else 0
-                    n += 1
-                face_ratio = hits / max(1, n)
+            cv_data = getattr(cv2, "data", None)
+            haar_path = getattr(cv_data, "haarcascades", "")
+            face_xml = haar_path + "haarcascade_frontalface_default.xml" if haar_path else ""
+            face_detector = cv2.CascadeClassifier(face_xml) if face_xml else None
+            if face_detector and not face_detector.empty():
+                face_hits, frame_count = 0, 0
+                step = max(1, len(gray_frames)//12 or 1)
+                for frame in gray_frames[::step]:
+                    faces = face_detector.detectMultiScale(frame, scaleFactor=1.1, minNeighbors=3, minSize=(30, 30))
+                    face_hits += 1 if len(faces) > 0 else 0
+                    frame_count += 1
+                face_presence_ratio = face_hits / max(1, frame_count)
         except Exception:
-            face_ratio = 0.0
+            face_presence_ratio = 0.0
 
-        diffs = []
-        for a0, b0 in zip(gs, gs[1:]):
-            h = min(a0.shape[0], b0.shape[0])
-            w = min(a0.shape[1], b0.shape[1])
-            if h == 0 or w == 0:
+        frame_diffs = []
+        for curr_frame, next_frame in zip(gray_frames, gray_frames[1:]):
+            height = min(curr_frame.shape[0], next_frame.shape[0])
+            width = min(curr_frame.shape[1], next_frame.shape[1])
+            if height == 0 or width == 0:
                 continue
-            da = a0[:h, :w].astype(np.float32)
-            db = b0[:h, :w].astype(np.float32)
-            diffs.append(np.mean(np.abs(da - db)) / 255.0)
-        motion = float(np.mean(diffs)) if diffs else 0.0
+            curr_crop = curr_frame[:height, :width].astype(np.float32)
+            next_crop = next_frame[:height, :width].astype(np.float32)
+            frame_diffs.append(np.mean(np.abs(curr_crop - next_crop)) / 255.0)
+        motion_score = float(np.mean(frame_diffs)) if frame_diffs else 0.0
 
-        edges = []
-        step = max(1, len(gs)//12 or 1)
-        for g in gs[::step]:
-            e = cv2.Canny(g, 100, 200)
-            edges.append((e > 0).mean())
-        edge = float(np.mean(edges)) if edges else 0.0
+        edge_ratios = []
+        step = max(1, len(gray_frames)//12 or 1)
+        for frame in gray_frames[::step]:
+            edges = cv2.Canny(frame, 100, 200)
+            edge_ratios.append((edges > 0).mean())
+        edge_score = float(np.mean(edge_ratios)) if edge_ratios else 0.0
 
-        t = (text or "").lower()
-        has_p = bool(re.search(r"\b(i|we|you|me|us|our|my|your)\b", t))
-        has_a = any(w in t for w in ["how","learn","watch","build","make","try","fix","discover","guide"])
-        has_n = any(ch.isdigit() for ch in t)
-        has_c = any(w in t for w in ["subscribe","follow","like","share","comment","download","join","buy","link"])
+        text_lower = (text or "").lower()
+        has_pronouns = bool(re.search(r"\b(i|we|you|me|us|our|my|your)\b", text_lower))
+        has_actions = any(word in text_lower for word in ["how","learn","watch","build","make","try","fix","discover","guide"])
+        has_numbers = any(ch.isdigit() for ch in text_lower)
+        has_cta = any(word in text_lower for word in ["subscribe","follow","like","share","comment","download","join","buy","link"])
 
-        sig = 0
-        sig += 20 if has_p else 0
-        sig += 30 if has_a else 0
-        sig += 20 if has_n else 0
-        sig += 30 if has_c else 0
-        sig = min(100, sig)
+        text_score = 0
+        text_score += 20 if has_pronouns else 0
+        text_score += 30 if has_actions else 0
+        text_score += 20 if has_numbers else 0
+        text_score += 30 if has_cta else 0
+        text_score = min(100, text_score)
 
-        fs = min(100.0, face_ratio * 100.0)
-        ms = min(100.0, motion * 200.0)
-        es = min(100.0, edge * 200.0)
+        face_score = min(100.0, face_presence_ratio * 100.0)
+        motion_score = min(100.0, motion_score * 200.0)
+        edge_score = min(100.0, edge_score * 200.0)
 
-        vproxy = (ms * 0.5 + es * 0.5)
-        align = (sig * 0.5) + (fs * 0.3) + (vproxy * 0.2)
-        return float(max(0.0, min(100.0, align)))
+        visual_proxy = (motion_score * 0.5 + edge_score * 0.5)
+        alignment_score = (text_score * 0.5) + (face_score * 0.3) + (visual_proxy * 0.2)
+        return float(max(0.0, min(100.0, alignment_score)))
     except Exception:
         return 0.0
+
 
 def analyze_video(video_path: str, script: str, region_code: str = "US", category_id: str = "22"):
     frames = get_frames(video_path, max_frames=32)
 
-    backend = "heuristic"
-    cscore = 0.0
+    clip_score = 0.0
     if frames and (clip is not None and torch is not None):
-        cscore = clip_score(frames, script)
-        backend = "openai-clip"
-        if cscore == 0.0:
-            fb = get_alignment(frames, script)
-            if fb > 0.0:
-                cscore = fb
-                backend = "heuristic"
+        clip_score = get_clip_score(frames, script)
+        if clip_score == 0.0:
+            frame_score = get_alignment(frames, script)
+            clip_score = frame_score
     else:
-        cscore = get_alignment(frames, script)
-        backend = "heuristic"
+        clip_score = get_alignment(frames, script)
 
-    emo = get_emotion(frames)
-    visual = round(min(100.0, cscore * 0.7 + emo * 0.3), 2)
+    emotion_score = get_emotion(frames)
+    visual = round(min(100.0, clip_score * 0.7 + emotion_score * 0.3), 2)
 
-    read = get_readability(script)
-    sent = get_sentiment(script)
-    hook = get_hooks(script)
-    s_appeal = round(min(100.0, read * 0.5 + sent * 0.3 + hook * 0.2), 2)
+    readability = get_readability(script)
+    sentiment = get_sentiment(script)
+    hooks = get_hooks(script)
+    script_appeal = round(min(100.0, readability * 0.5 + sentiment * 0.3 + hooks * 0.2), 2)
 
-
-    score = mix_scores(s_appeal, visual)
+    score = 0.55 * script_appeal + 0.45 * visual
+    score = round(max(0.0, min(100.0, score)), 2)
 
     return {
         "success": True,
         "components": {
             "visual": {
-                "clip_similarity": cscore,
-                "clip_backend": backend,
-                "emotion_score": emo,
+                "clip_similarity": clip_score,
+                "emotion_score": emotion_score,
                 "visual_appeal": visual
             },
             "script": {
-                "readability": read,
-                "sentiment": sent,
-                "hooks": hook,
-                "script_appeal": s_appeal
+                "readability": readability,
+                "sentiment": sentiment,
+                "hooks": hooks,
+                "script_appeal": script_appeal
             }
         },
         "virality_score": score
-    }
-
-    return {
-        "success": True,
-        "components": {
-            "visual": {
-                "clip_similarity": vis_clip,
-                "clip_backend": clip_backend,
-                "emotion_score": vis_emotion,
-                "visual_appeal": visual_appeal
-            },
-            "script": {
-                "readability": readability,
-                "sentiment": sent,
-                "hooks": hooks,
-                "script_appeal": script_appeal
-            },
-            "trend_alignment": trend_align
-        },
-        "virality_score": virality
     }
 
 
