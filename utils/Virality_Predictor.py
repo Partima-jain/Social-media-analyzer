@@ -179,6 +179,18 @@ def get_hashtag_recommendations(channel_id: str, title: str, trending_titles: Li
             "hashtags": []
         }
 
+def parse_json_reply(reply: str):
+    try:
+        match = re.search(r"(\[.*\])", reply, re.DOTALL)
+        if match:
+            return json.loads(match.group(1))
+        else:
+            print("No JSON array found in reply.")
+            return []
+    except json.JSONDecodeError:
+        print("Failed to decode JSON:")
+        print(reply)
+        return []
 
 def suggest_content(followers: str, domain: str, trending_context: str = ""):
     trending_part = (
@@ -214,7 +226,7 @@ def suggest_content(followers: str, domain: str, trending_context: str = ""):
     reply = response.choices[0].message.content.strip()
 
     try:
-        return json.loads(reply)
+        return parse_json_reply(reply)
     except json.JSONDecodeError:
         print("Failed to parse JSON from model:")
         print(reply)
