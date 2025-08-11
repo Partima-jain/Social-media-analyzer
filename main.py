@@ -5,12 +5,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
 import shutil
 import requests
+import tempfile
 import urllib.parse
 from decimal import Decimal
 import secrets
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ContentSuggestions
+from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ContentSuggestions, VideoViralityRequest
 from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_growth_suggestions,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
@@ -1180,21 +1181,69 @@ async def disconnect_instagram(current_user: int = Depends(get_current_user)):
 
 @app.post("/video-virality")
 async def video_virality_analysis(
-    script: str = Form(...),
-    region_code: str = Form("US"),
-    category_id: str = Form("22"),
+    req: VideoViralityRequest = Depends(VideoViralityRequest.as_form),
     video: UploadFile = File(...)
 ):
-    import tempfile, os
     try:
+        content = req.content
+        channel_id = req.channel_id
+        followers = req.followers or ""
+        category_name = req.category
+        region_code = req.region_code or "IN"
+        max_results = req.max_results or 20
+        hashtags_str = req.hashtags or ""
+
+        category_id = None
+        for key, value in YOUTUBE_CATEGORY_MAP.items():
+            if value.lower() == category_name.lower():
+                category_id = key
+                break
+            
+        if not category_id:
+            raise HTTPException(status_code=400, detail=f"Invalid category: {category_name}")
+
+        trending_titles, trending_tags = get_youtube_trends(region_code=region_code, category_id=category_id, max_results=max_results)
+
+        if hashtags_str:
+            trending_tags.extend([f"#{tag.lstrip('#')}" for tag in hashtags_str])
+        
+
+        trending_tags = list(dict.fromkeys(trending_tags))
+
+        trending_context = ", ".join(trending_titles) 
+        suggestions = suggest_content(followers, category_name, trending_context)
+
+        get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
+        hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
+
+
         suffix = os.path.splitext(video.filename or "")[-1] or ".mp4"
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-            content = await video.read()
-            tmp.write(content)
+            content_bytes = await video.read()
+            tmp.write(content_bytes)
             tmp_path = tmp.name
 
-        result = analyze_video(tmp_path, script, region_code=region_code, category_id=category_id)
-        return result
+        video_result = analyze_video(tmp_path, content, region_code=region_code, category_id=category_id)
+        video_score = float(video_result.get("virality_score", 0.0))
+
+        text_scores = get_virality_score(content, channel_id, trending_titles[:20])
+        content_virality = float(text_scores.get("virality_score", 0.0))
+        historical_match_score = float(text_scores.get("historical_match_score", 0.0))
+        
+
+        final_virality = round(0.7 * video_score + 0.3 * content_virality, 2)
+
+        return {
+            "success": True,
+            "video_score": video_score,
+            "content_score":content_virality,
+            "historical_match_score": historical_match_score,
+            "virality_score": final_virality,
+            "content": suggestions,
+            "hashtags": hashtags
+        }
+    except HTTPException:
+        raise
     except Exception as e:
         log.error(f"Video virality analysis failed: {e}")
         raise HTTPException(status_code=500, detail="Failed to analyze video")
