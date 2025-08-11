@@ -20,6 +20,7 @@ from utils.websub import subscribe_to_channel
 from utils.comment_analysis import analyze_channel
 from utils.content_analyzer import evaluate_content,get_appealing_percentages,get_modify_content
 from utils.Virality_Predictor import get_youtube_trends,get_virality_score,get_hashtag_recommendations,suggest_content,get_virality_suggestions,get_image_based_analysis
+from utils.video_analysis import analyze_video
 from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
@@ -757,7 +758,7 @@ def analyze_comments(request: CommentAnalysisRequest):
         raise HTTPException(status_code=500, detail=f"Error during analysis: {e}")
 
 @app.post("/peak-time")
-def peak_time(request:PeakTime):
+def peak_time(request: PeakTime):
     try:
         channel_id = request.channel_id
         result = get_best_posting_times(channel_id)
@@ -1176,6 +1177,33 @@ async def disconnect_instagram(current_user: int = Depends(get_current_user)):
     except Exception as e:
         log.error(f"Error deleting Instagram credentials: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
+
+@app.post("/video-virality")
+async def video_virality_analysis(
+    script: str = Form(...),
+    region_code: str = Form("US"),
+    category_id: str = Form("22"),
+    video: UploadFile = File(...)
+):
+    import tempfile, os
+    try:
+        suffix = os.path.splitext(video.filename or "")[-1] or ".mp4"
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            content = await video.read()
+            tmp.write(content)
+            tmp_path = tmp.name
+
+        result = analyze_video(tmp_path, script, region_code=region_code, category_id=category_id)
+        return result
+    except Exception as e:
+        log.error(f"Video virality analysis failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to analyze video")
+    finally:
+        try:
+            if 'tmp_path' in locals() and os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except Exception:
+            pass
 
 
 
