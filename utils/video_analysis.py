@@ -6,11 +6,11 @@ import torch
 import clip
 from transformers import pipeline
 import textstat
-FER = True
+FER_available = True
 try:
     from fer import FER
 except ImportError:
-    FER = False
+    FER_available = False
 
 
 def get_frames(video_path: str, max_frames: int = 32):
@@ -59,44 +59,53 @@ def get_clip_score(frames, text: str):
 def get_emotion(frames):
     if not frames:
         return 0.0
-    
-    if FER is None or cv2 is None:
-        try:
-            color_variance_scores = []
-            for img in frames:
-                arr = np.array(img)
-                red_green_diff = np.abs(arr[..., 0] - arr[..., 1]).mean()
-                yellow_blue_diff = np.abs(0.5 * (arr[..., 0] + arr[..., 1]) - arr[..., 2]).mean()
-                color_variance_scores.append(red_green_diff + yellow_blue_diff)
-            avg_color_variance = float(np.mean(color_variance_scores)) if color_variance_scores else 0.0
-            return max(0.0, min(100.0, (avg_color_variance / 50.0) * 100.0))
-        except Exception:
-            return 0.0
 
     try:
-        emotion_detector = FER(mtcnn=True)
-        positive_emotion_sum = 0.0
-        detected_faces_count = 0
+        frame_arrays = [np.asarray(frame) for frame in frames[:16]]
+        color_variance_scores = []
         
-        for img in frames[:12]:
-            arr = np.array(img)
-            detections = emotion_detector.detect_emotions(arr) or []
-            for detection in detections:
-                emotions = detection.get("emotions", {})
-                positive_emotion_sum += max(
-                    0.0, 
-                    emotions.get("happy", 0.0) + 0.5 * emotions.get("neutral", 0.0) - 0.5 * emotions.get("sad", 0.0)
-                )
-                detected_faces_count += 1
+        for frame in frame_arrays:
+            red_green_diff = np.abs(frame[..., 0] - frame[..., 1]).mean()
+            yellow_blue_diff = np.abs(0.5 * (frame[..., 0] + frame[..., 1]) - frame[..., 2]).mean()
+            color_variance_scores.append(red_green_diff + yellow_blue_diff)
         
-        if detected_faces_count == 0:
-            return 0.0
-        
-        avg_positive_emotion = positive_emotion_sum / detected_faces_count
-        return max(0.0, min(100.0, avg_positive_emotion * 100.0))
-    
+        avg_color_variance = float(np.mean(color_variance_scores)) if color_variance_scores else 0.0
+        base_emotion_score = max(0.0, min(100.0, (avg_color_variance / 40.0) * 100.0))
     except Exception:
-        return 0.0
+        base_emotion_score = 0.0
+
+    if not FER_available or cv2 is None:
+        return base_emotion_score
+    
+    try:
+        emotion_detector = FER(mtcnn=False)
+        total_positive_emotion_score, detected_faces = 0.0, 0
+        
+        for frame in frames[:12]:
+            frame_array = np.asarray(frame)
+            emotion_results = emotion_detector.detect_emotions(frame_array) or []
+            
+            for result in emotion_results:
+                emotions = result.get("emotions", {})
+                happy_score = float(emotions.get("happy", 0.0))
+                surprise_score = float(emotions.get("surprise", 0.0))
+                neutral_score = float(emotions.get("neutral", 0.0))
+                sad_score = float(emotions.get("sad", 0.0))
+                angry_score = float(emotions.get("angry", 0.0))
+                
+                face_emotion_score = happy_score + 0.6 * surprise_score + 0.2 * neutral_score - 0.5 * sad_score - 0.5 * angry_score
+                total_positive_emotion_score += max(0.0, face_emotion_score)
+                detected_faces += 1
+        
+        if detected_faces == 0:
+            return base_emotion_score
+        
+        avg_face_emotion_score = max(0.0, min(100.0, (total_positive_emotion_score / detected_faces) * 100.0))
+        
+        final_emotion_score = round(min(100.0, 0.7 * avg_face_emotion_score + 0.3 * base_emotion_score), 2)
+        return final_emotion_score
+    except Exception:
+        return base_emotion_score
 
 
 def get_readability(text: str):
