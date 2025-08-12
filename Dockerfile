@@ -3,10 +3,10 @@ FROM python:3.13-slim
 # Set working directory
 WORKDIR /app
 
-# Install required system packages (if needed)
+# Install system packages
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    && rm -rf /var/lib/apt/lists/*
+    build-essential git ffmpeg curl unzip && \
+    rm -rf /var/lib/apt/lists/*
 
 # Copy requirements and install
 COPY requirements.txt .
