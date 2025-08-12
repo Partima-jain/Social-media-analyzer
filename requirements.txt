@@ -100,6 +100,6 @@ transformers==4.31.0
 textstat==0.7.2
 fer==22.4.0
 git+https://github.com/openai/CLIP.git@main
-
+scikit-image>=0.22.0
 
 

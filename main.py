@@ -20,7 +20,7 @@ from db.users_db import execute_query
 from utils.websub import subscribe_to_channel
 from utils.comment_analysis import analyze_channel
 from utils.content_analyzer import evaluate_content,get_appealing_percentages,get_modify_content
-from utils.Virality_Predictor import get_youtube_trends,get_virality_score,get_hashtag_recommendations,suggest_content,get_virality_suggestions,get_image_based_analysis
+from utils.Virality_Predictor import get_youtube_trends,get_virality_score,get_hashtag_recommendations,suggest_content,get_virality_suggestions,get_image_based_analysis,analyze_image_virality
 from utils.video_analysis import analyze_video,get_vocab_suggestion
 from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
@@ -1051,16 +1051,21 @@ async def image_analysis(
         virality = scores["virality_score"]
         historical_match = scores["historical_match_score"]
 
-        virality_summary = get_image_based_analysis(content, image_bytes)
-        vocabulary_summary = virality_summary["summary"]
-        vocabulary_score = virality_summary["score"]
+        image_score = analyze_image_virality(image_bytes=image_bytes)
+        img_score = image_score["score"]
+        
+        virality_score = (virality + img_score) / 2 if virality and img_score else max(virality, img_score)
+        virality_summary = get_image_based_analysis(content, image_score)
+        
+        vocabulary_summary = virality_summary["vocabulary_appeal"]
+        vocabulary_score = virality_summary["vocabulary_score"]
         virality_suggestions = virality_summary["suggestions"]
 
         return {
             "success": True,
             "content": suggestions,
             "hashtags": recommended_hashtags,
-            "virality_score": virality,
+            "virality_score": virality_score,
             "historical_match_score": historical_match,
             "vocabulary_summary": vocabulary_summary,
             "vocabulary_score": vocabulary_score,

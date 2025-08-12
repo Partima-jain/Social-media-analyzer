@@ -11,6 +11,11 @@ import json
 from db.youtube_db import YouTubeDatabase
 from sklearn.metrics.pairwise import cosine_similarity
 import base64
+import cv2
+import numpy as np
+from PIL import Image
+from skimage import color, exposure
+from io import BytesIO
 
 load_dotenv()
 
@@ -292,79 +297,68 @@ def get_virality_suggestions(content):
             "suggestions": [f"Internal Server Error: {e}"]
         }
 
-def get_image_based_analysis(text, image_bytes):
-    image_base64 = base64.b64encode(image_bytes).decode("utf-8")
-
+def get_image_based_analysis(text: str, image_metrics: dict):
     prompt = f"""
     You are a content strategist and media analyst.
 
-    Analyze the following caption and image. Caption: \"\"\"{text}\"\"\"
-    Your tasks:
+    Caption: \"\"\"{text}\"\"\"
+    Image Metrics: {image_metrics}
+
+    Tasks:
     ---
-    1. Vocabulary Appeal Analysis (from the text)**
-    - Identify age group most appealed: Gen Z / Millennials / Gen X  
-    - Give a 6–9 word sentence summarizing why  
-    - Give a score (0–100) for strength of appeal
+    1. Vocabulary Appeal Analysis (from the caption text)
+       - Identify the primary age group most appealed: Gen Z / Millennials / Gen X  
+       - Provide a 6–9 word sentence summarizing why  
+       - Give a score (0–100) for the strength of appeal  
     ---
-    2. Virality Suggestions (consider both)
-    Give 3 short (10–12 word) suggestions for making this content and image analysis to go more viral.  
+    2. Virality Suggestions
+       - Provide 3 actionable suggestions (10–12 words each) for making this content (caption + image) more viral  
+       - Consider synergy between text style and image metrics  
     ---
 
-    Respond in JSON like this:
+    Respond ONLY in JSON with this format:
     {{
-    "vocabulary_appeal": "<short sentence>",
-    "vocabulary_score": <float>,
-    "suggestions": [
-        "<suggestion 1>",
-        "<suggestion 2>",
-        "<suggestion 3>"
-    ]
+        "vocabulary_appeal": "<short sentence>",
+        "vocabulary_score": <float>,
+        "suggestions": [
+            "<suggestion 1>",
+            "<suggestion 2>",
+            "<suggestion 3>"
+        ]
     }}
     """
-
-    try:
-        response = client.chat.completions.create(
-            model="gpt-4o",
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {
-                            "type": "image_url",
-                            "image_url": {
-                                "url": f"data:image/jpeg;base64,{image_base64}"
-                            }
-                        }
-                    ]
-                }
-            ],
-            temperature=0.8,
-            max_tokens=500
-        )
-        raw = response.choices[0].message.content.strip()
-
-        if raw.startswith("```json"):
-            raw = raw.removeprefix("```json").removesuffix("```").strip()
-        elif raw.startswith("```"):
-            raw = raw.removeprefix("```").removesuffix("```").strip()
-
-        data = json.loads(raw)
+    return prompt
 
 
-        return {
-            "summary": data.get("vocabulary_appeal", ""),
-            "score": round(float(data.get("vocabulary_score", 0.0)), 2),
-            "suggestions": data.get("suggestions", [])
-        }
+def analyze_image_virality(image_bytes: bytes) -> dict:
+    image = Image.open(BytesIO(image_bytes)).convert("RGB")
+    img_np = np.array(image)
 
-    except Exception as e:
-        print(f"[Multimodal GPT error] {e}")
-        return {
-            "summary": "Language appeal unclear",
-            "score": 0.0,
-            "image_text_comment": "Image content could not be analyzed.",
-            "suggestions": [f"Internal Server Error: {e}"]
-        }
+    gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
 
+    brightness = np.mean(gray) / 255
+
+    contrast = exposure.is_low_contrast(img_np, fraction_threshold=0.35)
+    contrast_score = 1 - int(contrast)
+
+    (B, G, R) = cv2.split(img_np)
+    rg = np.abs(R - G)
+    yb = np.abs(0.5 * (R + G) - B)
+    colorfulness = np.sqrt(np.mean(rg**2) + np.mean(yb**2))
+
+    color_score = min(colorfulness / 100, 1)
+
+    face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    faces = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5)
+    face_score = min(len(faces) / 3, 1)
+
+    virality_score = ( brightness * 0.25 + contrast_score * 0.25 + color_score * 0.25 + face_score * 0.25 ) * 100
+
+    return {
+        "brightness": round(brightness, 2),
+        "contrast_score": round(contrast_score, 2),
+        "colorfulness": round(colorfulness, 2),
+        "faces_detected": len(faces),
+        "score": round(virality_score, 2)
+    }
 
