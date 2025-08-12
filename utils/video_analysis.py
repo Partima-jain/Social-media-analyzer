@@ -3,15 +3,22 @@ import numpy as np
 import cv2
 from PIL import Image
 import torch
+from typing import Dict, Any
+import json
 import clip
+from openai import OpenAI
+import os
 from transformers import pipeline
 import textstat
+from dotenv import load_dotenv
 FER_available = True
 try:
     from fer import FER
 except ImportError:
     FER_available = False
 
+load_dotenv()
+client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
 def get_frames(video_path: str, max_frames: int = 32):
     if cv2 is None:
@@ -284,4 +291,48 @@ def analyze_video(video_path: str, script: str, region_code: str = "US", categor
         "virality_score": score
     }
 
+def get_vocab_suggestion(content:str, analysis: dict) -> Dict[str, Any]:
+    try:
+        prompt = f"""
+        You are a content strategist. Below are computed metrics for a video and caption for the video is {content}.
+        Use ONLY these metrics to infer a concise vocabulary appeal summary, a 0–100 vocabulary score,
+        and 3 short suggestions to improve virality. Do not invent or quote any script.
+
+        Metrics (JSON):
+        {json.dumps(analysis, ensure_ascii=False)}
+
+        Respond strictly as JSON:
+        {{
+          "vocabulary_summary": "<one short sentence>",
+          "vocabulary_score": <float>,
+          "Suggestions": [
+            "<suggestion 1>",
+            "<suggestion 2>",
+            "<suggestion 3>"
+          ]
+        }}
+        """
+        resp = client.chat.completions.create(
+            model="gpt-3.5-turbo",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.6,
+            max_tokens=220,
+        )
+        raw = (resp.choices[0].message.content or "").strip()
+        if raw.startswith("```"):
+            raw = raw.strip("`").split("\n", 1)[-1]
+        data = json.loads(raw)
+        return {
+            "vocabulary_summary": data.get("vocabulary_summary", "").strip(),
+            "vocabulary_score": float(data.get("vocabulary_score", 0.0)),
+            "Suggestions": data.get("Suggestions", [])[:3],
+        }
+    except Exception as e:
+        print(f"[ERROR] Vocabulary generation failed: {e}")
+        return {
+            "vocabulary_summary": "",
+            "vocabulary_score": "",
+            "Suggestions": []
+        }
+        
 

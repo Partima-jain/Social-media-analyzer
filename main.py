@@ -21,7 +21,7 @@ from utils.websub import subscribe_to_channel
 from utils.comment_analysis import analyze_channel
 from utils.content_analyzer import evaluate_content,get_appealing_percentages,get_modify_content
 from utils.Virality_Predictor import get_youtube_trends,get_virality_score,get_hashtag_recommendations,suggest_content,get_virality_suggestions,get_image_based_analysis
-from utils.video_analysis import analyze_video
+from utils.video_analysis import analyze_video,get_vocab_suggestion
 from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
@@ -33,6 +33,7 @@ import logging
 import time
 import os
 import xml.etree.ElementTree as ET
+import json
 
 
 logging.basicConfig(
@@ -1181,6 +1182,7 @@ async def disconnect_instagram(current_user: int = Depends(get_current_user)):
         log.error(f"Error deleting Instagram credentials: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
+
 @app.post("/video-virality")
 async def video_virality_analysis(
     req: VideoViralityRequest = Depends(VideoViralityRequest.as_form),
@@ -1229,8 +1231,9 @@ async def video_virality_analysis(
         video_result = analyze_video(tmp_path, content, region_code=region_code, category_id=category_id)
         video_score = float(video_result.get("virality_score", 0.0))
 
-        combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags_str)
+        vocab = get_vocab_suggestion(content, video_result)
 
+        combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags_str)
         text_scores = get_virality_score(combined_text, channel_id, trending_titles[:20])
         content_virality = float(text_scores.get("virality_score", 0.0))
         historical_match_score = float(text_scores.get("historical_match_score", 0.0))
@@ -1246,6 +1249,9 @@ async def video_virality_analysis(
             "virality_score": final_virality,
             "content": suggestions,
             "hashtags": hashtags,
+            "vocabulary_summary": vocab.get("vocabulary_summary"),
+            "vocabulary_score": vocab.get("vocabulary_score"),
+            "Suggestions": vocab.get("Suggestions"),
         }
     except HTTPException:
         raise
