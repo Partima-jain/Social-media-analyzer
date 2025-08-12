@@ -1,5 +1,4 @@
 from openai import OpenAI
-import cohere
 import os
 import numpy as np
 import re
@@ -11,21 +10,33 @@ import json
 
 load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-co = cohere.ClientV2(os.getenv("COHERE_API_KEY"))
+_sentence_transformer = None
 
+def get_sentence_transformer():
+    global _sentence_transformer
+    if _sentence_transformer is None:
+        try:
+            from sentence_transformers import SentenceTransformer
+            _sentence_transformer = SentenceTransformer('all-MiniLM-L6-v2')
+        except ImportError:
+            print("sentence-transformers not installed. Using fallback.")
+            _sentence_transformer = False
+    return _sentence_transformer
 
-def cohere_embed(texts):
+def sentence_embed(texts):
     if isinstance(texts, str):
         texts = [texts]
-    text_inputs = [{"content": [{"type": "text", "text": t}]} for t in texts]
-    response = co.embed(
-    inputs=text_inputs,
-    model="embed-v4.0",
-    input_type="classification",
-    embedding_types=["float"],
-    )
-
-    return response.embeddings.float_
+    
+    model = get_sentence_transformer()
+    if model is False:
+        return [[0.0] * 384 for _ in texts]
+    
+    try:
+        embeddings = model.encode(texts)
+        return embeddings
+    except Exception as e:
+        print(f"[ERROR] Sentence transformer failed: {e}")
+        return [[0.0] * 384 for _ in texts]
        
 def get_viral_samples(channel_id=None):
     like_ratio=0.05
@@ -50,9 +61,9 @@ def get_virality_score(text, channel_id=None):
     viral_samples, avg_samples = get_viral_samples(channel_id)
 
     try:
-        emb_input = cohere_embed([text])
-        emb_viral = cohere_embed(viral_samples)
-        emb_avg = cohere_embed(avg_samples)
+        emb_input = sentence_embed([text])
+        emb_viral = sentence_embed(viral_samples)
+        emb_avg = sentence_embed(avg_samples)
 
         viral_sim = cosine_similarity(emb_input, emb_viral)[0].max()
         avg_sim = cosine_similarity(emb_input, emb_avg)[0].max()
@@ -60,7 +71,7 @@ def get_virality_score(text, channel_id=None):
         raw_score = (viral_sim - avg_sim + 1) / 2 * 100
         return round(min(max(raw_score, 0), 100), 2)
     except Exception as e:
-        print(f"[ERROR] Cohere scoring failed: {e}")
+        print(f"[ERROR] embedding scoring failed: {e}")
         return 0.0
 
 
