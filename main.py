@@ -34,6 +34,7 @@ import time
 import os
 import xml.etree.ElementTree as ET
 import json
+import re
 
 
 logging.basicConfig(
@@ -965,18 +966,10 @@ def virality_predictor(request: ContentVirality):
         category_name = request.category
         hashtags= request.hashtags or []
         region_code = request.region_code or "IN"
-        max_results = request.max_results or 20
-        category_id = None
+        max_results = request.max_results or 2
         
-        for key, value in YOUTUBE_CATEGORY_MAP.items():
-            if value.lower() == category_name.lower():
-                category_id = key
-                break
-            
-        if not category_id:
-            raise HTTPException(status_code=400, detail=f"Invalid category: {category_name}")
 
-        trending_titles, trending_tags = get_youtube_trends(region_code=region_code, category_id=category_id, max_results=max_results)
+        trending_titles, trending_tags = get_youtube_trends(region_code=region_code, category_name=category_name, max_results=max_results)
 
         if hashtags:
             trending_tags.extend([f"#{tag.lstrip('#')}" for tag in hashtags])
@@ -1017,19 +1010,63 @@ def virality_predictor(request: ContentVirality):
 @app.post("/image-analysis")
 async def image_analysis(
     content: str = Form(...),
-    image: UploadFile = File(...)
+    image: UploadFile = File(...),
+    channel_id: str = Form(""),
+    followers: str = Form(""),
+    category: str = Form(""),
+    hashtags: Optional[str] = Form(None),
+    region_code: str = Form("IN"),
+    max_results: int = Form(20)
 ):
     try:
         image_bytes = await image.read()
+
+        # 1) Trends and tags (like /virality-predictor)
+        trending_titles, trending_tags = [], []
+        if category:
+            trending_titles, trending_tags = get_youtube_trends(
+                region_code=region_code,
+                category_name=category,
+                max_results=max_results
+            )
+
+        user_tags = []
+        if hashtags:
+            user_tags = [t.lstrip("#").strip().lower() for t in re.split(r"[,\s]+", hashtags) if t and t.strip()]
+            if user_tags:
+                trending_tags.extend([f"#{t}" for t in user_tags])
+
+        trending_tags = list(dict.fromkeys(trending_tags))
+
+        trending_context = ", ".join(trending_titles)
+        suggestions = suggest_content(followers, category or "", trending_context)
+
+        get_hashtags = get_hashtag_recommendations(channel_id, category or "", trending_titles, trending_tags)
+        recommended_hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
+
+        # 2) Build combined text for virality scoring
+        all_tags = sorted(list(set((user_tags or []) + recommended_hashtags)))
+        combined_text = content + (" " + " ".join(f"#{t}" for t in all_tags) if all_tags else "")
+
+        scores = get_virality_score(combined_text, channel_id, trending_titles[:20] if trending_titles else None)
+        virality = scores["virality_score"]
+        historical_match = scores["historical_match_score"]
+
+        # 3) Image-based vocabulary analysis (already returns summary/score/suggestions)
         virality_summary = get_image_based_analysis(content, image_bytes)
         vocabulary_summary = virality_summary["summary"]
         vocabulary_score = virality_summary["score"]
         virality_suggestions = virality_summary["suggestions"]
+
         return {
             "success": True,
-            "vocabulary_summary":vocabulary_summary,
-            "vocabulary_score":vocabulary_score,
-            "Suggestions":virality_suggestions
+            "content": suggestions,
+            "hashtags": recommended_hashtags,
+            "virality_score": virality,
+            "historical_match_score": historical_match,
+            "vocabulary_summary": vocabulary_summary,
+            "vocabulary_score": vocabulary_score,
+            "Suggestions": virality_suggestions
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
@@ -1187,18 +1224,11 @@ async def video_virality_analysis(
         region_code = req.region_code or "IN"
         max_results = req.max_results or 20
         hashtags_str = req.hashtags or ""
-        
-
-        category_id = None
-        for key, value in YOUTUBE_CATEGORY_MAP.items():
-            if value.lower() == category_name.lower():
-                category_id = key
-                break
             
-        if not category_id:
+        if not category_name:
             raise HTTPException(status_code=400, detail=f"Invalid category: {category_name}")
 
-        trending_titles, trending_tags = get_youtube_trends(region_code=region_code, category_id=category_id, max_results=max_results)
+        trending_titles, trending_tags = get_youtube_trends(region_code=region_code, category_name=category_name, max_results=max_results)
 
         if hashtags_str:
             trending_tags.extend([f"#{tag.lstrip('#')}" for tag in hashtags_str])
@@ -1219,7 +1249,7 @@ async def video_virality_analysis(
             tmp.write(content_bytes)
             tmp_path = tmp.name
 
-        video_result = analyze_video(tmp_path, content, region_code=region_code, category_id=category_id)
+        video_result = analyze_video(tmp_path, content)
         video_score = float(video_result.get("virality_score", 0.0))
 
         vocab = get_vocab_suggestion(content, video_result)
