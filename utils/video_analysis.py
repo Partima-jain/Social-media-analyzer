@@ -6,10 +6,10 @@ import torch
 from typing import Dict, Any
 import json
 import clip
+import json
 from openai import OpenAI
 import os
 from transformers import pipeline
-import textstat
 from dotenv import load_dotenv
 FER_available = True
 try:
@@ -115,18 +115,46 @@ def get_emotion(frames):
         return base_emotion_score
 
 
+def count_syllables(word: str) -> int:
+    word = word.lower()
+    syllables = re.findall(r'[aeiouy]+', word)
+    count = len(syllables)
+    if word.endswith("e"):
+        count = max(1, count - 1)
+    return max(count, 1)
+
+def flesch_reading_ease(text: str) -> float:
+    sentences = re.split(r'[.!?]+', text)
+    sentences = [s.strip() for s in sentences if s.strip()]
+    words = re.findall(r'\w+', text)
+    
+    if not sentences or not words:
+        return 0.0
+    
+    syllable_count = sum(count_syllables(w) for w in words)
+    
+    words_per_sentence = len(words) / len(sentences)
+    syllables_per_word = syllable_count / len(words)
+    
+    score = 206.835 - 1.015 * words_per_sentence - 84.6 * syllables_per_word
+    return round(score, 2)
+
 def get_readability(text: str):
     try:
-        flesch_score = textstat.flesch_reading_ease(text)
-        flesch_score = max(0.0, min(100.0, flesch_score))
+        sentences = re.split(r'[.!?]+', text)
+        sentences = [s.strip() for s in sentences if s.strip()]
+        words = re.findall(r'\w+', text)
         
-        avg_sentence_len = max(1, textstat.avg_sentence_length(text))
+        if not sentences or not words:
+            return 0.0
         
-        sentence_length_factor = max(0.0, min(40.0, (20.0 / avg_sentence_len) * 10.0))
+        syllable_count = sum(count_syllables(w) for w in words)
         
-        readability_score = flesch_score * 0.7 + sentence_length_factor
+        words_per_sentence = len(words) / len(sentences)
+        syllables_per_word = syllable_count / len(words)
         
-        return float(max(0.0, min(100.0, readability_score)))
+        grade = 0.39 * words_per_sentence + 11.8 * syllables_per_word - 15.59
+        return round(grade, 2)
     except Exception:
         return 0.0
 

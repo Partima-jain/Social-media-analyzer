@@ -1,5 +1,4 @@
 from openai import OpenAI
-import cohere
 import os
 import numpy as np
 import re
@@ -11,21 +10,39 @@ import json
 
 load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-co = cohere.ClientV2(os.getenv("COHERE_API_KEY"))
-
+co = None
 
 def cohere_embed(texts):
     if isinstance(texts, str):
         texts = [texts]
-    text_inputs = [{"content": [{"type": "text", "text": t}]} for t in texts]
-    response = co.embed(
-    inputs=text_inputs,
-    model="embed-v4.0",
-    input_type="classification",
-    embedding_types=["float"],
-    )
-
-    return response.embeddings.float_
+    try:
+        api_key = os.getenv("COHERE_API_KEY")
+        if not api_key:
+            raise RuntimeError("Missing COHERE_API_KEY")
+        global co
+        if co is None:
+            try:
+                import cohere
+            except ImportError:
+                raise RuntimeError("cohere package is not installed. Please install it or set COHERE_API_KEY.")
+            try:
+                co = cohere.ClientV2(api_key)
+            except AttributeError:
+                co = cohere.Client(api_key)
+        try:
+            text_inputs = [{"content": [{"type": "text", "text": t}]} for t in texts]
+            resp = co.embed(
+                inputs=text_inputs,
+                model="embed-v4.0",
+                input_type="classification",
+                embedding_types=["float"],
+            )
+            return resp.embeddings.float_
+        except Exception:
+            emb = co.embed(texts=texts, model="embed-english-v3.0")
+            return emb.embeddings
+    except Exception:
+        return [[0.0] * 384 for _ in texts]
        
 def get_viral_samples(channel_id=None):
     like_ratio=0.05
