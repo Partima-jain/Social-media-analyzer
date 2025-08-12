@@ -298,36 +298,72 @@ def get_virality_suggestions(content):
         }
 
 def get_image_based_analysis(text: str, image_metrics: dict):
-    prompt = f"""
-    You are a content strategist and media analyst.
+    """
+    Use caption text and computed image metrics to generate vocabulary appeal and suggestions.
+    Returns a dict:
+    {
+        "vocabulary_appeal": str,
+        "vocabulary_score": float,
+        "suggestions": [str, str, str]
+    }
+    Never sends raw image bytes to GPT, only numeric metrics.
+    """
+    try:
+        prompt = f"""
+        You are a content strategist and media analyst.
 
-    Caption: \"\"\"{text}\"\"\"
-    Image Metrics: {image_metrics}
+        Caption: \"\"\"{text}\"\"\"
+        Image Metrics (JSON): {json.dumps(image_metrics, ensure_ascii=False)}
 
-    Tasks:
-    ---
-    1. Vocabulary Appeal Analysis (from the caption text)
-       - Identify the primary age group most appealed: Gen Z / Millennials / Gen X  
-       - Provide a 6–9 word sentence summarizing why  
-       - Give a score (0–100) for the strength of appeal  
-    ---
-    2. Virality Suggestions
-       - Provide 3 actionable suggestions (10–12 words each) for making this content (caption + image) more viral  
-       - Consider synergy between text style and image metrics  
-    ---
+        Tasks:
+        ---
+        1) Vocabulary Appeal (from the caption text)
+           - Identify the primary age group most appealed: Gen Z / Millennials / Gen X
+           - Provide a 6–9 word sentence summarizing why
+           - Give a score (0–100) for the strength of appeal
+        2) Virality Suggestions
+           - Provide 3 actionable suggestions (10–12 words each) for making this content more viral
+           - Consider synergy between text style and image metrics
+        ---
 
-    Respond ONLY in JSON with this format:
-    {{
-        "vocabulary_appeal": "<short sentence>",
-        "vocabulary_score": <float>,
-        "suggestions": [
+        Respond ONLY as strict JSON:
+        {{
+          "vocabulary_appeal": "<short sentence>",
+          "vocabulary_score": <float>,
+          "suggestions": [
             "<suggestion 1>",
             "<suggestion 2>",
             "<suggestion 3>"
-        ]
-    }}
-    """
-    return prompt
+          ]
+        }}
+        """.strip()
+
+        resp = client.chat.completions.create(
+            model="gpt-3.5-turbo",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.7,
+            max_tokens=220,
+        )
+        raw = (resp.choices[0].message.content or "").strip()
+    
+        if raw.startswith("```"):
+            raw = raw.strip("`")
+            if "\n" in raw:
+                raw = raw.split("\n", 1)[-1]
+        data = json.loads(raw)
+
+        return {
+            "vocabulary_appeal": data.get("vocabulary_appeal", "").strip(),
+            "vocabulary_score": float(data.get("vocabulary_score", 0.0)),
+            "suggestions": (data.get("suggestions") or [])[:3],
+        }
+    except Exception as e:
+        print(f"Error occurred: {e}")
+        return {
+            "vocabulary_appeal": "Language appeal unclear",
+            "vocabulary_score": 0.0,
+            "suggestions": [],
+        }
 
 
 def analyze_image_virality(image_bytes: bytes) -> dict:
