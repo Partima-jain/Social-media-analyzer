@@ -101,7 +101,11 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
 @app.post("/users/request-otp", response_model=UserResponse)
 async def request_otp(email_data: ForgotPassword):
     try:
+        if not validate_email(email_data.email):
+            raise HTTPException(status_code=400, detail="Invalid email format")
         otp = generate_otp()
+        if not otp:
+            raise HTTPException(status_code=500, detail="Failed to generate OTP")
         expires_at = datetime.utcnow() + timedelta(minutes=10)
 
         execute_query(
@@ -117,11 +121,13 @@ async def request_otp(email_data: ForgotPassword):
         return {"message": "OTP sent successfully", "status": True}
     except Exception as e:
         print(f"Error sending OTP: {e}")
-        raise HTTPException(status_code=500, detail="Failed to send OTP")
+        raise HTTPException(status_code=500, detail=f"Failed to send OTP: {e}")
 
 @app.post("/users/signup", response_model=UserResponse, status_code=201)
 async def signup(user_data: UserSignup):
     try:
+        if not validate_email(user_data.email):
+            raise HTTPException(status_code=400, detail="Invalid email format")
         otp_record = execute_query(
             "SELECT * FROM user_otps WHERE email = :email AND otp = :otp AND expires_at > NOW()",
             {"email": user_data.email, "otp": user_data.otp}
@@ -182,28 +188,27 @@ async def signup(user_data: UserSignup):
 @app.post("/users/login", response_model=UserResponse)
 async def login(user_data: UserLogin):
     try:
+        if not validate_email(user_data.email):
+            raise HTTPException(status_code=400, detail="Invalid email format")
+        if not user_data.password:
+            raise HTTPException(status_code=400, detail="Password cannot be empty")
+        
         users = execute_query(
             "SELECT * FROM users WHERE email = :email", 
             {"email": user_data.email}
         )
         
         if not users:
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid email or password"
-            )
-        
+            raise HTTPException(status_code=401, detail="Invalid email")
+
         user = users[0]
         
         if not user['is_verified']:
             raise HTTPException(status_code=403, detail="User not verified or Exist , Please Signup")
         
         if not verify_password(user_data.password, user['password']):
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid email or password"
-            )
-        
+            raise HTTPException(status_code=401, detail="Invalid password for the provided email")
+
         token = create_access_token(data={"userId": user['id']})
         
         return UserResponse(
@@ -217,7 +222,7 @@ async def login(user_data: UserLogin):
         print(f"Error in login: {e}")
         raise HTTPException(
             status_code=500,
-            detail="Internal server error"
+            detail=f"Internal server error: {e}"
         )
 
 @app.post("/users/logout", response_model=UserResponse)
@@ -241,31 +246,36 @@ async def logout():
 @app.post("/users/forgotpassword", response_model=UserResponse)
 async def forgot_password(email_data: ForgotPassword):
     try:
+        if not validate_email(email_data.email):
+            raise HTTPException(status_code=400, detail="Invalid email format")
+        
         users = execute_query(
             "SELECT * FROM users WHERE email = :email", 
             {"email": email_data.email}
         )
         
         if not users:
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid email"
-            )
-        
+            raise HTTPException(status_code=401, detail="Invalid email")
+
         otp = generate_otp()
-        
+        if not otp:
+            raise HTTPException(status_code=500, detail="Failed to generate OTP")
         update_result = execute_query(
             "UPDATE users SET otp = :otp WHERE email = :email",
             {"otp": otp, "email": email_data.email}
         )
-        
+        if not update_result:
+            raise HTTPException(status_code=500, detail="Failed to update OTP in database")
         try:
             email_sent = send_email_otp(email_data.email, otp)
             if not email_sent:
-                log.warning(f"Failed to send email to {email_data.email}, but OTP generated")
+                raise HTTPException(status_code=500, detail="Failed to send OTP email")
         except Exception as email_error:
-            log.error(f"Email sending failed for {email_data.email}: {email_error}")
-        
+            raise HTTPException(
+                status_code=500,
+                detail=f"Email sending failed for {email_data.email}: {email_error}"
+            )
+            
         return UserResponse(
             message="OTP sent successfully you can check your email",
             status=True
@@ -275,12 +285,15 @@ async def forgot_password(email_data: ForgotPassword):
         log.error(f"Error in forgot password for {email_data.email}: {e}")
         raise HTTPException(
             status_code=500,
-            detail="Internal server error"
+            detail=f"Internal server error: {e}"
         )
 
 @app.post("/users/social-login", response_model=UserResponse)
 async def social_login(social_data: SocialLogin):
     try:
+        if not validate_email(social_data.email):
+            raise HTTPException(status_code=400, detail="Invalid email format")
+
         users = execute_query(
             "SELECT * FROM users WHERE email = :email", 
             {"email": social_data.email}
@@ -313,17 +326,20 @@ async def social_login(social_data: SocialLogin):
 @app.post("/users/verify-otp", response_model=UserResponse)
 async def verify_otp(otp_data: VerifyOTP):
     try:
+        if not validate_email(otp_data.email):
+            raise HTTPException(status_code=400, detail="Invalid email format")
+        
+        if not otp_data.otp:
+            raise HTTPException(status_code=400, detail="OTP cannot be empty")
+        
         users = execute_query(
             "SELECT * FROM users WHERE email = :email AND otp = :otp",
             {"email": otp_data.email, "otp": otp_data.otp}
         )
         
         if not users:
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid email or otp"
-            )
-        
+            raise HTTPException(status_code=401, detail="Invalid email or otp")
+
         return UserResponse(
             message="OTP verified successfully",
             status=True
@@ -331,25 +347,23 @@ async def verify_otp(otp_data: VerifyOTP):
        
     except Exception as e:
         print(f"Error in verify OTP: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail="Internal server error"
-        )
+        raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
 
 @app.post("/users/change-password", response_model=UserResponse)
 async def change_password(password_data: ChangePassword):
     try:
+        if not validate_email(password_data.email):
+            raise HTTPException(status_code=400, detail="Invalid email format")
+        if not password_data.password:
+            raise HTTPException(status_code=400, detail="Password cannot be empty")
+        
         users = execute_query(
             "SELECT * FROM users WHERE email = :email", 
             {"email": password_data.email}
         )
-        
         if not users:
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid email"
-            )
-        
+            raise HTTPException(status_code=401, detail="Invalid email")
+
         hashed_password = hash_password(password_data.password)
         
         execute_query(
@@ -362,11 +376,7 @@ async def change_password(password_data: ChangePassword):
             status=True
         )
     except Exception as e:
-        print(f"Error in change password: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail="Internal server error"
-        )
+        raise HTTPException(status_code=500,detail=f"Internal server error: {e}")
 
 @app.post("/users/upload")
 async def upload_file(
@@ -399,10 +409,9 @@ async def upload_file(
         }
         
     except Exception as e:
-        print(f"Error uploading file: {e}")
         raise HTTPException(
             status_code=500,
-            detail="Error uploading file"
+            detail=f"Error uploading file: {e}"
         )
 
 @app.get("/connect-youtube")
@@ -412,7 +421,7 @@ async def connect_youtube(user_id: int = Depends(get_current_user)):
             log.error("Missing Google OAuth credentials")
             raise HTTPException(
                 status_code=500, 
-                detail="OAuth configuration error"
+                detail="OAuth configuration error: missing CLIENT_ID, CLIENT_SECRET, or REDIRECT_URI"
             )
         
         state = secrets.token_urlsafe(32)
@@ -436,7 +445,7 @@ async def connect_youtube(user_id: int = Depends(get_current_user)):
     except Exception as e:
         raise HTTPException(
             status_code=500,
-            detail="Failed to generate authorization URL"
+            detail=f"Failed to generate authorization URL: {e}"
         )
 
 @app.get("/oauth2callback")
@@ -501,11 +510,15 @@ async def oauth2callback(code: Optional[str] = None, state: Optional[str] = None
         subscribe_to_channel(channel_id=channel_id,callback_url="https://buildos-ai.perimattic.dev/webhook/youtube")
         return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard?channel_id={channel_id}", status_code=302)
     except Exception as e:
+        log.error(f"Error in OAuth callback: {e}")
         return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard", status_code=302)
 
 @app.get("/youtube-status")
 async def get_youtube_status(user_id: int = Depends(get_current_user)):
     try:
+        if not user_id:
+            raise HTTPException(status_code=401, detail="Unauthorized")
+        
         token_data = YouTubeDatabase.get_oauth_tokens(user_id)
         
         if token_data:
@@ -524,18 +537,23 @@ async def get_youtube_status(user_id: int = Depends(get_current_user)):
     except Exception as e:
         raise HTTPException(
             status_code=500,
-            detail="Internal server error"
+            detail=f"Internal server error: {e}"
         )
 
 @app.post("/brand-score")
 async def analyze_brand(data: BrandScoreRequest):
     try:
+        if not data.instagram_username and not data.youtube_channel_id:
+            raise HTTPException(status_code=400, detail="At least one of instagram_username or youtube_channel_id must be provided")
+        
         instagram_username = data.instagram_username
         youtube_channel_id = data.youtube_channel_id
         
         insta_data = fetch_instagram_metrics(instagram_username) if instagram_username else create_default_metrics("instagram")
         yt_data = get_youtube_metrics(youtube_channel_id) if youtube_channel_id else create_default_metrics("youtube")
 
+        if not insta_data and not yt_data:
+            raise HTTPException(status_code=404, detail="No data found for the provided Instagram username or YouTube channel ID")
         
         total_followers = 0
         if insta_data:
@@ -544,7 +562,6 @@ async def analyze_brand(data: BrandScoreRequest):
             total_followers += yt_data.get("subscribers", 0)
         
         tier = get_influencer_tier(total_followers)
-        log.info(f"Determined tier: {tier} for {total_followers} total followers")
         
         engagement_rate = get_engagement_rate(insta_data, yt_data, tier)
         posting_consistency = get_posting_consistency(insta_data, yt_data, tier)
@@ -587,7 +604,8 @@ async def analyze_brand(data: BrandScoreRequest):
 @app.post("/youtube-data")
 def fetch_youtube_data(request: YouTubeRequest):
     try:
-       
+        if not request.youtube_channel_id or not request.youtube_channel_id.strip():
+            raise HTTPException(status_code=400, detail="YouTube channel ID is required")
         video_limit = request.video_limit if request.video_limit else 200
         
         if video_limit < 1 or video_limit > 200:
@@ -597,7 +615,7 @@ def fetch_youtube_data(request: YouTubeRequest):
         
         data_timestamp = datetime.fromisoformat(existing_data.get('timestamp', ''))
         time_difference = datetime.utcnow() - data_timestamp
-        if not request.force_refresh and existing_data and time_difference.total_seconds() < 3 * 3600:
+        if existing_data and time_difference.total_seconds() < 3600:
             try:
                 channel_data = {
                     'channel_name': existing_data.get('channel_name', ''),
@@ -713,6 +731,8 @@ def get_channel_id(request: YouTubeURLRequest):
 @app.get("/youtube-analytics/{channel_id}")
 def get_channel_data(channel_id: str):
     try:
+        if not channel_id or not channel_id.strip():
+            raise HTTPException(status_code=400, detail="Channel ID is required")
         analytics_data = YouTubeDatabase.channel_data(channel_id)
         
         if not analytics_data:
@@ -741,6 +761,9 @@ def get_channels():
 @app.post("/comment-analyze")
 def analyze_comments(request: CommentAnalysisRequest):
     try:
+        if not request.channel_id or not request.channel_id.strip():
+            raise HTTPException(status_code=400, detail="Channel ID is required")
+        
         recent_result = get_comment_summary(request.channel_id)
         if recent_result:
             return {
@@ -763,6 +786,8 @@ def analyze_comments(request: CommentAnalysisRequest):
 @app.post("/peak-time")
 def peak_time(request: PeakTime):
     try:
+        if not request.channel_id or not request.channel_id.strip():
+            raise HTTPException(status_code=400, detail="Channel ID is required")
         channel_id = request.channel_id
         result = get_best_posting_times(channel_id)
         
@@ -776,6 +801,8 @@ def peak_time(request: PeakTime):
 @app.post("/growth-suggestions")
 def growth_suggestion(request: GrowthSuggestion):
     try:
+        if not request.channel_id or not request.channel_id.strip():
+            raise HTTPException(status_code=400, detail="Channel ID is required")
         channel_id = request.channel_id
         result = get_growth_suggestions(channel_id)
 
@@ -790,6 +817,10 @@ def growth_suggestion(request: GrowthSuggestion):
 def youtube_content_carousel(request: GrowthSuggestion, video_limit: int = 350):
     
     try:
+        if not request.channel_id or not request.channel_id.strip():
+            raise HTTPException(status_code=400, detail="Channel ID is required")
+        if video_limit < 1 or video_limit > 200:
+            video_limit = 200
         youtube_data = get_youtube_data(request.channel_id, video_limit=video_limit)
         video_data = youtube_data.get("video_data", [])
         if not video_data:
@@ -844,11 +875,14 @@ def youtube_content_carousel(request: GrowthSuggestion, video_limit: int = 350):
 @app.post("/youtube-videos")
 def get_youtube_videos(request:YoutubeVideoRequest):
     try:
+        if not request.channel_id or not request.channel_id.strip():
+            raise HTTPException(status_code=400, detail="Channel ID is required")
         channel_id= request.channel_id
         Page_Number = request.Page_Number if request.Page_Number else 1
         Page_Size = request.Page_Size if request.Page_Size else 10
         videos = get_paginated_videos(channel_id=channel_id,page=Page_Number,page_size=Page_Size)
-        
+        if not videos:
+            raise HTTPException(status_code=404, detail="No videos found for this channel.")
         return {
             "success": True,
             "Videos":videos
@@ -924,11 +958,14 @@ async def video_uploaded(request: Request):
 @app.post("/hook-analyze")
 async def analyze_content(payload: ContentInput):
     try:
+        if not payload.content or not payload.platform:
+            raise HTTPException(status_code=400, detail="Content and platform are required fields")
         text = payload.content
         platform = payload.platform
         
         evaluation = evaluate_content(text,platform)
-
+        if not evaluation:
+            raise HTTPException(status_code=404, detail="No evaluation found for the provided content")
         return evaluation
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error analyzing content: {str(e)}")
@@ -936,10 +973,13 @@ async def analyze_content(payload: ContentInput):
 @app.post("/hook-appeal")
 async def analyze_content_appeal(request: ContentAppeal):   
     try:
+        if not request.content:
+            raise HTTPException(status_code=400, detail="Content is required for appeal analysis")
         content = request.content
 
         appealing_percentages = get_appealing_percentages(content)
-
+        if not appealing_percentages:
+            raise HTTPException(status_code=404, detail="No appealing percentages found for the provided content")
         return appealing_percentages
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error analyzing content appeal: {str(e)}")    
@@ -947,10 +987,14 @@ async def analyze_content_appeal(request: ContentAppeal):
 @app.post("/modify-hook")
 async def modify_content(request: ModifyContent):
     try:
+        if not request.content or not request.tone:
+            raise HTTPException(status_code=400, detail="Content and tone are required fields")
         content = request.content
         tone = request.tone
 
         result = get_modify_content(content, tone)
+        if not result:
+            raise HTTPException(status_code=404, detail="No modified content found for the provided input")
         return {
             "content":result
         }
@@ -968,6 +1012,8 @@ def virality_predictor(request: ContentVirality):
         region_code = request.region_code or "IN"
         max_results = request.max_results or 2
         
+        if not content or not channel_id or not followers:
+            raise HTTPException(status_code=400, detail="Content, channel_id, and followers are required fields")
 
         trending_titles, trending_tags = get_youtube_trends(region_code=region_code, category_name=category_name, max_results=max_results)
 
@@ -1021,7 +1067,8 @@ async def image_analysis(
         region_code = request.region_code or "IN"
         max_results = request.max_results or 2
         image_bytes = await image.read()
-
+        if not content or not channel_id or not followers:
+            raise HTTPException(status_code=400, detail="Content, channel_id, and followers are required fields")
         trending_titles, trending_tags = [], []
         if category_name:
             trending_titles, trending_tags = get_youtube_trends(
@@ -1227,6 +1274,9 @@ async def video_virality_analysis(
         region_code = req.region_code or "IN"
         max_results = req.max_results or 20
         hashtags_str = req.hashtags or ""
+        
+        if not content or not channel_id or not followers:
+            raise HTTPException(status_code=400, detail="Content, channel_id, and followers are required fields")
             
         if not category_name:
             raise HTTPException(status_code=400, detail=f"Invalid category: {category_name}")
@@ -1281,7 +1331,7 @@ async def video_virality_analysis(
         raise
     except Exception as e:
         log.error(f"Video virality analysis failed: {e}")
-        raise HTTPException(status_code=500, detail="Failed to analyze video")
+        raise HTTPException(status_code=500, detail=f"Failed to analyze video: {str(e)}")
     finally:
         try:
             if 'tmp_path' in locals() and os.path.exists(tmp_path):
