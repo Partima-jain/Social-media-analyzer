@@ -129,3 +129,41 @@ class VideoViralityRequest(BaseModel):
             max_results=max_results,
             script=script
         )
+     
+class ImageAnalysisRequest(BaseModel):
+    content: str
+    channel_id: str = ""
+    followers: str = ""
+    category: str = ""
+    hashtags: Optional[str] = None
+    region_code: str = "IN"
+    max_results: int = 20
+    
+    @classmethod
+    def as_form(
+        cls,
+        content: str = Form(...),
+        channel_id: str = Form(""),
+        followers: str = Form(""),
+        category: str = Form(""),
+        hashtags: Optional[str] = Form(None),
+        region_code: str = Form("IN"),
+        max_results: int = Form(20)
+    ):
+        parsed_hashtags = None
+        if hashtags:
+            if isinstance(hashtags, list):
+                tags = hashtags
+            else:
+                tags = hashtags.split(",")
+
+        return cls(
+            content=content,
+            channel_id=channel_id,
+            followers=followers,
+            category=category,
+            hashtags=parsed_hashtags,
+            region_code=region_code,
+            max_results=max_results
+        )
+

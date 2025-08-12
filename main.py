@@ -11,7 +11,7 @@ from decimal import Decimal
 import secrets
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ContentSuggestions, VideoViralityRequest
+from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest
 from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_growth_suggestions,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
@@ -1009,24 +1009,24 @@ def virality_predictor(request: ContentVirality):
 
 @app.post("/image-analysis")
 async def image_analysis(
-    content: str = Form(...),
+    request: ImageAnalysisRequest = Depends(ImageAnalysisRequest.as_form),
     image: UploadFile = File(...),
-    channel_id: str = Form(""),
-    followers: str = Form(""),
-    category: str = Form(""),
-    hashtags: Optional[str] = Form(None),
-    region_code: str = Form("IN"),
-    max_results: int = Form(20)
 ):
     try:
+        content = request.content
+        channel_id = request.channel_id
+        followers = request.followers
+        category_name = request.category
+        hashtags= request.hashtags or []
+        region_code = request.region_code or "IN"
+        max_results = request.max_results or 2
         image_bytes = await image.read()
 
-        # 1) Trends and tags (like /virality-predictor)
         trending_titles, trending_tags = [], []
-        if category:
+        if category_name:
             trending_titles, trending_tags = get_youtube_trends(
                 region_code=region_code,
-                category_name=category,
+                category_name=category_name,
                 max_results=max_results
             )
 
@@ -1039,12 +1039,11 @@ async def image_analysis(
         trending_tags = list(dict.fromkeys(trending_tags))
 
         trending_context = ", ".join(trending_titles)
-        suggestions = suggest_content(followers, category or "", trending_context)
+        suggestions = suggest_content(followers, category_name, trending_context)
 
-        get_hashtags = get_hashtag_recommendations(channel_id, category or "", trending_titles, trending_tags)
+        get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
         recommended_hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
 
-        # 2) Build combined text for virality scoring
         all_tags = sorted(list(set((user_tags or []) + recommended_hashtags)))
         combined_text = content + (" " + " ".join(f"#{t}" for t in all_tags) if all_tags else "")
 
@@ -1052,7 +1051,6 @@ async def image_analysis(
         virality = scores["virality_score"]
         historical_match = scores["historical_match_score"]
 
-        # 3) Image-based vocabulary analysis (already returns summary/score/suggestions)
         virality_summary = get_image_based_analysis(content, image_bytes)
         vocabulary_summary = virality_summary["summary"]
         vocabulary_score = virality_summary["score"]
