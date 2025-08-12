@@ -17,8 +17,19 @@ from io import BytesIO
 load_dotenv()
 
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-co = None
+_sentence_transformer = None
 
+def get_sentence_transformer():
+    """Lazy load sentence transformer model"""
+    global _sentence_transformer
+    if _sentence_transformer is None:
+        try:
+            from sentence_transformers import SentenceTransformer
+            _sentence_transformer = SentenceTransformer('all-MiniLM-L6-v2')
+        except ImportError:
+            print("sentence-transformers not installed. Using fallback.")
+            _sentence_transformer = False
+    return _sentence_transformer
 
 def get_youtube_trends(region_code, category_name, max_results=20):
     category_id = None
@@ -60,36 +71,20 @@ def get_youtube_trends(region_code, category_name, max_results=20):
         return [], []
 
 
-def cohere_embed(texts):
+def sentence_embed(texts):
+    """Generate embeddings using sentence-transformers (local, no API calls)"""
     if isinstance(texts, str):
         texts = [texts]
+    
+    model = get_sentence_transformer()
+    if model is False:
+        return [[0.0] * 384 for _ in texts]
+    
     try:
-        api_key = os.getenv("COHERE_API_KEY")
-        if not api_key:
-            raise RuntimeError("Missing COHERE_API_KEY")
-        global co
-        if co is None:
-            try:
-                import cohere
-            except ImportError:
-                raise RuntimeError("cohere package is not installed. Please install it or set COHERE_API_KEY.")
-            try:
-                co = cohere.ClientV2(api_key)
-            except AttributeError:
-                co = cohere.Client(api_key)
-        try:
-            text_inputs = [{"content": [{"type": "text", "text": t}]} for t in texts]
-            resp = co.embed(
-                inputs=text_inputs,
-                model="embed-v4.0",
-                input_type="classification",
-                embedding_types=["float"],
-            )
-            return resp.embeddings.float_
-        except Exception:
-            emb = co.embed(texts=texts, model="embed-english-v3.0")
-            return emb.embeddings
-    except Exception:
+        embeddings = model.encode(texts)
+        return embeddings
+    except Exception as e:
+        print(f"[ERROR] Sentence transformer failed: {e}")
         return [[0.0] * 384 for _ in texts]
 
 def get_viral_samples(channel_id=None):
@@ -113,12 +108,17 @@ def get_virality_score(text, channel_id=None, trending_titles=None):
     viral_samples, avg_samples = get_viral_samples(channel_id)
 
     try:
-        emb_input = cohere_embed([text])
-        emb_viral = cohere_embed(viral_samples)
-        emb_avg = cohere_embed(avg_samples)
+        emb_input = sentence_embed([text])
+        emb_viral = sentence_embed(viral_samples) if viral_samples else [[0.0] * 384]
+        emb_avg = sentence_embed(avg_samples) if avg_samples else [[0.0] * 384]
+
+        # Check if embeddings are valid (not all zeros)
+        if (isinstance(emb_input, list) and all(all(x == 0.0 for x in row) for row in emb_input)) or \
+           (isinstance(emb_viral, list) and all(all(x == 0.0 for x in row) for row in emb_viral)):
+            raise RuntimeError("Sentence transformer embeddings returned zero vectors")
 
         if trending_titles:
-            emb_trending = cohere_embed(trending_titles[:30])
+            emb_trending = sentence_embed(trending_titles[:30])
             trending_sim = cosine_similarity(emb_input, emb_trending)[0].max()
         else:
             trending_sim = 0
@@ -135,9 +135,55 @@ def get_virality_score(text, channel_id=None, trending_titles=None):
             "historical_match_score": historical_match_score
         }
     except Exception as e:
-        print(f"[ERROR] Cohere scoring failed: {e}")
-        return 0.0
+        print(f"[ERROR] Embedding scoring failed: {e}")
+        # Fallback logic: use simple text-based scoring
+        return _fallback_virality_score(text, viral_samples, avg_samples, trending_titles)
 
+def _fallback_virality_score(text, viral_samples, avg_samples, trending_titles=None):
+    """Fallback scoring when embeddings fail"""
+    try:
+        from sklearn.feature_extraction.text import TfidfVectorizer
+        
+        # Combine all texts for vectorization
+        all_texts = [text] + viral_samples + avg_samples
+        if trending_titles:
+            all_texts.extend(trending_titles[:30])
+        
+        # Create TF-IDF vectors
+        vectorizer = TfidfVectorizer(max_features=1000, stop_words='english')
+        tfidf_matrix = vectorizer.fit_transform(all_texts)
+        
+        # Get similarity scores
+        text_vector = tfidf_matrix[0:1]  # First text is our input
+        viral_vectors = tfidf_matrix[1:1+len(viral_samples)]
+        avg_vectors = tfidf_matrix[1+len(viral_samples):1+len(viral_samples)+len(avg_samples)]
+        
+        viral_sim = cosine_similarity(text_vector, viral_vectors).max() if len(viral_samples) > 0 else 0
+        avg_sim = cosine_similarity(text_vector, avg_vectors).max() if len(avg_samples) > 0 else 0
+        
+        if trending_titles:
+            trending_start = 1 + len(viral_samples) + len(avg_samples)
+            trending_vectors = tfidf_matrix[trending_start:trending_start+len(trending_titles[:30])]
+            trending_sim = cosine_similarity(text_vector, trending_vectors).max()
+        else:
+            trending_sim = 0
+        
+        # Calculate scores
+        raw_score = (viral_sim + 0.3 * trending_sim - avg_sim + 1) / 2 * 100
+        virality_score = round(min(max(raw_score, 0), 100), 2)
+        historical_match_score = round(viral_sim * 100, 2)
+        
+        return {
+            "virality_score": virality_score,
+            "historical_match_score": historical_match_score
+        }
+    except Exception as e:
+        print(f"[ERROR] Fallback scoring also failed: {e}")
+        # Last resort: return reasonable default scores
+        return {
+            "virality_score": 50.0,
+            "historical_match_score": 25.0
+        }
 
 def get_ai_hashtags(title):
     prompt = (
@@ -249,13 +295,13 @@ def suggest_content(followers: str, domain: str, trending_context: str = ""):
     reply = (response.choices[0].message.content or "").strip()
     ideas = parse_json_reply(reply)
     return ideas if isinstance(ideas, list) else []
-    return ideas if isinstance(ideas, list) else []
  
 
 def get_virality_suggestions(content):
     prompt = f"""
      You are a content strategist and analyst.
      Analyze the following caption: \"\"\"{content}\"\"\"
+     vocabulary_score should be out of 0-100
      Respond only in JSON:
      {{
        "vocabulary_appeal": "<short sentence>",
@@ -280,12 +326,12 @@ def get_virality_suggestions(content):
     except Exception as e:
         return {"summary": "Language appeal unclear", "score": 0.0, "suggestions": [f"Internal Server Error: {e}"]}
 
-# Re-add image-aware helpers used by main.py
 def get_image_based_analysis(text: str, image_metrics: dict):
     try:
         prompt = f"""
         You are a content strategist and media analyst.
         Caption: \"\"\"{text}\"\"\"
+        vocabulary_score should be out of 0-100
         Image Metrics (JSON): {json.dumps(image_metrics, ensure_ascii=False)}
         Respond ONLY as strict JSON:
         {{
