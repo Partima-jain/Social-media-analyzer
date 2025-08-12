@@ -71,7 +71,7 @@ def get_virality_score(text, channel_id=None):
         raw_score = (viral_sim - avg_sim + 1) / 2 * 100
         return round(min(max(raw_score, 0), 100), 2)
     except Exception as e:
-        print(f"[ERROR] Cohere scoring failed: {e}")
+        print(f"[ERROR] embedding scoring failed: {e}")
         return 0.0
 
 
