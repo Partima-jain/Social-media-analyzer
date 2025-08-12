@@ -250,7 +250,7 @@ def get_alignment(frames, text: str) -> float:
         return 0.0
 
 
-def analyze_video(video_path: str, script: str, region_code: str = "US", category_id: str = "22"):
+def analyze_video(video_path: str, script: str):
     frames = get_frames(video_path, max_frames=32)
 
     clip_score = 0.0

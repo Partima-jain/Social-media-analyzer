@@ -6,6 +6,7 @@ import re
 import requests
 from typing import List
 from collections import Counter
+from utils.youtube import YOUTUBE_CATEGORY_MAP
 import json
 from db.youtube_db import YouTubeDatabase
 from sklearn.metrics.pairwise import cosine_similarity
@@ -18,7 +19,13 @@ co = cohere.ClientV2(os.getenv("COHERE_API_KEY"))
 
 
 
-def get_youtube_trends(region_code, category_id, max_results=20):
+def get_youtube_trends(region_code, category_name, max_results=20):
+    category_id = None
+    for key, value in YOUTUBE_CATEGORY_MAP.items():
+            if value.lower() == category_name.lower():
+                category_id = key
+                break
+            
     youtube_api_key = os.getenv("YOUTUBE_API_KEY")
     url = "https://www.googleapis.com/youtube/v3/videos"
     params = {
