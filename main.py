@@ -1344,12 +1344,17 @@ async def video_virality_analysis(
 
 @app.post("/collaboration-suggestions")
 def collab_api(payload: dict):
+    
     try:
         from utils.collaboration import get_collaboration_suggestions
-    except ImportError:
-        raise HTTPException(status_code=500, detail="Collaboration module unavailable")
-    categories = payload.get("categories", [])
-    limit = payload.get("limit", 8)
-    return get_collaboration_suggestions(categories, limit)
-
+        if not payload or not isinstance(payload, dict):
+            raise HTTPException(status_code=500, detail="Collaboration module unavailable")
+        categories = payload.get("categories", [])
+        limit = payload.get("limit", 8)
+        collaborations = get_collaboration_suggestions(categories)
+        if not collaborations:
+            raise HTTPException(status_code=404, detail="No collaboration suggestions found")
+        return collaborations
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Collaboration module unavailable: {e}")
 
