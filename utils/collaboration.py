@@ -31,6 +31,7 @@ EXCLUDED_SOCIAL_TOKENS = {
     "topics", "explore", "hashtag", "search", "home", "login", "signup",
     "oauth", "sharearticle", "sharer.php"
 }
+MIN_RESULTS = 10
 
 def _clean_emails(raw) -> list:
     cleaned = []
@@ -130,11 +131,9 @@ def extract_contacts(html: str) -> Dict[str, Any]:
         }
     emails = set(EMAIL_REGEX.findall(html))
     
-    # Remove entire SVG blocks (eliminate path numeric sequences)
     html_no_svg = re.sub(r'<svg[\s\S]*?</svg>', ' ', html, flags=re.I)
     
     def _inside_tag(h: str, idx: int) -> bool:
-        """Return True if position idx is inside an HTML tag <...>."""
         lt = h.rfind('<', 0, idx)
         if lt == -1:
             return False
@@ -146,8 +145,6 @@ def extract_contacts(html: str) -> Dict[str, Any]:
     phones = set()
     for mobile in PHONE_REGEX.finditer(html_no_svg):
         p = mobile.group().strip()
-        # Original index in cleaned html; map to original html by searching substring (best-effort)
-        # (For safety we just validate with cleaned context & content rules)
         if re.search(r"[A-Za-z]", p):
             continue
         if not re.search(r"[+\-\()]", p):
@@ -211,7 +208,7 @@ def find_contacts(website: str) -> Dict[str, Any]:
     return contacts_main
 
 def search_collaboration(category: str, per_category_limit: int = 5, scrape_limit: int = 3) -> List[Dict[str, Any]]:
-    query = f"{category} collaboration opportunities OR partnerships"
+    query = f"collaboration opportunities in {category}"
     url = "https://www.googleapis.com/customsearch/v1"
     params = {
         "key": GOOGLE_CSE_API_KEY,
@@ -233,6 +230,9 @@ def search_collaboration(category: str, per_category_limit: int = 5, scrape_limi
             if domain.startswith("www."):
                 domain = domain[4:]
             company_name = domain.split(".")[0]
+
+            logo_domain = domain
+            logo_url = f"https://logo.clearbit.com/{logo_domain}"
 
             contact_seed_emails = set()
             if "@" in snippet:
@@ -260,6 +260,7 @@ def search_collaboration(category: str, per_category_limit: int = 5, scrape_limi
                 "category": category,
                 "company_name": company_name,
                 "website": website,
+                "logo": logo_url,
                 "emails": filtered_emails[:5],
                 "phones": sorted(contacts["phones"])[:5],
                 "facebook": sorted(contacts["facebook"])[:3],
@@ -273,15 +274,28 @@ def search_collaboration(category: str, per_category_limit: int = 5, scrape_limi
     return results
 
 
-def get_collaboration_suggestions(categories: List[str], per_category_limit: int = 10) -> List[Dict[str, Any]]:
-    all_results: List[Dict[str, Any]] = []
-    seen = set()
-    for category in categories:
-        for r in search_collaboration(category, per_category_limit=per_category_limit):
-            key = (r["company_name"].lower(), r["website"])
-            if key in seen:
-                continue
-            seen.add(key)
-            all_results.append(r)
-    return all_results
+def get_collaboration_suggestions(categories: List[str],per_category_limit: int = 10,min_results: int = MIN_RESULTS) -> List[Dict[str, Any]]:
+
+    categories = [category for category in categories if category]
+    if not categories:
+        return []
+    collected: Dict[tuple, Dict[str, Any]] = {}
+    attempt = 0
+    current_limit = max(5, per_category_limit)
+    while attempt < 3 and len(collected) < min_results:
+        for cat in categories:
+            rows = search_collaboration(
+                cat,
+                per_category_limit=current_limit,
+                scrape_limit=current_limit
+            )
+            for r in rows:
+                key = (r["company_name"].lower(), r["website"])
+                if key not in collected:
+                    collected[key] = r
+        if len(collected) >= min_results or current_limit >= 10:
+            break
+        current_limit = min(10, current_limit + 2)
+        attempt += 1
+    return list(collected.values())[:max(min_results, len(collected))]
 
