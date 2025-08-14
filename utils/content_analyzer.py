@@ -1,11 +1,10 @@
 from openai import OpenAI
-import os
+import os, re, json
 import numpy as np
-import re
 from dotenv import load_dotenv
 from db.youtube_db import YouTubeDatabase
 from sklearn.metrics.pairwise import cosine_similarity
-import json
+from utils.lazy_models import get_sentence_model, cached_sentence_embedding
 
 
 load_dotenv()
@@ -26,17 +25,16 @@ def get_sentence_transformer():
 def sentence_embed(texts):
     if isinstance(texts, str):
         texts = [texts]
-    
-    model = get_sentence_transformer()
-    if model is False:
+    model = get_sentence_model()
+    if not model:
         return [[0.0] * 384 for _ in texts]
-    
-    try:
-        embeddings = model.encode(texts)
-        return embeddings
-    except Exception as e:
-        print(f"[ERROR] Sentence transformer failed: {e}")
-        return [[0.0] * 384 for _ in texts]
+    out = []
+    for t in texts:
+        try:
+            out.append(cached_sentence_embedding(t))
+        except Exception:
+            out.append([0.0] * 384)
+    return out
        
 def get_viral_samples(channel_id=None):
     like_ratio=0.05
@@ -243,47 +241,6 @@ def get_appealing_percentages(text: str):
     )
     return json.loads(response.choices[0].message.content.strip())
 
-
-tones = [
-    "Bold",
-  "Playful",
-  "Serious",
-  "Persuasive",
-  "Informative",
-  "Conversational",
-  "Optimistic",
-  "Humorous",
-  "Confident",
-  "Friendly",
-  "Professional",
-  "Empowering",
-  "Authentic",
-  "Urgent",
-  "Inspirational",
-  "Caring",
-  "Sincere",
-  "Direct",
-  "Thoughtful",
-  "Engaging",
-  "Creative",
-  "Passionate",
-  "Respectful",
-  "Witty",
-  "Inspirational",
-  "Emotional",
-  "Authoritative",
-  "Casual",
-  "Educational",
-  "Controversial",
-  "Urgent",
-  "Professional",
-  "Empathetic",
-  "Dramatic",
-  "Minimalist",
-  "Conversational",
-  "Nostalgic"
-]
-
 def get_modify_content(content:str, tone:str):
     prompt = f"""
 You are a culturally aware, multilingual copywriter specializing in tone shifts.
@@ -304,4 +261,4 @@ Respond ONLY with the rewritten content — no extra text, no explanation, no qu
         temperature=0.3
     )
     return response.choices[0].message.content.strip()
-
+    

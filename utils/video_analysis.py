@@ -5,11 +5,16 @@ from PIL import Image
 import torch
 from typing import Dict, Any
 import json
-import clip
-import json
 from openai import OpenAI
 import os
-from transformers import pipeline
+from utils.lazy_models import (
+    get_clip_model,
+    get_sentiment_pipeline,
+    get_zero_shot_pipeline,
+    get_fer_detector
+)
+import clip
+
 from dotenv import load_dotenv
 FER_available = True
 try:
@@ -21,6 +26,7 @@ load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
 def get_frames(video_path: str, max_frames: int = 32):
+    max_frames = int(os.getenv("MAX_FRAMES", max_frames))
     if cv2 is None:
         return []
     cap = cv2.VideoCapture(video_path)
@@ -43,11 +49,14 @@ def get_frames(video_path: str, max_frames: int = 32):
     return frames
 
 def get_clip_score(frames, text: str):
-    if not frames or clip is None or torch is None:
+    if not frames:
         return 0.0
     try:
-        dev = "cuda" if torch.cuda.is_available() else "cpu"
-        model, prep = clip.load("ViT-B/32", device=dev)
+        model_tuple = get_clip_model()
+        if not model_tuple:
+            return 0.0
+        model, prep = model_tuple
+        dev = next(model.parameters()).device
         txt = clip.tokenize([text]).to(dev)
         with torch.no_grad():
             tfeat = model.encode_text(txt)
@@ -81,11 +90,12 @@ def get_emotion(frames):
     except Exception:
         base_emotion_score = 0.0
 
-    if not FER_available or cv2 is None:
+    fer_det = get_fer_detector()
+    if fer_det is None:
         return base_emotion_score
     
     try:
-        emotion_detector = FER(mtcnn=False)
+        emotion_detector = fer_det
         total_positive_emotion_score, detected_faces = 0.0, 0
         
         for frame in frames[:12]:
@@ -161,13 +171,10 @@ def get_readability(text: str):
 def get_sentiment(text: str):
     if not text or not text.strip():
         return 0.0
-
     try:
-        try:
-            clf = pipeline("sentiment-analysis", model="cardiffnlp/twitter-roberta-base-sentiment")
-        except Exception:
-            clf = pipeline("sentiment-analysis")
-
+        clf = get_sentiment_pipeline()
+        if clf is None:
+            raise RuntimeError("No pipeline")
         sentiment = clf(text[:1000])[0]
         label = str(sentiment.get("label", "")).lower()
         score = float(sentiment.get("score", 0.5))
@@ -199,7 +206,9 @@ def get_hooks(text: str):
     if not text:
         return 0.0
     try:
-        classifier = pipeline("zero-shot-classification", model="facebook/bart-large-mnli")
+        classifier = get_zero_shot_pipeline()
+        if classifier is None:
+            raise RuntimeError("no zero-shot pipeline")
         candidate_labels = ["engaging", "boring", "clickbait", "informative"]
         result = classifier(text, candidate_labels)
         scores = dict(zip(result['labels'], result['scores']))
@@ -362,5 +371,5 @@ def get_vocab_suggestion(content:str, analysis: dict) -> Dict[str, Any]:
             "vocabulary_score": "",
             "Suggestions": []
         }
-        
+
 
