@@ -2,13 +2,201 @@ import os
 import requests
 from typing import List, Dict, Any
 from dotenv import load_dotenv
+import re
+from urllib.parse import urlparse
 
 load_dotenv()
 
 GOOGLE_CSE_API_KEY = os.getenv("YOUTUBE_API_KEY")
 GOOGLE_CSE_CX = os.getenv("GOOGLE_CSE_CX")
+USER_AGENT = "Mozilla/5.0 (compatible; BuildOSCollabBot/1.0; +https://buildos-ai.perimattic.dev)"
 
-def search_collaboration(category: str) -> List[Dict[str, Any]]:
+EMAIL_REGEX = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.I)
+PHONE_REGEX = re.compile(r"""(?:\+?\d{1,3}[\s-]?)?(?:\(?\d{2,4}\)?[\s-]?)+\d{3,4}""",re.VERBOSE)
+
+
+HREF_REGEX = re.compile(r'href=["\'](.*?)["\']', re.I)
+
+SOCIAL_PATTERNS = {
+    "facebook": re.compile(r"facebook\.com/(?!share\.php)([A-Za-z0-9_.-]+)/?", re.I),
+    "instagram": re.compile(r"instagram\.com/([A-Za-z0-9_.-]+)/?", re.I),
+    "linkedin": re.compile(r"linkedin\.com/(company|in)/([A-Za-z0-9_.-]+)/?", re.I),
+    "twitter": re.compile(r"(?:x|twitter)\.com/([A-Za-z0-9_.-]+)/?", re.I),
+}
+
+HEX_LOCAL_RE = re.compile(r"^[0-9a-f]{24,}$")
+
+EXCLUDED_SOCIAL_TOKENS = {
+    "share", "sharer", "intent", "dialog", "feed", "feeds", "events",
+    "topics", "explore", "hashtag", "search", "home", "login", "signup",
+    "oauth", "sharearticle", "sharer.php"
+}
+
+def _clean_emails(raw) -> list:
+    cleaned = []
+    for email in raw:
+        email_low = email.strip().strip(".,;:()<>\"'").lower()
+        if not email_low or "@" not in email_low or len(email_low.split("@")) < 2 or len(email_low.split("@")) > 2:
+            continue
+        local, domain = email_low.split("@", 1)
+
+        if HEX_LOCAL_RE.fullmatch(local) and len(local) >= 24:
+            continue
+        if len(local) > 40:
+            continue
+        if "." not in domain or len(domain.split(".")[-1]) > 10 or len(domain.split(".")) < 2 or len(domain.split(".")) > 2:
+            continue
+        cleaned.append(email_low)
+    return sorted(set(cleaned))
+
+def safe_fetch(url: str, timeout: int = 6) -> str:
+    try:
+        resp = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=timeout)
+        if resp.status_code < 400 and "text/html" in resp.headers.get("Content-Type", ""):
+        
+            return resp.text[:1000_000]
+    except Exception:
+        pass
+    return ""
+
+def normalize_url(url: str) -> str:
+    try:
+        parsed = urlparse(url)
+        if not parsed.scheme:
+            return "https://" + url
+        return url
+    except Exception:
+        return url
+
+def clean_path(platform: str, path: str) -> bool:
+    
+    if not path or "?" in path or "#" in path or "=" in path:
+        return False
+    segs = [s for s in path.split("/") if s]
+    if platform == "linkedin":
+        if len(segs) != 2:
+            return False
+        if segs[0] not in {"company", "in"}:
+            return False
+        user = segs[1]
+    else:
+        if len(segs) != 1:
+            return False
+        user = segs[0]
+    low_user = user.lower()
+    if low_user in EXCLUDED_SOCIAL_TOKENS:
+        return False
+    if not (2 <= len(user) <= 40):
+        return False
+    return True
+
+def extract_social_link(href: str) -> Dict[str, str]:
+    out = {}
+    try:
+        parsed = urlparse(href)
+        host = (parsed.netloc or "").lower()
+        path = parsed.path.strip("/")
+        if host.endswith("instagram.com"):
+            if clean_path("instagram", path):
+                user = path.split("/")[-1]
+                out["instagram"] = f"https://www.instagram.com/{user}/"
+        elif host.endswith("facebook.com"):
+            if clean_path("facebook", path):
+                user = path.split("/")[-1]
+                if user not in EXCLUDED_SOCIAL_TOKENS:
+                    out["facebook"] = f"https://www.facebook.com/{user}/"
+        elif host.endswith("twitter.com") or host.endswith("x.com"):
+            if clean_path("twitter", path):
+                user = path.split("/")[-1]
+                out["twitter"] = f"https://twitter.com/{user}"
+        elif host.endswith("linkedin.com"):
+            if clean_path("linkedin", path):
+                segs = [s for s in path.split("/") if s]
+                kind, handle = segs[0], segs[1]
+                out["linkedin"] = f"https://www.linkedin.com/{kind}/{handle}/"
+    except Exception:
+        pass
+    return out
+
+def extract_contacts(html: str) -> Dict[str, Any]:
+    if not html:
+        return {
+            "emails": set(),
+            "phones": set(),
+            "facebook": set(),
+            "instagram": set(),
+            "linkedin": set(),
+            "twitter": set(),
+        }
+    emails = set(EMAIL_REGEX.findall(html))
+    
+    phones = set()
+    for mobile in PHONE_REGEX.finditer(html):
+        p = mobile.group().strip()
+        if re.search(r"[A-Za-z]", p):
+            continue
+        if not re.search(r"[+\-\()]", p):
+            continue
+        context_window = html[max(0, mobile.start()-80): mobile.start()+80]
+        if "<svg" in context_window or "path d=" in context_window:
+            continue
+        if "." in p or "," in p:
+            continue
+        if not re.search(r"[()\s-]", p):
+            continue
+        start = max(0, mobile.start() - 3)
+        context = html[start:mobile.start()]
+        if "$" in context:
+            continue
+        digits_only = re.sub(r"\D", "", p)
+        if not (10 <= len(digits_only) <= 13):
+            continue
+        phones.add(p)
+    
+    hrefs = HREF_REGEX.findall(html)
+    social = {"facebook": set(), "instagram": set(), "linkedin": set(), "twitter": set()}
+    for link in hrefs:
+        found = extract_social_link(link)
+        for k, v in found.items():
+            social[k].add(v)
+    footer_match = re.search(r"<footer[^>]*>(.*?)</footer>", html, re.I | re.S)
+    if footer_match:
+        footer_html = footer_match.group(1)
+        footer_hrefs = HREF_REGEX.findall(footer_html)
+        footer_social = {"facebook": set(), "instagram": set(), "linkedin": set(), "twitter": set()}
+        for link in footer_hrefs:
+            found = extract_social_link(link)
+            for k, v in found.items():
+                footer_social[k].add(v)
+        for k in social:
+            if footer_social[k]:
+                social[k] = footer_social[k]
+    return {
+        "emails": emails,
+        "phones": phones,
+        "facebook": social["facebook"],
+        "instagram": social["instagram"],
+        "linkedin": social["linkedin"],
+        "twitter": social["twitter"],
+    }
+
+def find_contacts(website: str) -> Dict[str, Any]:
+    site = normalize_url(website)
+    main_html = safe_fetch(site)
+    contacts_main = extract_contacts(main_html)
+    
+    if len(contacts_main["emails"]) < 1:
+        for suffix in ("/contact", "/contact-us", "/about", "/about-us"):
+            contact_html = safe_fetch(site.rstrip("/") + suffix)
+            if contact_html:
+                extra = extract_contacts(contact_html)
+                for key in contacts_main:
+                    contacts_main[key].update(extra[key])
+            if len(contacts_main["emails"]) > 0:
+                break
+    return contacts_main
+
+def search_collaboration(category: str, per_category_limit: int = 5, scrape_limit: int = 3) -> List[Dict[str, Any]]:
     query = f"{category} collaboration opportunities OR partnerships"
     url = "https://www.googleapis.com/customsearch/v1"
     params = {
@@ -22,34 +210,53 @@ def search_collaboration(category: str) -> List[Dict[str, Any]]:
         resp.raise_for_status()
         data = resp.json()
 
-        for item in data.get("items", []):
-            company_name = item.get("title", "").split(" - ")[0]
+        for idx, item in enumerate(data.get("items", [])[:per_category_limit]):
             website = item.get("link")
             snippet = item.get("snippet", "")
+            
+            parsed_url = urlparse(website)
+            domain = parsed_url.netloc.lower()
+            if domain.startswith("www."):
+                domain = domain[4:]
+            company_name = domain.split(".")[0]
 
-            contact_info = None
+            contact_seed_emails = set()
             if "@" in snippet:
-                words = snippet.split()
-                contact_candidates = [w for w in words if "@" in w]
-                if contact_candidates:
-                    contact_info = contact_candidates[0]
-
+                for token in snippet.split():
+                    if "@" in token and "." in token:
+                        contact_seed_emails.add(token.strip(".,;()<>\"'"))
+            contacts = (
+                find_contacts(website) if idx < scrape_limit else
+                {"emails": contact_seed_emails, "phones": set(), "facebook": set(), "instagram": set(), "linkedin": set(), "twitter": set()}
+            )
+            all_emails = (contacts["emails"] | contact_seed_emails)
+            filtered_emails = _clean_emails(all_emails)
             results.append({
                 "category": category,
                 "company_name": company_name,
                 "website": website,
-                "contact": contact_info or "Not Found"
+                "emails": filtered_emails[:5],
+                "phones": sorted(contacts["phones"])[:5],
+                "facebook": sorted(contacts["facebook"])[:3],
+                "instagram": sorted(contacts["instagram"])[:3],
+                "linkedin": sorted(contacts["linkedin"])[:3],
+                "twitter": sorted(contacts["twitter"])[:3]
             })
-
     except Exception as e:
         print(f"Error searching for {category}: {e}")
 
     return results
 
 
-def get_collaboration_suggestions(categories: List[str]) -> List[Dict[str, Any]]:
-    all_results = []
+def get_collaboration_suggestions(categories: List[str], per_category_limit: int = 10) -> List[Dict[str, Any]]:
+    all_results: List[Dict[str, Any]] = []
+    seen = set()
     for category in categories:
-        all_results.extend(search_collaboration(category))
+        for r in search_collaboration(category, per_category_limit=per_category_limit):
+            key = (r["company_name"].lower(), r["website"])
+            if key in seen:
+                continue
+            seen.add(key)
+            all_results.append(r)
     return all_results
 
