@@ -22,6 +22,7 @@ from utils.comment_analysis import analyze_channel
 from utils.content_analyzer import evaluate_content,get_appealing_percentages,get_modify_content
 from utils.Virality_Predictor import get_youtube_trends,get_virality_score,get_hashtag_recommendations,suggest_content,get_virality_suggestions,get_image_based_analysis,analyze_image_virality
 from utils.video_analysis import analyze_video,get_vocab_suggestion
+from utils.collaboration import get_collaboration_suggestions
 from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
@@ -1340,4 +1341,20 @@ async def video_virality_analysis(
             pass
 
 
+
+@app.post("/collaboration-suggestions")
+def collab_api(payload: dict):
+    
+    try:
+        from utils.collaboration import get_collaboration_suggestions
+        if not payload or not isinstance(payload, dict):
+            raise HTTPException(status_code=500, detail="Collaboration module unavailable")
+        categories = payload.get("categories", [])
+        limit = payload.get("limit", 8)
+        collaborations = get_collaboration_suggestions(categories)
+        if not collaborations:
+            raise HTTPException(status_code=404, detail="No collaboration suggestions found")
+        return collaborations
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Collaboration module unavailable: {e}")
 

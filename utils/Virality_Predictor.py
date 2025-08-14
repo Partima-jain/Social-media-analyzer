@@ -11,6 +11,7 @@ from collections import Counter
 from utils.youtube import YOUTUBE_CATEGORY_MAP
 from db.youtube_db import YouTubeDatabase
 from sklearn.metrics.pairwise import cosine_similarity
+from utils.lazy_models import get_sentence_model
 from PIL import Image
 from io import BytesIO
 
@@ -20,7 +21,6 @@ client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 _sentence_transformer = None
 
 def get_sentence_transformer():
-    """Lazy load sentence transformer model"""
     global _sentence_transformer
     if _sentence_transformer is None:
         try:
@@ -72,19 +72,14 @@ def get_youtube_trends(region_code, category_name, max_results=20):
 
 
 def sentence_embed(texts):
-    """Generate embeddings using sentence-transformers (local, no API calls)"""
     if isinstance(texts, str):
         texts = [texts]
-    
-    model = get_sentence_transformer()
-    if model is False:
+    model = get_sentence_model()
+    if not model:
         return [[0.0] * 384 for _ in texts]
-    
     try:
-        embeddings = model.encode(texts)
-        return embeddings
-    except Exception as e:
-        print(f"[ERROR] Sentence transformer failed: {e}")
+        return model.encode(texts)
+    except Exception:
         return [[0.0] * 384 for _ in texts]
 
 def get_viral_samples(channel_id=None):
@@ -112,7 +107,6 @@ def get_virality_score(text, channel_id=None, trending_titles=None):
         emb_viral = sentence_embed(viral_samples) if viral_samples else [[0.0] * 384]
         emb_avg = sentence_embed(avg_samples) if avg_samples else [[0.0] * 384]
 
-        # Check if embeddings are valid (not all zeros)
         if (isinstance(emb_input, list) and all(all(x == 0.0 for x in row) for row in emb_input)) or \
            (isinstance(emb_viral, list) and all(all(x == 0.0 for x in row) for row in emb_viral)):
             raise RuntimeError("Sentence transformer embeddings returned zero vectors")
@@ -136,25 +130,20 @@ def get_virality_score(text, channel_id=None, trending_titles=None):
         }
     except Exception as e:
         print(f"[ERROR] Embedding scoring failed: {e}")
-        # Fallback logic: use simple text-based scoring
         return _fallback_virality_score(text, viral_samples, avg_samples, trending_titles)
 
 def _fallback_virality_score(text, viral_samples, avg_samples, trending_titles=None):
-    """Fallback scoring when embeddings fail"""
     try:
         from sklearn.feature_extraction.text import TfidfVectorizer
         
-        # Combine all texts for vectorization
         all_texts = [text] + viral_samples + avg_samples
         if trending_titles:
             all_texts.extend(trending_titles[:30])
         
-        # Create TF-IDF vectors
         vectorizer = TfidfVectorizer(max_features=1000, stop_words='english')
         tfidf_matrix = vectorizer.fit_transform(all_texts)
         
-        # Get similarity scores
-        text_vector = tfidf_matrix[0:1]  # First text is our input
+        text_vector = tfidf_matrix[0:1]
         viral_vectors = tfidf_matrix[1:1+len(viral_samples)]
         avg_vectors = tfidf_matrix[1+len(viral_samples):1+len(viral_samples)+len(avg_samples)]
         
@@ -168,7 +157,6 @@ def _fallback_virality_score(text, viral_samples, avg_samples, trending_titles=N
         else:
             trending_sim = 0
         
-        # Calculate scores
         raw_score = (viral_sim + 0.3 * trending_sim - avg_sim + 1) / 2 * 100
         virality_score = round(min(max(raw_score, 0), 100), 2)
         historical_match_score = round(viral_sim * 100, 2)
@@ -179,7 +167,6 @@ def _fallback_virality_score(text, viral_samples, avg_samples, trending_titles=N
         }
     except Exception as e:
         print(f"[ERROR] Fallback scoring also failed: {e}")
-        # Last resort: return reasonable default scores
         return {
             "virality_score": 50.0,
             "historical_match_score": 25.0
@@ -378,4 +365,4 @@ def analyze_image_virality(image_bytes: bytes) -> dict:
         "faces_detected": len(faces),
         "score": round(virality_score, 2),
     }
-
+    
