@@ -130,23 +130,37 @@ def extract_contacts(html: str) -> Dict[str, Any]:
         }
     emails = set(EMAIL_REGEX.findall(html))
     
+    # Remove entire SVG blocks (eliminate path numeric sequences)
+    html_no_svg = re.sub(r'<svg[\s\S]*?</svg>', ' ', html, flags=re.I)
+    
+    def _inside_tag(h: str, idx: int) -> bool:
+        """Return True if position idx is inside an HTML tag <...>."""
+        lt = h.rfind('<', 0, idx)
+        if lt == -1:
+            return False
+        gt = h.find('>', lt)
+        if gt == -1:
+            return False
+        return lt < idx < gt
+
     phones = set()
-    for mobile in PHONE_REGEX.finditer(html):
+    for mobile in PHONE_REGEX.finditer(html_no_svg):
         p = mobile.group().strip()
+        # Original index in cleaned html; map to original html by searching substring (best-effort)
+        # (For safety we just validate with cleaned context & content rules)
         if re.search(r"[A-Za-z]", p):
             continue
         if not re.search(r"[+\-\()]", p):
             continue
-        context_window = html[max(0, mobile.start()-80): mobile.start()+80]
-        if "<svg" in context_window or "path d=" in context_window:
+        # Skip if appears inside a tag (attributes like d="M192 208...")
+        if _inside_tag(html_no_svg, mobile.start()):
+            continue
+        context_window = html_no_svg[max(0, mobile.start()-150): mobile.start()+150]
+        if "<path" in context_window or 'path d=' in context_window:
             continue
         if "." in p or "," in p:
             continue
         if not re.search(r"[()\s-]", p):
-            continue
-        start = max(0, mobile.start() - 3)
-        context = html[start:mobile.start()]
-        if "$" in context:
             continue
         digits_only = re.sub(r"\D", "", p)
         if not (10 <= len(digits_only) <= 13):
@@ -231,6 +245,17 @@ def search_collaboration(category: str, per_category_limit: int = 5, scrape_limi
             )
             all_emails = (contacts["emails"] | contact_seed_emails)
             filtered_emails = _clean_emails(all_emails)
+
+            if not (
+                filtered_emails
+                or contacts["phones"]
+                or contacts["facebook"]
+                or contacts["instagram"]
+                or contacts["linkedin"]
+                or contacts["twitter"]
+            ):
+                continue
+
             results.append({
                 "category": category,
                 "company_name": company_name,
