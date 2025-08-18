@@ -98,3 +98,4 @@ torchvision==0.17.2
 transformers==4.46.3
 fer==22.4.0
 git+https://github.com/openai/CLIP.git@main
+phonenumbers>=8.13.0

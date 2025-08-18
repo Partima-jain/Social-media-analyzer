@@ -4,6 +4,8 @@ from typing import List, Dict, Any
 from dotenv import load_dotenv
 import re
 from urllib.parse import urlparse
+import phonenumbers
+from typing import Dict, Any
 
 load_dotenv()
 
@@ -33,6 +35,28 @@ EXCLUDED_SOCIAL_TOKENS = {
 }
 MIN_RESULTS = 10
 
+def is_valid_phone(p: str) -> bool:
+    digits_only = re.sub(r"\D", "", p)
+
+    if not (10 <= len(digits_only) <= 13):
+        return False
+
+    if digits_only == digits_only[0] * len(digits_only):
+        return False
+
+    if re.search(r"(px|em|rem|%|rgba?|#)", p, re.I):
+        return False
+
+    try:
+        num_obj = phonenumbers.parse(p, None)
+        if not phonenumbers.is_possible_number(num_obj):
+            return False
+        if not phonenumbers.is_valid_number(num_obj):
+            return False
+    except Exception:
+        return False
+
+    return True
 def _clean_emails(raw) -> list:
     cleaned = []
     for email in raw:
@@ -145,24 +169,8 @@ def extract_contacts(html: str) -> Dict[str, Any]:
     phones = set()
     for mobile in PHONE_REGEX.finditer(html_no_svg):
         p = mobile.group().strip()
-        if re.search(r"[A-Za-z]", p):
-            continue
-        if not re.search(r"[+\-\()]", p):
-            continue
-        # Skip if appears inside a tag (attributes like d="M192 208...")
-        if _inside_tag(html_no_svg, mobile.start()):
-            continue
-        context_window = html_no_svg[max(0, mobile.start()-150): mobile.start()+150]
-        if "<path" in context_window or 'path d=' in context_window:
-            continue
-        if "." in p or "," in p:
-            continue
-        if not re.search(r"[()\s-]", p):
-            continue
-        digits_only = re.sub(r"\D", "", p)
-        if not (10 <= len(digits_only) <= 13):
-            continue
-        phones.add(p)
+        if is_valid_phone(p):
+            phones.add(p)
     
     hrefs = HREF_REGEX.findall(html)
     social = {"facebook": set(), "instagram": set(), "linkedin": set(), "twitter": set()}
@@ -208,7 +216,11 @@ def find_contacts(website: str) -> Dict[str, Any]:
     return contacts_main
 
 def search_collaboration(category: str, per_category_limit: int = 5, scrape_limit: int = 3) -> List[Dict[str, Any]]:
-    query = f"collaboration opportunities in {category}"
+    query = (
+        f'("{category}" OR "{category} company" OR "{category} brand") '
+        '("open to collaborate" OR "looking for partners" OR "partnership opportunities" OR '
+        '"collaboration opportunities" OR "become a partner" OR "work with us" OR "influencer program" OR "brand ambassador" OR "business inquiry" OR "partner with us")'
+    )
     url = "https://www.googleapis.com/customsearch/v1"
     params = {
         "key": GOOGLE_CSE_API_KEY,
@@ -245,17 +257,7 @@ def search_collaboration(category: str, per_category_limit: int = 5, scrape_limi
             )
             all_emails = (contacts["emails"] | contact_seed_emails)
             filtered_emails = _clean_emails(all_emails)
-
-            if not (
-                filtered_emails
-                or contacts["phones"]
-                or contacts["facebook"]
-                or contacts["instagram"]
-                or contacts["linkedin"]
-                or contacts["twitter"]
-            ):
-                continue
-
+            
             results.append({
                 "category": category,
                 "company_name": company_name,
