@@ -9,6 +9,7 @@ cachetools==5.5.2
 certifi==2025.8.3
 charset-normalizer==3.4.2
 click==8.2.1
+cryptography>=41.0.0
 distro==1.9.0
 dnspython==2.7.0
 dotenv==0.9.9
@@ -47,7 +48,7 @@ namex==0.1.0
 openai==1.98.0
 opt_einsum==3.4.0
 optree==0.17.0
-packaging==25.0
+packaging>=24.1
 passlib==1.7.4
 pandas>=1.5.0
 proto-plus==1.26.1
@@ -98,3 +99,4 @@ torchvision==0.17.2
 transformers==4.46.3
 fer==22.4.0
 git+https://github.com/openai/CLIP.git@main
+phonenumbers

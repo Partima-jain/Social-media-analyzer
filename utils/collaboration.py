@@ -4,6 +4,9 @@ from typing import List, Dict, Any
 from dotenv import load_dotenv
 import re
 from urllib.parse import urlparse
+import phonenumbers
+from typing import Dict, Any
+from email.utils import parseaddr
 
 load_dotenv()
 
@@ -11,8 +14,13 @@ GOOGLE_CSE_API_KEY = os.getenv("YOUTUBE_API_KEY")
 GOOGLE_CSE_CX = os.getenv("GOOGLE_CSE_CX")
 USER_AGENT = "Mozilla/5.0 (compatible; BuildOSCollabBot/1.0; +https://buildos-ai.perimattic.dev)"
 
-EMAIL_REGEX = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.I)
 PHONE_REGEX = re.compile(r"""(?:\+?\d{1,3}[\s-]?)?(?:\(?\d{2,4}\)?[\s-]?)+\d{3,4}""",re.VERBOSE)
+
+EMAIL_REGEX = re.compile(
+    r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", re.I
+)
+
+INVALID_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".bmp", ".tiff"}
 
 
 HREF_REGEX = re.compile(r'href=["\'](.*?)["\']', re.I)
@@ -32,6 +40,38 @@ EXCLUDED_SOCIAL_TOKENS = {
     "oauth", "sharearticle", "sharer.php"
 }
 MIN_RESULTS = 10
+
+def is_valid_phone(p: str) -> bool:
+    digits_only = re.sub(r"\D", "", p)
+
+    if not (10 <= len(digits_only) <= 13):
+        return False
+
+    if digits_only == digits_only[0] * len(digits_only):
+        return False
+
+    if re.search(r"(px|em|rem|%|rgba?|#)", p, re.I):
+        return False
+
+    try:
+        num_obj = phonenumbers.parse(p, None)
+        if not phonenumbers.is_possible_number(num_obj):
+            return False
+        if not phonenumbers.is_valid_number(num_obj):
+            return False
+    except Exception:
+        return False
+
+    return True
+
+def is_valid_email(email: str) -> bool:
+    """Validate email format & exclude false positives like images."""
+    parsed = parseaddr(email)[1]
+    if not parsed:
+        return False
+    if any(parsed.lower().endswith(suffix) for suffix in INVALID_SUFFIXES):
+        return False
+    return "@" in parsed and "." in parsed.split("@")[-1]
 
 def _clean_emails(raw) -> list:
     cleaned = []
@@ -129,40 +169,17 @@ def extract_contacts(html: str) -> Dict[str, Any]:
             "linkedin": set(),
             "twitter": set(),
         }
-    emails = set(EMAIL_REGEX.findall(html))
-    
+    raw_emails = set(EMAIL_REGEX.findall(html))
+
+    # Validate
+    emails = {e for e in raw_emails if is_valid_email(e)}
     html_no_svg = re.sub(r'<svg[\s\S]*?</svg>', ' ', html, flags=re.I)
-    
-    def _inside_tag(h: str, idx: int) -> bool:
-        lt = h.rfind('<', 0, idx)
-        if lt == -1:
-            return False
-        gt = h.find('>', lt)
-        if gt == -1:
-            return False
-        return lt < idx < gt
 
     phones = set()
     for mobile in PHONE_REGEX.finditer(html_no_svg):
         p = mobile.group().strip()
-        if re.search(r"[A-Za-z]", p):
-            continue
-        if not re.search(r"[+\-\()]", p):
-            continue
-        # Skip if appears inside a tag (attributes like d="M192 208...")
-        if _inside_tag(html_no_svg, mobile.start()):
-            continue
-        context_window = html_no_svg[max(0, mobile.start()-150): mobile.start()+150]
-        if "<path" in context_window or 'path d=' in context_window:
-            continue
-        if "." in p or "," in p:
-            continue
-        if not re.search(r"[()\s-]", p):
-            continue
-        digits_only = re.sub(r"\D", "", p)
-        if not (10 <= len(digits_only) <= 13):
-            continue
-        phones.add(p)
+        if is_valid_phone(p):
+            phones.add(p)
     
     hrefs = HREF_REGEX.findall(html)
     social = {"facebook": set(), "instagram": set(), "linkedin": set(), "twitter": set()}
@@ -208,7 +225,11 @@ def find_contacts(website: str) -> Dict[str, Any]:
     return contacts_main
 
 def search_collaboration(category: str, per_category_limit: int = 5, scrape_limit: int = 3) -> List[Dict[str, Any]]:
-    query = f"collaboration opportunities in {category}"
+    query = (
+        f'("{category}" OR "{category} company" OR "{category} brand") '
+        '("open to collaborate" OR "looking for partners" OR "partnership opportunities" OR '
+        '"collaboration opportunities" OR "become a partner" OR "work with us" OR "influencer program" OR "brand ambassador" OR "business inquiry" OR "partner with us")'
+    )
     url = "https://www.googleapis.com/customsearch/v1"
     params = {
         "key": GOOGLE_CSE_API_KEY,
@@ -245,17 +266,7 @@ def search_collaboration(category: str, per_category_limit: int = 5, scrape_limi
             )
             all_emails = (contacts["emails"] | contact_seed_emails)
             filtered_emails = _clean_emails(all_emails)
-
-            if not (
-                filtered_emails
-                or contacts["phones"]
-                or contacts["facebook"]
-                or contacts["instagram"]
-                or contacts["linkedin"]
-                or contacts["twitter"]
-            ):
-                continue
-
+            
             results.append({
                 "category": category,
                 "company_name": company_name,
