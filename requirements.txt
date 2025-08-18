@@ -9,6 +9,7 @@ cachetools==5.5.2
 certifi==2025.8.3
 charset-normalizer==3.4.2
 click==8.2.1
+cryptography>=41.0.0
 distro==1.9.0
 dnspython==2.7.0
 dotenv==0.9.9
@@ -98,4 +99,4 @@ torchvision==0.17.2
 transformers==4.46.3
 fer==22.4.0
 git+https://github.com/openai/CLIP.git@main
-phonenumbers>=8.13.0
+phonenumbers
