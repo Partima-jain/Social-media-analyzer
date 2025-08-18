@@ -6,6 +6,7 @@ import re
 from urllib.parse import urlparse
 import phonenumbers
 from typing import Dict, Any
+from email.utils import parseaddr
 
 load_dotenv()
 
@@ -13,8 +14,13 @@ GOOGLE_CSE_API_KEY = os.getenv("YOUTUBE_API_KEY")
 GOOGLE_CSE_CX = os.getenv("GOOGLE_CSE_CX")
 USER_AGENT = "Mozilla/5.0 (compatible; BuildOSCollabBot/1.0; +https://buildos-ai.perimattic.dev)"
 
-EMAIL_REGEX = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.I)
 PHONE_REGEX = re.compile(r"""(?:\+?\d{1,3}[\s-]?)?(?:\(?\d{2,4}\)?[\s-]?)+\d{3,4}""",re.VERBOSE)
+
+EMAIL_REGEX = re.compile(
+    r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", re.I
+)
+
+INVALID_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".bmp", ".tiff"}
 
 
 HREF_REGEX = re.compile(r'href=["\'](.*?)["\']', re.I)
@@ -57,6 +63,16 @@ def is_valid_phone(p: str) -> bool:
         return False
 
     return True
+
+def is_valid_email(email: str) -> bool:
+    """Validate email format & exclude false positives like images."""
+    parsed = parseaddr(email)[1]
+    if not parsed:
+        return False
+    if any(parsed.lower().endswith(suffix) for suffix in INVALID_SUFFIXES):
+        return False
+    return "@" in parsed and "." in parsed.split("@")[-1]
+
 def _clean_emails(raw) -> list:
     cleaned = []
     for email in raw:
@@ -153,18 +169,11 @@ def extract_contacts(html: str) -> Dict[str, Any]:
             "linkedin": set(),
             "twitter": set(),
         }
-    emails = set(EMAIL_REGEX.findall(html))
-    
+    raw_emails = set(EMAIL_REGEX.findall(html))
+
+    # Validate
+    emails = {e for e in raw_emails if is_valid_email(e)}
     html_no_svg = re.sub(r'<svg[\s\S]*?</svg>', ' ', html, flags=re.I)
-    
-    def _inside_tag(h: str, idx: int) -> bool:
-        lt = h.rfind('<', 0, idx)
-        if lt == -1:
-            return False
-        gt = h.find('>', lt)
-        if gt == -1:
-            return False
-        return lt < idx < gt
 
     phones = set()
     for mobile in PHONE_REGEX.finditer(html_no_svg):
