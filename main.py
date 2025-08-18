@@ -26,7 +26,7 @@ from utils.collaboration import get_collaboration_suggestions
 from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
-from utils.peak_time import get_best_posting_times
+from utils.peak_time import get_best_posting_times,get_carousel
 from db.brand_score import upsert_brand_score,get_brand_score
 from db.instagram_db import InstagramDatabase
 from utils.youtube_videos import get_paginated_videos
@@ -822,53 +822,13 @@ def youtube_content_carousel(request: GrowthSuggestion, video_limit: int = 350):
             raise HTTPException(status_code=400, detail="Channel ID is required")
         if video_limit < 1 or video_limit > 200:
             video_limit = 200
-        youtube_data = get_youtube_data(request.channel_id, video_limit=video_limit)
-        video_data = youtube_data.get("video_data", [])
-        if not video_data:
-            raise HTTPException(status_code=404, detail="No video data found for this channel.")
-
-        type_stats = {
-            "Shorts": {"videos": 0, "total_engagement": 0, "total_views": 0},
-            "Live": {"videos": 0, "total_engagement": 0, "total_views": 0},
-            "Regular": {"videos": 0, "total_engagement": 0, "total_views": 0}
-        }
-
-        for video in video_data:
-            duration = video.get("duration_seconds", 0)
-            title = video.get("title", "").lower()
-            tags = [t.lower() for t in video.get("tags", [])]
-            is_short = (
-                duration <= 60 or
-                ("#shorts" in title or "shorts" in tags or "short" in tags)
-            )
-            is_live = "live" in title or video.get("description", "").lower().find("live") != -1
-
-            if is_short:
-                content_type = "Shorts"
-            elif is_live:
-                content_type = "Live"
-            else:
-                content_type = "Regular"
-
-            engagement = video.get("like_count", 0) + video.get("comment_count", 0)
-            views = video.get("view_count", 0)
-            type_stats[content_type]["videos"] += 1
-            type_stats[content_type]["total_engagement"] += engagement
-            type_stats[content_type]["total_views"] += views
-
-        carousel = []
-        for ctype, stats in type_stats.items():
-            carousel.append({
-                "content_type": ctype,
-                "videos": stats["videos"],
-                "total_engagement": stats["total_engagement"],
-                "total_views": stats["total_views"]
-            })
-
+        carousel,summary = get_carousel(request.channel_id, video_limit=video_limit)
+        
         return {
             "success": True,
             "channel_id": request.channel_id,
-            "carousel": carousel
+            "carousel": carousel,
+            "summary": summary
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error generating content carousel: {e}")
