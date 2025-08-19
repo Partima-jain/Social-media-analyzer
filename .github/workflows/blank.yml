@@ -73,7 +73,7 @@ jobs:
       with:
         host: ${{ secrets.REMOTE_HOST_DEV }}
         username: ${{ secrets.SERVER_USERNAME_DEV }}
-        password: ${{ secrets.SERVER_PASSWORD_DEV }}
+        key: ${{ secrets.SSH_PRIVATE_KEY_DEV }}
         script: |
           set -e
 
