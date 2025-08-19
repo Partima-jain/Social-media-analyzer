@@ -1235,6 +1235,7 @@ async def video_virality_analysis(
         region_code = req.region_code or "IN"
         max_results = req.max_results or 20
         hashtags_str = req.hashtags or ""
+        script= req.script or ""
         
         if not content or not channel_id or not followers:
             raise HTTPException(status_code=400, detail="Content, channel_id, and followers are required fields")
@@ -1263,10 +1264,10 @@ async def video_virality_analysis(
             tmp.write(content_bytes)
             tmp_path = tmp.name
 
-        video_result = analyze_video(tmp_path, content)
+        video_result = analyze_video(tmp_path, script)
         video_score = float(video_result.get("virality_score", 0.0))
 
-        vocab = get_vocab_suggestion(content, video_result)
+        vocab = get_vocab_suggestion(content, video_result,script)
 
         combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags_str)
         text_scores = get_virality_score(combined_text, channel_id, trending_titles[:20])
@@ -1287,6 +1288,7 @@ async def video_virality_analysis(
             "vocabulary_summary": vocab.get("vocabulary_summary"),
             "vocabulary_score": vocab.get("vocabulary_score"),
             "Suggestions": vocab.get("Suggestions"),
+            "enhanced_script": vocab.get("enhanced_script")
         }
     except HTTPException:
         raise
@@ -1305,7 +1307,6 @@ async def video_virality_analysis(
 @app.post("/collaboration-suggestions")
 def collab_api(payload: dict):
     try:
-        from utils.collaboration import get_collaboration_suggestions
         channel_id = payload.get("channel_id")
         category_name = ""
         if channel_id:

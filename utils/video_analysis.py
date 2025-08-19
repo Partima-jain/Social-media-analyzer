@@ -328,12 +328,17 @@ def analyze_video(video_path: str, script: str):
         "virality_score": score
     }
 
-def get_vocab_suggestion(content:str, analysis: dict) -> Dict[str, Any]:
+def get_vocab_suggestion(content: str, analysis: dict, script: str) -> Dict[str, Any]:
     try:
         prompt = f"""
-        You are a content strategist. Below are computed metrics for a video and caption for the video is {content}.
-        Use ONLY these metrics to infer a concise vocabulary appeal summary, a 0–100 vocabulary score,
-        and 3 short suggestions to improve virality. Do not invent or quote any script.
+        You are a content strategist. Below are computed metrics for a video, the caption is: {content}, and the script for the video is: {script}.
+        Use ONLY these metrics, caption, and script to:
+        1. Infer a concise vocabulary appeal summary.
+        2. Give a 0–100 vocabulary score.
+        3. Provide 3 short suggestions to improve virality.
+        4. Return an enhanced or improved version of the script (keep it concise, engaging,keeping the humour if any and relevant).
+
+        Do not invent or quote any unrelated content.
 
         Metrics (JSON):
         {json.dumps(analysis, ensure_ascii=False)}
@@ -346,14 +351,15 @@ def get_vocab_suggestion(content:str, analysis: dict) -> Dict[str, Any]:
             "<suggestion 1>",
             "<suggestion 2>",
             "<suggestion 3>"
-          ]
+          ],
+          "enhanced_script": "<improved script text>"
         }}
         """
         resp = client.chat.completions.create(
             model="gpt-3.5-turbo",
             messages=[{"role": "user", "content": prompt}],
             temperature=0.6,
-            max_tokens=220,
+            max_tokens=350,
         )
         raw = (resp.choices[0].message.content or "").strip()
         if raw.startswith("```"):
@@ -363,13 +369,15 @@ def get_vocab_suggestion(content:str, analysis: dict) -> Dict[str, Any]:
             "vocabulary_summary": data.get("vocabulary_summary", "").strip(),
             "vocabulary_score": float(data.get("vocabulary_score", 0.0)),
             "Suggestions": data.get("Suggestions", [])[:3],
+            "enhanced_script": data.get("enhanced_script", "").strip()
         }
     except Exception as e:
         print(f"[ERROR] Vocabulary generation failed: {e}")
         return {
             "vocabulary_summary": "",
             "vocabulary_score": "",
-            "Suggestions": []
+            "Suggestions": [],
+            "enhanced_script": ""
         }
 
 
