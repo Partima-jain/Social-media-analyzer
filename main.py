@@ -1306,13 +1306,31 @@ async def video_virality_analysis(
 def collab_api(payload: dict):
     try:
         from utils.collaboration import get_collaboration_suggestions
-        if not payload or not isinstance(payload, dict):
-            raise HTTPException(status_code=500, detail="Collaboration module unavailable")
-        categories = payload.get("categories", [])
-        collaborations = get_collaboration_suggestions(categories)
+        channel_id = payload.get("channel_id")
+        category_name = ""
+        if channel_id:
+            channel_data = YouTubeDatabase.channel_data(channel_id)
+            category_id = None
+            if channel_data and isinstance(channel_data, dict):
+                category_id = channel_data.get("category")
+            if not category_id:
+                videos = channel_data.get("videos", []) if channel_data else []
+                if videos and isinstance(videos, list):
+                    first_video = videos[0]
+                    category_id = (
+                        first_video.get("category_id")
+                        or first_video.get("category")
+                        or first_video.get("category_name")
+                    )
+            if category_id:
+                category_name = YOUTUBE_CATEGORY_MAP.get(str(category_id))
+        if not category_name:
+            raise HTTPException(status_code=400, detail="No categories provided and could not infer from YouTube data")
+        collaborations = get_collaboration_suggestions(category_name)
         if not collaborations:
             raise HTTPException(status_code=404, detail="No collaboration suggestions found")
         return collaborations
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Collaboration module unavailable: {e}")
+
 

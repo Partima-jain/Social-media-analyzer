@@ -86,6 +86,18 @@ class YouTubeDatabase:
                 except:
                     creation_date = None
 
+            category = None
+            if "category" in channel_data and channel_data["category"]:
+                category = channel_data["category"]
+            elif video_data_list:
+                first_video = video_data_list[0]
+                category = (
+                    first_video.get("category") or
+                    first_video.get("category_name") or
+                    first_video.get("category_id") or
+                    None
+                )
+
             existing_channel = db.query(YouTubeData).filter(YouTubeData.channel_id == channel_id).first()
 
             log.info(f"Creating new channel record: {channel_id}")
@@ -111,6 +123,7 @@ class YouTubeDatabase:
             channel_record.average_likes = video_analytics.get('avg_likes_per_video', 0.0)
             channel_record.average_comments = video_analytics.get('avg_comments_per_video', 0.0)
             channel_record.engagement_rate = video_analytics.get('engagement_rate', 0.0)
+            channel_record.category = category  # <-- Add this line
             
             db.add(channel_record)
             
