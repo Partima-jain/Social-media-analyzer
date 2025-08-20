@@ -76,7 +76,7 @@ class YouTubeData(Base):
     average_likes = Column(DECIMAL(10, 2), nullable=True, default=0.0)
     average_comments = Column(DECIMAL(10, 2), nullable=True, default=0.0)
     engagement_rate = Column(DECIMAL(5, 2), nullable=True, default=0.0)
-    category = Column(VARCHAR(255), nullable=True)  # <-- Add this line
+    category = Column(VARCHAR(255), nullable=True)
 
    
     def to_dict(self):
