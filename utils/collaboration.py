@@ -65,7 +65,7 @@ def is_valid_phone(p: str) -> bool:
     return True
 
 def is_valid_email(email: str) -> bool:
-    """Validate email format & exclude false positives like images."""
+    
     parsed = parseaddr(email)[1]
     if not parsed:
         return False
@@ -226,10 +226,12 @@ def find_contacts(website: str) -> Dict[str, Any]:
 
 def search_collaboration(category: str, per_category_limit: int = 5, scrape_limit: int = 3) -> List[Dict[str, Any]]:
     query = (
-        f'("{category}" OR "{category} company" OR "{category} brand") '
-        '("open to collaborate" OR "looking for partners" OR "partnership opportunities" OR '
-        '"collaboration opportunities" OR "become a partner" OR "work with us" OR "influencer program" OR "brand ambassador" OR "business inquiry" OR "partner with us")'
-    )
+    f'("{category}" OR "{category} business" OR "{category} brand") '
+    '("partnership" OR "collaboration" OR "business inquiry" OR "become a partner" '
+    'OR "influencer program" OR "brand ambassador" OR "sponsorship" OR "affiliate program" '
+    'OR "work with us" OR "collaborate with us") '
+)
+
     url = "https://www.googleapis.com/customsearch/v1"
     params = {
         "key": GOOGLE_CSE_API_KEY,
@@ -285,25 +287,21 @@ def search_collaboration(category: str, per_category_limit: int = 5, scrape_limi
     return results
 
 
-def get_collaboration_suggestions(categories: List[str],per_category_limit: int = 10,min_results: int = MIN_RESULTS) -> List[Dict[str, Any]]:
+def get_collaboration_suggestions(category: str, per_category_limit: int = 10, min_results: int = MIN_RESULTS) -> List[Dict[str, Any]]:
 
-    categories = [category for category in categories if category]
-    if not categories:
-        return []
     collected: Dict[tuple, Dict[str, Any]] = {}
     attempt = 0
     current_limit = max(5, per_category_limit)
     while attempt < 3 and len(collected) < min_results:
-        for cat in categories:
-            rows = search_collaboration(
-                cat,
-                per_category_limit=current_limit,
-                scrape_limit=current_limit
-            )
-            for r in rows:
-                key = (r["company_name"].lower(), r["website"])
-                if key not in collected:
-                    collected[key] = r
+        rows = search_collaboration(
+            category,
+            per_category_limit=current_limit,
+            scrape_limit=current_limit
+        )
+        for r in rows:
+            key = (r["company_name"].lower(), r["website"])
+            if key not in collected:
+                collected[key] = r
         if len(collected) >= min_results or current_limit >= 10:
             break
         current_limit = min(10, current_limit + 2)

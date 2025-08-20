@@ -76,6 +76,7 @@ class YouTubeData(Base):
     average_likes = Column(DECIMAL(10, 2), nullable=True, default=0.0)
     average_comments = Column(DECIMAL(10, 2), nullable=True, default=0.0)
     engagement_rate = Column(DECIMAL(5, 2), nullable=True, default=0.0)
+    category = Column(VARCHAR(255), nullable=True)
 
    
     def to_dict(self):
@@ -92,7 +93,8 @@ class YouTubeData(Base):
             "country": self.country,
             "videos_analyzed": self.videos_analyzed,
             "playlists_found": self.playlists_found,
-            "engagement_rate": self.engagement_rate
+            "engagement_rate": self.engagement_rate,
+            "category": self.category
         }
 
 class YouTubeCredentials(Base):
