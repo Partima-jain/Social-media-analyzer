@@ -94,7 +94,7 @@ class YouTubeData(Base):
             "videos_analyzed": self.videos_analyzed,
             "playlists_found": self.playlists_found,
             "engagement_rate": self.engagement_rate,
-            "category": self.category  # <-- Add this line
+            "category": self.category
         }
 
 class YouTubeCredentials(Base):

@@ -123,7 +123,7 @@ class YouTubeDatabase:
             channel_record.average_likes = video_analytics.get('avg_likes_per_video', 0.0)
             channel_record.average_comments = video_analytics.get('avg_comments_per_video', 0.0)
             channel_record.engagement_rate = video_analytics.get('engagement_rate', 0.0)
-            channel_record.category = category  # <-- Add this line
+            channel_record.category = category
             
             db.add(channel_record)
             
