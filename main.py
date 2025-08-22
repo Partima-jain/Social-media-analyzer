@@ -33,6 +33,7 @@ from utils.youtube_videos import get_paginated_videos
 import logging
 import time
 import os
+from utils.podcast import fetch_youtube_podcast
 import xml.etree.ElementTree as ET
 import json
 import re
@@ -997,8 +998,7 @@ def virality_predictor(request: ContentVirality):
         historical_match = scores["historical_match_score"]
         
         virality_summary = get_virality_suggestions(content)
-        vocabulary_summary = virality_summary["summary"]
-        vocabulary_score = virality_summary["score"]
+        vocabulary_summary = virality_summary["score"]
         virality_suggestions = virality_summary["suggestions"]
         
         return {
@@ -1008,7 +1008,7 @@ def virality_predictor(request: ContentVirality):
             "virality_score": virality,
             "historical_match_score": historical_match,
             "vocabulary_summary":vocabulary_summary,
-            "vocabulary_score":vocabulary_score,
+            "vocabulary_score":virality_summary["vocabulary_score"],
             "Suggestions":virality_suggestions
         }
     except Exception as e:
@@ -1334,4 +1334,18 @@ def collab_api(payload: dict):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Collaboration module unavailable: {e}")
 
-
+@app.post("/podcast-results")
+def get_podcast_results(payload: dict):
+    try:
+        channel_id = payload.get("channel_id")
+        if not channel_id:
+            raise HTTPException(status_code=400, detail="channel_id is required")
+        
+        result = fetch_youtube_podcast(channel_id)
+        if "error" in result:
+            raise HTTPException(status_code=404, detail=result["error"])
+        return {"success": True, "data": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Podcast fetch failed: {e}")
+      
+        
