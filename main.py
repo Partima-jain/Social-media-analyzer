@@ -1110,10 +1110,7 @@ async def connect_instagram_business():
 
 @app.get("/oauth2callback/instagram")
 async def instagram_oauth_callback(code: str = None, state: str = None, error: str = None):
-    """
-    Handles the Instagram OAuth callback for business/creator accounts.
-    This endpoint is called after the user authorizes your app and Facebook redirects back with a code.
-    """
+    
     if error:
         return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=oauth_error")
     try:
