@@ -1214,7 +1214,7 @@ async def instagram_oauth_callback(code: str = None, state: str = None, error: s
                 )
 
         return RedirectResponse(
-            url="https://buildos-fe.perimattic.dev/dashboard?instagram_connected=1"
+            url=f"https://buildos-fe.perimattic.dev/dashboard?instagram_user_name={username}"
         )
     except Exception as e:
         log.error(f"Error in Instagram OAuth callback: {e}")
