@@ -1084,7 +1084,7 @@ async def image_analysis(
         raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
 
 @app.get("/connect-instagram")
-async def connect_instagram_business():
+async def connect_instagram_business(user_id: int):
     
     if not FACEBOOK_CLIENT_ID or not FACEBOOK_CLIENT_ID.isdigit():
         return {
@@ -1092,6 +1092,7 @@ async def connect_instagram_business():
             "success": False,
             "error": "Invalid or missing FACEBOOK_CLIENT_ID. Please check your environment variables."
         }
+    state = f"{secrets.token_urlsafe(16)}:{user_id}"
     scope = "instagram_basic,instagram_manage_insights,pages_show_list,business_management"
     auth_url = (
         "https://www.facebook.com/v19.0/dialog/oauth?"
@@ -1100,7 +1101,8 @@ async def connect_instagram_business():
             "redirect_uri": FACEBOOK_REDIRECT_URI,
             "scope": scope,
             "response_type": "code",
-            "auth_type": "rerequest"
+            "auth_type": "rerequest",
+            "state": state
         })
     )
     return {
@@ -1206,7 +1208,10 @@ async def instagram_oauth_callback(code: str = None, state: str = None, error: s
                 token_expires_at=token_expires_at
             )
             if not store_result["success"]:
-                return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard?error={store_result['error']}")
+                log.error(f"Instagram DB error: {store_result.get('error')}")
+                return RedirectResponse(
+                    url=f"https://buildos-fe.perimattic.dev/dashboard?error=database_error&detail={store_result.get('error','')}"
+                )
 
         return RedirectResponse(
             url="https://buildos-fe.perimattic.dev/dashboard?instagram_connected=1"
