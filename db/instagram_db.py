@@ -66,7 +66,8 @@ class InstagramDatabase:
                     access_token=access_token,
                     token_expires_at=token_expires_at,
                     is_connected=True,
-                    connected_at=datetime.utcnow()
+                    connected_at=datetime.utcnow(),
+                    profile_picture_url=None
                 )
                 db.add(instagram_cred)
             db.commit()
@@ -74,7 +75,7 @@ class InstagramDatabase:
         except Exception as e:
             log.error(f"Database error storing Instagram credentials: {e}")
             db.rollback()
-            return {"success": False, "error": "database_error"}
+            return {"success": False, "error": str(e)}
         finally:
             db.close()
     
@@ -95,5 +96,141 @@ class InstagramDatabase:
             log.error(f"Database error deleting Instagram credentials: {e}")
             db.rollback()
             return {"success": False, "error": "database_error"}
+        finally:
+            db.close()
+    
+    @staticmethod
+    def get_instagram_credentials(user_id: int) -> dict:
+        """
+        Fetch Instagram credentials for a user.
+        Returns a dict with instagram_id, access_token, username, etc.
+        """
+        db = SessionLocal()
+        try:
+            cred = db.query(InstagramCredentials).filter(
+                InstagramCredentials.user_id == user_id
+            ).first()
+            if not cred:
+                return None
+            return {
+                "instagram_id": cred.instagram_id,
+                "access_token": cred.access_token,
+                "username": cred.username,
+                "token_expires_at": cred.token_expires_at,
+                "profile_picture_url": cred.profile_picture_url,
+            }
+        except Exception as e:
+            log.error(f"Error fetching Instagram credentials: {e}")
+            return None
+        finally:
+            db.close()
+
+    @staticmethod
+    def get_instagram_credentials_by_username(username: str) -> dict:
+        """
+        Fetch Instagram credentials for a user by username.
+        Returns a dict with user_id, instagram_id, access_token, etc.
+        """
+        db = SessionLocal()
+        try:
+            cred = db.query(InstagramCredentials).filter(
+                InstagramCredentials.username == username
+            ).first()
+            if not cred:
+                return None
+            return {
+                "user_id": cred.user_id,
+                "instagram_id": cred.instagram_id,
+                "access_token": cred.access_token,
+                "username": cred.username,
+                "token_expires_at": cred.token_expires_at,
+                "profile_picture_url": cred.profile_picture_url,
+            }
+        except Exception as e:
+            log.error(f"Error fetching Instagram credentials by username: {e}")
+            return None
+        finally:
+            db.close()
+
+    @staticmethod
+    def insert_instagram_data(user_id: int, instagram_id: str, profile_data: dict, media_data: list, fetched_at: datetime):
+        """
+        Store Instagram profile and media data for a user.
+        You should create a table (e.g. instagram_data) for storing this if not already present.
+        """
+        db = SessionLocal()
+        try:
+            # Example: You should define an InstagramData model/table for this!
+            from sqlalchemy import Table, MetaData, insert
+            metadata = MetaData(bind=engine)
+            table_name = "instagram_data"
+            if not engine.dialect.has_table(engine, table_name):
+                # You should define a SQLAlchemy model for this table in models.py for production use.
+                from sqlalchemy import Column, Integer, String, DateTime, JSON, Text
+                from sqlalchemy import create_engine
+                from sqlalchemy.ext.declarative import declarative_base
+                Base = declarative_base()
+                from sqlalchemy import Table
+                Table(
+                    table_name,
+                    metadata,
+                    Column('id', Integer, primary_key=True, autoincrement=True),
+                    Column('user_id', Integer),
+                    Column('instagram_id', String(255)),
+                    Column('profile_data', Text),
+                    Column('media_data', Text),
+                    Column('fetched_at', DateTime),
+                )
+                metadata.create_all(engine)
+            instagram_data_table = Table(table_name, metadata, autoload_with=engine)
+            db.execute(
+                insert(instagram_data_table).values(
+                    user_id=user_id,
+                    instagram_id=instagram_id,
+                    profile_data=str(profile_data),
+                    media_data=str(media_data),
+                    fetched_at=fetched_at
+                )
+            )
+            db.commit()
+            return {"success": True}
+        except Exception as e:
+            log.error(f"Error inserting Instagram data: {e}")
+            db.rollback()
+            return {"success": False, "error": str(e)}
+        finally:
+            db.close()
+
+    @staticmethod
+    def get_instagram_data(user_id: int, instagram_id: str) -> dict:
+        """
+        Fetch the latest stored Instagram profile and media data for a user/instagram_id.
+        Returns a dict with profile_data and media_data, or None if not found.
+        """
+        db = SessionLocal()
+        try:
+            from sqlalchemy import text
+            # Assuming table name is 'instagram_data'
+            result = db.execute(
+                text(
+                    "SELECT profile_data, media_data, fetched_at FROM instagram_data "
+                    "WHERE user_id = :user_id AND instagram_id = :instagram_id "
+                    "ORDER BY fetched_at DESC LIMIT 1"
+                ),
+                {"user_id": user_id, "instagram_id": instagram_id}
+            ).fetchone()
+            if not result:
+                return None
+            import ast
+            profile_data = ast.literal_eval(result[0]) if result[0] else {}
+            media_data = ast.literal_eval(result[1]) if result[1] else []
+            return {
+                "profile_data": profile_data,
+                "media_data": media_data,
+                "fetched_at": result[2].isoformat() if result[2] else None
+            }
+        except Exception as e:
+            log.error(f"Error fetching Instagram data: {e}")
+            return None
         finally:
             db.close()

@@ -1084,7 +1084,7 @@ async def image_analysis(
         raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
 
 @app.get("/connect-instagram")
-async def connect_instagram_business():
+async def connect_instagram_business(user_id: int):
     
     if not FACEBOOK_CLIENT_ID or not FACEBOOK_CLIENT_ID.isdigit():
         return {
@@ -1092,6 +1092,7 @@ async def connect_instagram_business():
             "success": False,
             "error": "Invalid or missing FACEBOOK_CLIENT_ID. Please check your environment variables."
         }
+    state = f"{secrets.token_urlsafe(16)}:{user_id}"
     scope = "instagram_basic,instagram_manage_insights,pages_show_list,business_management"
     auth_url = (
         "https://www.facebook.com/v19.0/dialog/oauth?"
@@ -1100,7 +1101,8 @@ async def connect_instagram_business():
             "redirect_uri": FACEBOOK_REDIRECT_URI,
             "scope": scope,
             "response_type": "code",
-            "auth_type": "rerequest"
+            "auth_type": "rerequest",
+            "state": state
         })
     )
     return {
@@ -1206,10 +1208,13 @@ async def instagram_oauth_callback(code: str = None, state: str = None, error: s
                 token_expires_at=token_expires_at
             )
             if not store_result["success"]:
-                return RedirectResponse(url=f"https://buildos-fe.perimattic.dev/dashboard?error={store_result['error']}")
+                log.error(f"Instagram DB error: {store_result.get('error')}")
+                return RedirectResponse(
+                    url=f"https://buildos-fe.perimattic.dev/dashboard?error=database_error&detail={store_result.get('error','')}"
+                )
 
         return RedirectResponse(
-            url="https://buildos-fe.perimattic.dev/dashboard?instagram_connected=1"
+            url=f"https://buildos-fe.perimattic.dev/dashboard?instagram_user_name={username}"
         )
     except Exception as e:
         log.error(f"Error in Instagram OAuth callback: {e}")
@@ -1355,69 +1360,3 @@ def get_podcast_results(payload: dict):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Podcast fetch failed: {e}")
     
-
-
-@app.get("/auth/instagram/callback")
-async def instagram_business_oauth_callback(code: str = None, state: str = None, error: str = None):
-    
-    if error:
-        return RedirectResponse(url="/instagram-oauth-test?error=oauth_error")
-    FACEBOOK_CLIENT_ID = os.getenv("FACEBOOK_CLIENT_ID")
-    FACEBOOK_CLIENT_SECRET = os.getenv("FACEBOOK_CLIENT_SECRET")
-    INSTAGRAM_REDIRECT_URI = os.getenv("INSTAGRAM_REDIRECT_URI")
-    try:
-        token_resp = requests.get(
-            "https://graph.facebook.com/v19.0/oauth/access_token",
-            params={
-                "client_id": FACEBOOK_CLIENT_ID,
-                "client_secret": FACEBOOK_CLIENT_SECRET,
-                "redirect_uri": INSTAGRAM_REDIRECT_URI,
-                "code": code
-            }
-        )
-        if token_resp.status_code != 200:
-            return RedirectResponse(url="/instagram-oauth-test?error=token_error")
-        tokens = token_resp.json()
-        access_token = tokens.get("access_token")
-        pages_resp = requests.get(
-            "https://graph.facebook.com/v19.0/me/accounts",
-            params={"access_token": access_token}
-        )
-        if pages_resp.status_code != 200:
-            return RedirectResponse(url="/instagram-oauth-test?error=pages_error")
-        pages = pages_resp.json().get("data", [])
-        instagram_id = None
-        username = None
-        for page in pages:
-            page_id = page.get("id")
-            page_access_token = page.get("access_token")
-            ig_resp = requests.get(
-                f"https://graph.facebook.com/v19.0/{page_id}",
-                params={
-                    "fields": "instagram_business_account",
-                    "access_token": page_access_token or access_token
-                }
-            )
-            if ig_resp.status_code == 200:
-                ig_data = ig_resp.json()
-                ig_account = ig_data.get("instagram_business_account")
-                if ig_account and ig_account.get("id"):
-                    instagram_id = ig_account["id"]
-                    ig_user_resp = requests.get(
-                        f"https://graph.facebook.com/v19.0/{instagram_id}",
-                        params={
-                            "fields": "username",
-                            "access_token": access_token
-                        }
-                    )
-                    if ig_user_resp.status_code == 200:
-                        username = ig_user_resp.json().get("username")
-                    break
-        if not instagram_id:
-            return RedirectResponse(url="/instagram-oauth-test?error=no_instagram_account")
-        return RedirectResponse(
-            url=f"/instagram-oauth-test?success=1&username={username or ''}&instagram_id={instagram_id or ''}"
-        )
-    except Exception as e:
-        return RedirectResponse(url=f"/instagram-oauth-test?error=unexpected_error")
-
