@@ -12,7 +12,7 @@ from decimal import Decimal
 import secrets
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest
+from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,GuestRequest
 from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_growth_suggestions,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
@@ -34,7 +34,10 @@ from utils.youtube_videos import get_paginated_videos
 import logging
 import time
 import os
-from utils.podcast import fetch_youtube_podcast
+from utils.podcast import (
+    calculate_guest_performance,
+    fetch_youtube_podcast
+)
 import xml.etree.ElementTree as ET
 import json
 import re
@@ -1360,3 +1363,38 @@ def get_podcast_results(payload: dict):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Podcast fetch failed: {e}")
     
+from utils.podcast import search_guest_episodes,fetch_video_stats,calculate_guest_performance
+@app.post("/guest-performance")
+def guest_performance(payload: dict):
+    try:
+        guest_name = payload.get("guest_name")
+        if not guest_name:
+            raise HTTPException(status_code=400, detail="guest_name is required")
+
+        video_ids = search_guest_episodes(guest_name, max_results=20)
+        stats = fetch_video_stats(video_ids)
+        performance = calculate_guest_performance(stats, guest_name)
+
+        return {"success": True, "guest": guest_name, "performance": performance}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Guest performance analysis failed: {e}")
+
+from utils.podcast_questions import fetch_guest_data,extract_topics,generate_questions
+    
+@app.post("/guest-questions")
+def suggest_guest_questions(request: GuestRequest):
+    guest_data = fetch_guest_data(request.guest_name)
+    all_posts = guest_data["social_media_posts"] + guest_data["previous_interviews"]
+    discussed_topics = extract_topics(all_posts)
+    gap_topics = list(set(guest_data["recent_projects"] + guest_data["key_achievements"]) - set(discussed_topics))
+
+    categories = ["Icebreaker", "Career", "Industry Insights", "Fun"]
+    all_questions = []
+    for category in categories:
+        all_questions.extend(generate_questions(guest_data, category, gap_topics))
+
+    if not all_questions:
+        raise HTTPException(status_code=404, detail="No questions could be generated.")
+
+    return all_questions
+

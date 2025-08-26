@@ -100,3 +100,5 @@ transformers==4.46.3
 fer==22.4.0
 git+https://github.com/openai/CLIP.git@main
 phonenumbers
+wikipedia==1.4.0
+tweepy>=4.16.0
