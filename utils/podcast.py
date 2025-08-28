@@ -183,15 +183,20 @@ def fetch_video_stats(video_ids):
 
 
 def fetch_google_trends_score(guest_name: str, timeframe="today 12-m", geo="IN"):
-    
     try:
         pytrends = TrendReq(hl='en-US', tz=360)
-        pytrends.build_payload([f"{guest_name} podcast"], cat=0, timeframe=timeframe, geo=geo, gprop='')
+        query = f"{guest_name} podcast"
+        pytrends.build_payload([query], cat=0, timeframe=timeframe, geo=geo, gprop='')
         data = pytrends.interest_over_time()
         if data.empty:
             return 0
-        return int(data[guest_name].mean())
-    except Exception:
+        column_name = query
+        if column_name not in data.columns:
+            return 0
+        max_score = int(data[column_name].max())
+        return max_score
+    except Exception as e:
+        print(f"Google Trends error: {e}")
         return 0
 
 
