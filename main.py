@@ -35,17 +35,12 @@ import logging
 import time
 import os
 from utils.podcast import (
-    calculate_guest_performance,
     list_podcast_playlists,
     list_episode_video_ids,
     get_video_details,
-    search_guest_episodes,
-    fetch_video_stats,
-    analyze_guest_performance,
     analyze_sentiment_for_episodes,
     extract_guest_name_from_video,
-    suggest_future_guests,
-    add_rank_and_virality_to_episodes  # <-- import here
+    add_rank_and_virality_to_episodes
 )
 import xml.etree.ElementTree as ET
 import json
@@ -1413,13 +1408,8 @@ def get_podcast_results(payload: dict):
 
         detailed_episodes = add_rank_and_virality_to_episodes(detailed_episodes)
 
-        guest_performance = analyze_guest_performance(detailed_episodes)
-        if not isinstance(guest_performance, dict):
-            guest_performance = {}
-
         sentiment_scores = analyze_sentiment_for_episodes(detailed_episodes)
 
-        # Add guest name for episodes with rank < 10 using extract_guest_name_from_video
         for ep in detailed_episodes:
             try:
                 if ep["rank"] < 6:
@@ -1434,7 +1424,6 @@ def get_podcast_results(payload: dict):
             "data": {
                 "podcast_playlists": podcast_playlists,
                 "episodes": detailed_episodes,
-                "guest_performance": guest_performance,
                 "sentiment_scores": sentiment_scores
             }
         }
@@ -1448,10 +1437,7 @@ def guest_performance(payload: dict):
         if not guest_name:
             raise HTTPException(status_code=400, detail="guest_name is required")
 
-        video_ids = search_guest_episodes(guest_name, max_results=20)
-        stats = fetch_video_stats(video_ids)
-        performance = calculate_guest_performance(stats, guest_name)
-
+        performance = ""
         return {"success": True, "guest": guest_name, "performance": performance}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Guest performance analysis failed: {e}")
