@@ -43,7 +43,7 @@ from utils.podcast import (
     fetch_video_stats,
     analyze_guest_performance,
     analyze_sentiment_for_episodes,
-    rank_guests_by_virality,
+    extract_guest_name_from_video,
     suggest_future_guests,
     add_rank_and_virality_to_episodes  # <-- import here
 )
@@ -1402,6 +1402,12 @@ def get_podcast_results(payload: dict):
             if isinstance(episodes, list):
                 all_episodes.extend(episodes)
 
+        all_episodes = sorted(
+            all_episodes,
+            key=lambda ep: ep.get("publishedAt") or "",
+            reverse=True
+        )[:150]
+
         all_video_ids = [ep["videoId"] for ep in all_episodes]
         detailed_episodes = get_video_details(all_video_ids) if all_video_ids else []
 
@@ -1412,24 +1418,29 @@ def get_podcast_results(payload: dict):
             guest_performance = {}
 
         sentiment_scores = analyze_sentiment_for_episodes(detailed_episodes)
-        ranked_guests = rank_guests_by_virality(guest_performance)
-        # future_guest_suggestions = suggest_future_guests(detailed_episodes, guest_performance, sentiment_scores)
-        
+
+        # Add guest name for episodes with rank < 10 using extract_guest_name_from_video
+        for ep in detailed_episodes:
+            try:
+                if ep["rank"] < 6:
+                    guest = extract_guest_name_from_video(ep)
+                    if guest:
+                        ep["guest"] = guest
+            except Exception:
+                continue
+
         return {
             "success": True,
             "data": {
                 "podcast_playlists": podcast_playlists,
                 "episodes": detailed_episodes,
                 "guest_performance": guest_performance,
-                "sentiment_scores": sentiment_scores,
-                "ranked_guests": ranked_guests,
-                # "future_guest_suggestions": future_guest_suggestions
+                "sentiment_scores": sentiment_scores
             }
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Podcast fetch failed: {e}")
     
-from utils.podcast import search_guest_episodes,fetch_video_stats,calculate_guest_performance
 @app.post("/guest-performance")
 def guest_performance(payload: dict):
     try:

@@ -45,12 +45,8 @@ def preprocess_comment(text):
     text = " ".join([word for word in text.split() if word not in stopwords])
     return text
 
-def analyze_sentiment_for_episodes(episodes):
-    """
-    Analyze sentiment for episodes.
-    Returns percentage of positive, neutral, and negative comments out of 100.
-    Only analyzes videos published in the last 1 month.
-    """
+def analyze_sentiment_for_episodes(episodes, max_comments=200):
+   
     try:
         from utils.comment_analysis import get_video_comments
         from nltk.sentiment.vader import SentimentIntensityAnalyzer
@@ -65,7 +61,6 @@ def analyze_sentiment_for_episodes(episodes):
     total_comments = 0
     pos_count, neu_count, neg_count = 0, 0, 0
 
-    # Use timezone-aware UTC datetime for cutoff
     cutoff_date = datetime.now(timezone.utc) - timedelta(days=30)
 
     for ep in episodes:
@@ -73,7 +68,7 @@ def analyze_sentiment_for_episodes(episodes):
         if not published_at:
             continue
         try:
-            # Always parse as offset-aware UTC
+            # normalize timestamp
             if published_at.endswith("Z"):
                 pub_date = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
             else:
@@ -84,26 +79,29 @@ def analyze_sentiment_for_episodes(episodes):
                 pub_date = pub_date.astimezone(timezone.utc)
         except Exception:
             continue
+
         if pub_date < cutoff_date:
-            continue  # Only analyze videos from last 1 month
+            continue
 
         vid = ep.get("videoId")
-        # Ensure get_video_comments is called as a function and result is a list
         try:
-            comments = get_video_comments(vid)
+            comments = get_video_comments(vid, max_comments=max_comments)
         except Exception:
             comments = []
+
         if not isinstance(comments, list):
             comments = []
+
         for c in comments:
-            if isinstance(c, dict) and "text" in c:
-                text = c["text"]
-            else:
-                text = str(c)
+            text = c["text"] if isinstance(c, dict) and "text" in c else str(c)
             if not text.strip():
                 continue
+
             if sia:
-                score = sia.polarity_scores(text)["compound"]
+                try:
+                    score = sia.polarity_scores(text)["compound"]
+                except Exception:
+                    continue
                 total_comments += 1
                 if score > 0.05:
                     pos_count += 1
@@ -122,22 +120,44 @@ def analyze_sentiment_for_episodes(episodes):
         "total_comments": total_comments
     }
 
-def rank_guests_by_virality(guest_performance):
-    
-    ranked = sorted(
-        ((guest, stats["virality"]) for guest, stats in guest_performance.items()),
-        key=lambda x: x[1],
-        reverse=True
-    )
-    return ranked
 
 def suggest_future_guests(episodes, guest_performance, sentiment_scores):
+   
+    guest_scores = []
+    for guest, stats in guest_performance.items():
+        virality = stats.get("virality", 0)
+        # Use sentiment if available, else neutral
+        sentiment = 0.5
+        for ep in episodes:
+            ep_guest = ep.get("guest") or ep.get("guest_name") or "Unknown"
+            if ep_guest == guest:
+                vid = ep.get("videoId")
+                s = sentiment_scores.get(vid)
+                if s is not None:
+                    sentiment = s
+                    break
+        guest_scores.append((guest, virality, sentiment))
+
+    # Sort by virality and sentiment (prefer high virality and positive sentiment)
+    guest_scores = sorted(guest_scores, key=lambda x: (x[1], x[2]), reverse=True)
+
+    # 2. Get recent guests to avoid suggesting them again
     recent_guests = set(
-        ep.get("guest") or ep.get("guest_name") for ep in episodes[-3:]
+        ep.get("guest") or ep.get("guest_name") for ep in episodes[-5:]
     )
-    ranked = rank_guests_by_virality(guest_performance)
-    suggestions = [guest for guest, _ in ranked if guest not in recent_guests]
-    return suggestions[:3]
+
+    # 3. Suggest top guests not in recent episodes
+    suggestions = [guest for guest, _, _ in guest_scores if guest not in recent_guests and guest != "Unknown"]
+
+    # 4. (Optional) Suggest trending guests from other public podcasts (mocked)
+    # In real implementation, fetch trending guests from public podcast APIs or YouTube search
+    trending_public_guests = ["Elon Musk", "Lex Fridman", "Naval Ravikant", "Ali Abdaal", "Andrew Huberman"]
+    for tg in trending_public_guests:
+        if tg not in suggestions and tg not in recent_guests:
+            suggestions.append(tg)
+
+    # Limit to top 5 suggestions
+    return suggestions[:5]
 
 
 def search_guest_episodes(guest_name, max_results=50, min_duration_minutes=20):
@@ -345,4 +365,37 @@ def add_rank_and_virality_to_episodes(episodes):
     for ep in episodes:
         ep["rank"] = vid_to_rank.get(ep.get("videoId"), None)
     return episodes
+
+from openai import OpenAI
+
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+client = OpenAI(api_key=OPENAI_API_KEY)
+
+def extract_guest_name_from_video(video):
+    text = f"""
+    Title: {video.get("title")}
+    Description: {video.get("description")}
+    """
+
+    prompt = f"""
+    You are a podcast analyzer. 
+    Extract only the guest name from the given YouTube video data. 
+    Reply with only the guest name as plain text, no JSON, no extra words.
+
+    Video Info:
+    {text}
+    """
+
+    response = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0
+    )
+
+    guest_name = response.choices[0].message.content.strip()
+    # Clean up: remove quotes, extra whitespace, and any accidental prefixes
+    guest_name = guest_name.strip(' "\'\n')
+    # Remove common accidental prefixes
+    guest_name = re.sub(r"^(guest\s*[:-]?\s*)", "", guest_name, flags=re.IGNORECASE)
+    return guest_name
 
