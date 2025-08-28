@@ -281,5 +281,82 @@ def calculate_guest_performance(stats, guest_name: str):
         "google_trends_score": trends_score_scaled,
         "overall_gpi": overall_gpi
     }
-    
-    
+
+def list_podcast_playlists(channel_id):
+    YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
+    url = "https://www.googleapis.com/youtube/v3/playlists"
+    params = {
+        "part": "snippet,status",
+        "channelId": channel_id,
+        "maxResults": 50,
+        "key": YOUTUBE_API_KEY
+    }
+    out = []
+    while True:
+        r = requests.get(url, params=params).json()
+        for pl in r.get("items", []):
+            if pl.get("status", {}).get("podcastStatus") == "enabled":
+                out.append({
+                    "id": pl["id"],
+                    "title": pl["snippet"].get("title"),
+                    "description": pl["snippet"].get("description"),
+                    "thumbnails": pl["snippet"].get("thumbnails"),
+                })
+        token = r.get("nextPageToken")
+        if not token: break
+        params["pageToken"] = token
+    return out
+
+def list_episode_video_ids(playlist_id):
+    YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
+    url = "https://www.googleapis.com/youtube/v3/playlistItems"
+    params = {
+        "part": "snippet,contentDetails",
+        "playlistId": playlist_id,
+        "maxResults": 50,
+        "key": YOUTUBE_API_KEY
+    }
+    vids = []
+    while True:
+        r = requests.get(url, params=params).json()
+        for it in r.get("items", []):
+            vids.append({
+                "videoId": it["contentDetails"]["videoId"],
+                "title": it["snippet"].get("title"),
+                "publishedAt": it["contentDetails"].get("videoPublishedAt"),
+                "description": it["snippet"].get("description"),
+                "thumbnails": it["snippet"].get("thumbnails"),
+            })
+        token = r.get("nextPageToken")
+        if not token: break
+        params["pageToken"] = token
+    return vids
+
+def get_video_details(video_ids):
+    YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
+    if not video_ids:
+        return []
+    url = "https://www.googleapis.com/youtube/v3/videos"
+    details = []
+    for i in range(0, len(video_ids), 50):
+        batch = video_ids[i:i+50]
+        params = {
+            "part": "snippet,contentDetails,statistics",
+            "id": ",".join(batch),
+            "key": YOUTUBE_API_KEY
+        }
+        r = requests.get(url, params=params).json()
+        for v in r.get("items", []):
+            details.append({
+                "videoId": v["id"],
+                "title": v["snippet"].get("title"),
+                "description": v["snippet"].get("description"),
+                "publishedAt": v["snippet"].get("publishedAt"),
+                "duration": v["contentDetails"].get("duration"),
+                "viewCount": v["statistics"].get("viewCount"),
+                "likeCount": v["statistics"].get("likeCount"),
+                "commentCount": v["statistics"].get("commentCount"),
+                "thumbnails": v["snippet"].get("thumbnails"),
+            })
+    return details
+

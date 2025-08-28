@@ -34,10 +34,7 @@ from utils.youtube_videos import get_paginated_videos
 import logging
 import time
 import os
-from utils.podcast import (
-    calculate_guest_performance,
-    fetch_youtube_podcast
-)
+from utils.podcast import calculate_guest_performance,list_podcast_playlists,list_episode_video_ids,get_video_details
 import xml.etree.ElementTree as ET
 import json
 import re
@@ -1352,15 +1349,39 @@ def collab_api(payload: dict):
 
 @app.post("/podcast-results")
 def get_podcast_results(payload: dict):
+   
     try:
         channel_id = payload.get("channel_id")
         if not channel_id:
             raise HTTPException(status_code=400, detail="channel_id is required")
-        
-        result = fetch_youtube_podcast(channel_id)
-        if "error" in result:
-            raise HTTPException(status_code=404, detail=result["error"])
-        return {"success": True, "data": result}
+
+        YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
+        if not YOUTUBE_API_KEY:
+            raise HTTPException(status_code=500, detail="Missing YOUTUBE_API_KEY")
+
+        podcast_playlists = list_podcast_playlists(channel_id)
+        if not podcast_playlists:
+            return {"success": True, "data": {"podcast_playlists": [], "episodes": []}}
+
+        all_episodes = []
+        for pl in podcast_playlists:
+            playlist_id = pl.get("id")
+            if not playlist_id:
+                continue
+            episodes = list_episode_video_ids(playlist_id)
+            if isinstance(episodes, list):
+                all_episodes.extend(episodes)
+
+        all_video_ids = [ep["videoId"] for ep in all_episodes]
+        detailed_episodes = get_video_details(all_video_ids) if all_video_ids else []
+
+        return {
+            "success": True,
+            "data": {
+                "podcast_playlists": podcast_playlists,
+                "episodes": detailed_episodes
+            }
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Podcast fetch failed: {e}")
     
@@ -1416,4 +1437,4 @@ async def get_instagram_data(request: InstagramDataRequest, current_user: int = 
     except Exception as e:
         log.error(f"Error fetching/storing Instagram data: {e}")
         raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
-
+    
