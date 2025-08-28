@@ -87,7 +87,7 @@ def get_channel_videos(channel_id):
     except Exception:
         return []
 
-def get_video_comments(video_id, max_comments=None):
+def get_video_comments(video_id, max_comments=100):
     try:
         comments = []
         next_page_token = None
@@ -100,7 +100,8 @@ def get_video_comments(video_id, max_comments=None):
                 pageToken=next_page_token,
                 order='relevance'
             ).execute()
-
+            if response['items'] is None:
+                break
             for item in response['items']:
                 comment = item['snippet']['topLevelComment']['snippet']['textDisplay']
                 comments.append(comment)

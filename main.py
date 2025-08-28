@@ -34,7 +34,19 @@ from utils.youtube_videos import get_paginated_videos
 import logging
 import time
 import os
-from utils.podcast import calculate_guest_performance,list_podcast_playlists,list_episode_video_ids,get_video_details
+from utils.podcast import (
+    calculate_guest_performance,
+    list_podcast_playlists,
+    list_episode_video_ids,
+    get_video_details,
+    search_guest_episodes,
+    fetch_video_stats,
+    analyze_guest_performance,
+    analyze_sentiment_for_episodes,
+    rank_guests_by_virality,
+    suggest_future_guests,
+    add_rank_and_virality_to_episodes  # <-- import here
+)
 import xml.etree.ElementTree as ET
 import json
 import re
@@ -1347,9 +1359,27 @@ def collab_api(payload: dict):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Collaboration module unavailable: {e}")
 
+
+@app.post("/instagram-data")
+async def get_instagram_data(request: InstagramDataRequest, current_user: int = Depends(get_current_user)):
+    try:
+        user_id = request.user_id or current_user
+        if not user_id:
+            raise HTTPException(status_code=400, detail="user_id is required")
+        data = fetch_and_store_instagram_data(user_id)
+        if not data:
+            raise HTTPException(status_code=404, detail="Instagram data not found or failed to fetch/store")
+        return {
+            "success": True,
+            "profile_data": data["profile_data"],
+            "media_data": data["media_data"]
+        }
+    except Exception as e:
+        log.error(f"Error fetching/storing Instagram data: {e}")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
+    
 @app.post("/podcast-results")
 def get_podcast_results(payload: dict):
-   
     try:
         channel_id = payload.get("channel_id")
         if not channel_id:
@@ -1375,11 +1405,25 @@ def get_podcast_results(payload: dict):
         all_video_ids = [ep["videoId"] for ep in all_episodes]
         detailed_episodes = get_video_details(all_video_ids) if all_video_ids else []
 
+        detailed_episodes = add_rank_and_virality_to_episodes(detailed_episodes)
+
+        guest_performance = analyze_guest_performance(detailed_episodes)
+        if not isinstance(guest_performance, dict):
+            guest_performance = {}
+
+        sentiment_scores = analyze_sentiment_for_episodes(detailed_episodes)
+        ranked_guests = rank_guests_by_virality(guest_performance)
+        # future_guest_suggestions = suggest_future_guests(detailed_episodes, guest_performance, sentiment_scores)
+        
         return {
             "success": True,
             "data": {
                 "podcast_playlists": podcast_playlists,
-                "episodes": detailed_episodes
+                "episodes": detailed_episodes,
+                "guest_performance": guest_performance,
+                "sentiment_scores": sentiment_scores,
+                "ranked_guests": ranked_guests,
+                # "future_guest_suggestions": future_guest_suggestions
             }
         }
     except Exception as e:
@@ -1401,40 +1445,20 @@ def guest_performance(payload: dict):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Guest performance analysis failed: {e}")
 
-from utils.podcast_questions import fetch_guest_data,extract_topics,generate_questions
-    
-@app.post("/guest-questions")
-def suggest_guest_questions(request: GuestRequest):
-    guest_data = fetch_guest_data(request.guest_name)
-    all_posts = guest_data["social_media_posts"] + guest_data["previous_interviews"]
-    discussed_topics = extract_topics(all_posts)
-    gap_topics = list(set(guest_data["recent_projects"] + guest_data["key_achievements"]) - set(discussed_topics))
+# @app.post("/guest-questions")
+# def suggest_guest_questions(request: GuestRequest):
+#     guest_data = fetch_guest_data(request.guest_name)
+#     all_posts = guest_data["social_media_posts"] + guest_data["previous_interviews"]
+#     discussed_topics = extract_topics(all_posts)
+#     gap_topics = list(set(guest_data["recent_projects"] + guest_data["key_achievements"]) - set(discussed_topics))
 
-    categories = ["Icebreaker", "Career", "Industry Insights", "Fun"]
-    all_questions = []
-    for category in categories:
-        all_questions.extend(generate_questions(guest_data, category, gap_topics))
+#     categories = ["Icebreaker", "Career", "Industry Insights", "Fun"]
+#     all_questions = []
+#     for category in categories:
+#         all_questions.extend(generate_questions(guest_data, category, gap_topics))
 
-    if not all_questions:
-        raise HTTPException(status_code=404, detail="No questions could be generated.")
+#     if not all_questions:
+#         raise HTTPException(status_code=404, detail="No questions could be generated.")
 
-    return all_questions
+#     return all_questions
 
-@app.post("/instagram-data")
-async def get_instagram_data(request: InstagramDataRequest, current_user: int = Depends(get_current_user)):
-    try:
-        user_id = request.user_id or current_user
-        if not user_id:
-            raise HTTPException(status_code=400, detail="user_id is required")
-        data = fetch_and_store_instagram_data(user_id)
-        if not data:
-            raise HTTPException(status_code=404, detail="Instagram data not found or failed to fetch/store")
-        return {
-            "success": True,
-            "profile_data": data["profile_data"],
-            "media_data": data["media_data"]
-        }
-    except Exception as e:
-        log.error(f"Error fetching/storing Instagram data: {e}")
-        raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
-    
