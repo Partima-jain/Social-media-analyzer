@@ -35,12 +35,16 @@ import logging
 import time
 import os
 from utils.podcast import (
+    calculate_guest_performance,
     list_podcast_playlists,
     list_episode_video_ids,
     get_video_details,
+    search_guest_episodes,
+    fetch_video_stats,
+    analyze_guest_performance,
     analyze_sentiment_for_episodes,
     extract_guest_name_from_video,
-    add_rank_and_virality_to_episodes
+    add_rank_and_virality_to_episodes  # <-- import here
 )
 import xml.etree.ElementTree as ET
 import json
@@ -1437,7 +1441,10 @@ def guest_performance(payload: dict):
         if not guest_name:
             raise HTTPException(status_code=400, detail="guest_name is required")
 
-        performance = ""
+        video_ids = search_guest_episodes(guest_name, max_results=20)
+        stats = fetch_video_stats(video_ids)
+        performance = calculate_guest_performance(stats, guest_name)
+
         return {"success": True, "guest": guest_name, "performance": performance}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Guest performance analysis failed: {e}")
