@@ -1002,8 +1002,9 @@ def virality_predictor(request: ContentVirality):
         historical_match = scores["historical_match_score"]
         
         virality_summary = get_virality_suggestions(content)
-        vocabulary_summary = virality_summary["score"]
-        virality_suggestions = virality_summary["suggestions"]
+        vocabulary_summary = virality_summary.get("score")
+        virality_suggestions = virality_summary.get("suggestions", [])
+        vocabulary_score = virality_summary.get("vocabulary_score", vocabulary_summary)  # fallback to score if vocabulary_score missing
         
         return {
             "success": True,
@@ -1011,9 +1012,9 @@ def virality_predictor(request: ContentVirality):
             "hashtags": hashtags,
             "virality_score": virality,
             "historical_match_score": historical_match,
-            "vocabulary_summary":vocabulary_summary,
-            "vocabulary_score":virality_summary["vocabulary_score"],
-            "Suggestions":virality_suggestions
+            "vocabulary_summary": vocabulary_summary,
+            "vocabulary_score": vocabulary_score,
+            "Suggestions": virality_suggestions
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
