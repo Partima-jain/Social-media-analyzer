@@ -1,3 +1,4 @@
+from unittest import result
 import requests
 import logging
 from datetime import datetime
@@ -58,24 +59,66 @@ def fetch_instagram_profile_and_posts(user_id: int):
     return result
 
 def fetch_instagram_metrics(username: str):
-   
+    
     creds = InstagramDatabase.get_instagram_credentials_by_username(username)
     if not creds:
         log.error(f"No Instagram credentials found for username={username}")
-        return None
-
+        return {
+            "posts": 0,
+            "followers": 0,
+            "avg_likes": 0,
+            "avg_comments": 0,
+            "error": "No Instagram credentials found"
+        }
     user_id = creds.get("user_id")
-    instagram_id = creds.get("instagram_id")
-    if not user_id or not instagram_id:
-        log.error(f"Missing user_id or instagram_id for username={username}")
-        return None
+    if not user_id:
+        log.error(f"Missing user_id for username={username}")
+        return {
+            "posts": 0,
+            "followers": 0,
+            "avg_likes": 0,
+            "avg_comments": 0,
+            "error": "Missing user_id"
+        }
+    data = InstagramDatabase.get_instagram_profile_and_media(user_id)
+    print(f"Fetched Instagram data for user_id={user_id}: {data}")
+    if not data or not data.get("profile_data"):
+        log.error(f"No Instagram data found for user_id={user_id}")
+        return {
+            "posts": 0,
+            "followers": 0,
+            "avg_likes": 0,
+            "avg_comments": 0,
+            "error": "No Instagram data found"
+        }
 
-    data = InstagramDatabase.get_instagram_data(user_id, instagram_id)
-    if not data:
-        log.error(f"No Instagram data found for user_id={user_id}, instagram_id={instagram_id}")
-        return None
+    profile = data.get("profile_data", {})
+    media = data.get("media_data", [])
 
-    return data
+    posts = int(profile.get("media_count", 0))
+    followers = int(profile.get("followers_count", 0))
+    follows = int(profile.get("follows_count", 0))
+
+    total_likes = 0
+    total_comments = 0
+    count = 0
+    for m in media:
+        if isinstance(m, dict):
+            total_likes += int(m.get("like_count", 0))
+            total_comments += int(m.get("comments_count", 0))
+            count += 1
+    avg_likes = int(total_likes / count) if count else 0
+    avg_comments = int(total_comments / count) if count else 0
+
+    return {
+        "posts": posts,
+        "followers": followers,
+        "follows": follows,
+        "avg_likes": avg_likes,
+        "avg_comments": avg_comments,
+        "error": None
+    }
+
 
 def fetch_and_store_instagram_data(user_id: int):
     creds = InstagramDatabase.get_instagram_credentials(user_id)

@@ -301,11 +301,18 @@ class InstagramDatabase:
                 return None
             username = profile.username
             table_name = f"instagram_{username}"
-            from sqlalchemy import Table, MetaData, select
-            metadata = MetaData(bind=engine)
+            from sqlalchemy import Table, MetaData, select, inspect
+            metadata = MetaData()
+            inspector = inspect(engine)
+            if not inspector.has_table(table_name):
+                return {
+                    "profile_data": profile.profile_data,
+                    "media_data": [],
+                    "fetched_at": profile.fetched_at.isoformat()
+                }
             media_table = Table(table_name, metadata, autoload_with=engine)
             media_rows = db.execute(
-                select([media_table.c.media_data]).where(media_table.c.user_id == user_id)
+                select(media_table.c.media_data).where(media_table.c.user_id == user_id)
             ).fetchall()
             media_data = [row[0] for row in media_rows]
             return {

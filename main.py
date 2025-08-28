@@ -1416,4 +1416,3 @@ async def get_instagram_data(request: InstagramDataRequest, current_user: int = 
         log.error(f"Error fetching/storing Instagram data: {e}")
         raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
 
-
