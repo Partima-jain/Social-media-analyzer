@@ -170,4 +170,7 @@ class ImageAnalysisRequest(BaseModel):
 
 class GuestRequest(BaseModel):
     guest_name: str
-    
+
+class InstagramDataRequest(BaseModel):
+    user_id: Optional[int] = None
+    username: Optional[str] = None

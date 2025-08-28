@@ -12,9 +12,9 @@ from decimal import Decimal
 import secrets
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,GuestRequest
+from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,GuestRequest, InstagramDataRequest
 from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_growth_suggestions,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
-from utils.instagram import fetch_instagram_metrics
+from utils.instagram import fetch_instagram_metrics, fetch_and_store_instagram_data
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
 from utils.users import hash_password, verify_password, create_access_token, verify_token,generate_otp, validate_email, send_email_otp, create_response
 from db.users_db import execute_query
@@ -1397,4 +1397,23 @@ def suggest_guest_questions(request: GuestRequest):
         raise HTTPException(status_code=404, detail="No questions could be generated.")
 
     return all_questions
+
+@app.post("/instagram-data")
+async def get_instagram_data(request: InstagramDataRequest, current_user: int = Depends(get_current_user)):
+    try:
+        user_id = request.user_id or current_user
+        if not user_id:
+            raise HTTPException(status_code=400, detail="user_id is required")
+        data = fetch_and_store_instagram_data(user_id)
+        if not data:
+            raise HTTPException(status_code=404, detail="Instagram data not found or failed to fetch/store")
+        return {
+            "success": True,
+            "profile_data": data["profile_data"],
+            "media_data": data["media_data"]
+        }
+    except Exception as e:
+        log.error(f"Error fetching/storing Instagram data: {e}")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
+
 
