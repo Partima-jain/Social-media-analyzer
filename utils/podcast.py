@@ -400,15 +400,12 @@ def get_guest_niche(guest_name, title=None, caption=None, description=None):
         return "Unknown"
 
 def suggest_guests_for_niche(niche, exclude_guests=None, max_results=3, context_examples=None):
-    """
-    Use OpenAI to suggest other potential podcast guests in the same niche, using context from top guests.
-    """
+   
     exclude_guests = exclude_guests or []
     context_str = ""
     if context_examples:
         context_lines = []
         for ex in context_examples:
-            # Add more context fields if available
             line = f"- Guest: {ex.get('guest_name','')}"
             if ex.get('title'):
                 line += f", Title: {ex.get('title')}"
@@ -438,9 +435,7 @@ def suggest_guests_for_niche(niche, exclude_guests=None, max_results=3, context_
         return []
 
 def suggest_guests_by_niche(top_guests_info):
-    """
-    top_guests_info: list of dicts with guest_name, videoId, title, caption, description (optional)
-    """
+    
     guest_niche_map = {}
     for guest_info in top_guests_info:
         guest_name = guest_info.get("guest_name")
@@ -455,7 +450,6 @@ def suggest_guests_by_niche(top_guests_info):
     suggestions = []
     for niche in unique_niches:
         exclude = [g for g, n in guest_niche_map.items() if n == niche]
-        # Provide context examples for this niche
         context_examples = [info for info in top_guests_info if guest_niche_map.get(info.get("guest_name")) == niche]
         suggested_guests = suggest_guests_for_niche(niche, exclude_guests=exclude, context_examples=context_examples)
         suggestions.append({
