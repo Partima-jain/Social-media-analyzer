@@ -352,6 +352,7 @@ def get_video_details(video_ids):
     return details
 
 def add_rank_and_virality_to_episodes(episodes):
+    # Calculate virality for each episode
     for ep in episodes:
         try:
             views = int(ep.get("viewCount", 0) or 0)
@@ -360,12 +361,41 @@ def add_rank_and_virality_to_episodes(episodes):
             views, likes = 0, 0
         ep["virality"] = views + 2 * likes
 
+    # Sort and assign rank
     sorted_eps = sorted(episodes, key=lambda x: x.get("virality", 0), reverse=True)
     for idx, ep in enumerate(sorted_eps, 1):
         ep["rank"] = idx
+
+    # Compute thresholds for performance dynamically
+    virality_scores = [ep.get("virality", 0) for ep in episodes if ep.get("virality", 0) > 0]
+    if virality_scores:
+        max_v = max(virality_scores)
+        min_v = min(virality_scores)
+        avg_v = sum(virality_scores) / len(virality_scores)
+        # Define thresholds: Excellent > 80th percentile, Good > 40th percentile, else Average
+        sorted_scores = sorted(virality_scores)
+        p80 = sorted_scores[int(0.8 * len(sorted_scores)) - 1] if len(sorted_scores) >= 5 else max_v
+        p50 = sorted_scores[int(0.5 * len(sorted_scores)) - 1] if len(sorted_scores) >= 5 else avg_v
+        p25 = sorted_scores[int(0.25 * len(sorted_scores)) - 1] if len(sorted_scores) >= 5 else min_v
+    else:
+        p80 = p50 = p25 = 0
+
+    # Assign performance label
+    for ep in episodes:
+        v = ep.get("virality", 0)
+        if v >= p80 and v > 0:
+            ep["performance"] = "Excellent"
+        elif v >= p50 and v > 0:
+            ep["performance"] = "Good"
+        elif v > p25 and v > 0:
+            ep["performance"] = "Average"
+        else:
+            ep["performance"] = "Low"
+
+    # Assign rank again for all videos (in case of missing videoId)
     vid_to_rank = {ep["videoId"]: ep["rank"] for ep in sorted_eps if "videoId" in ep}
     for ep in episodes:
-        ep["rank"] = vid_to_rank.get(ep.get("videoId"), None)
+        ep["rank"] = vid_to_rank.get(ep.get("videoId"), ep.get("rank"))
     return episodes
 
 from openai import OpenAI
