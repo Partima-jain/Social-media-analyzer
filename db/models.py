@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, Float, String, DateTime, Text, ForeignKey,text,Boolean
+from sqlalchemy import Column, Integer, Float, String, DateTime, Text, ForeignKey,text,Boolean,JSON
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.dialects.mysql import BIGINT, VARCHAR, DECIMAL, TIMESTAMP, TEXT, LONGTEXT, INTEGER
 from sqlalchemy.orm import relationship
@@ -158,6 +158,34 @@ class InstagramCredentials(Base):
             "profile_picture_url": self.profile_picture_url,
         }
 
+class InstagramData(Base):
+    __tablename__ = 'instagram_data'
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    instagram_id = Column(String(255), nullable=False)
+    username = Column(String(255), nullable=False)
+    profile_data = Column(JSON, nullable=False)
+    fetched_at = Column(DateTime, default=datetime.utcnow)
+
+def create_instagram_media_table(username, engine):
+    from sqlalchemy import Table, MetaData, Column, Integer, String, DateTime, JSON, inspect
+    table_name = f"instagram_{username}"
+    metadata = MetaData()
+    inspector = inspect(engine)
+    if not inspector.has_table(table_name):
+        Table(
+            table_name,
+            metadata,
+            Column('id', Integer, primary_key=True, autoincrement=True),
+            Column('media_id', String(255), nullable=False, index=True),
+            Column('user_id', Integer, nullable=False),
+            Column('instagram_id', String(255), nullable=False),
+            Column('media_data', JSON, nullable=False),  # Only media details
+            Column('fetched_at', DateTime, default=datetime.utcnow),
+        )
+        metadata.create_all(engine)
+    return table_name
+
 def create_channel_video_table(channel_id):
    
     from sqlalchemy import Table, MetaData
@@ -235,3 +263,4 @@ class CommentAnalysisSummary(Base):
     neutral_percentage = Column(Float)
 
     updated_at = Column(DateTime, default=datetime.utcnow)
+

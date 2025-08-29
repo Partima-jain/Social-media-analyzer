@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 from sqlalchemy import Column, Integer, String, DateTime, Boolean, ForeignKey
 from sqlalchemy.orm import Session, sessionmaker
-from .models import Base, InstagramCredentials
+from .models import Base, InstagramCredentials, InstagramData, create_instagram_media_table
 from typing import Optional, Dict, Any
 import logging
 import requests
@@ -160,9 +160,8 @@ class InstagramDatabase:
         """
         db = SessionLocal()
         try:
-            # Example: You should define an InstagramData model/table for this!
             from sqlalchemy import Table, MetaData, insert
-            metadata = MetaData(bind=engine)
+            metadata = MetaData()
             table_name = "instagram_data"
             if not engine.dialect.has_table(engine, table_name):
                 # You should define a SQLAlchemy model for this table in models.py for production use.
@@ -231,6 +230,98 @@ class InstagramDatabase:
             }
         except Exception as e:
             log.error(f"Error fetching Instagram data: {e}")
+            return None
+        finally:
+            db.close()
+
+    @staticmethod
+    def upsert_instagram_profile_and_media(user_id: int, instagram_id: str, username: str, profile_data: dict, media_data: list, fetched_at: datetime):
+        """
+        Store all user details in instagram_data and only media details in instagram_{username}.
+        """
+        db = SessionLocal()
+        try:
+            # Upsert all user details in instagram_data
+            existing = db.query(InstagramData).filter(
+                InstagramData.user_id == user_id,
+                InstagramData.instagram_id == instagram_id
+            ).first()
+            if existing:
+                existing.profile_data = profile_data
+                existing.fetched_at = fetched_at
+            else:
+                db.add(InstagramData(
+                    user_id=user_id,
+                    instagram_id=instagram_id,
+                    username=username,
+                    profile_data=profile_data,
+                    fetched_at=fetched_at
+                ))
+            db.commit()
+
+            # Store only media details in per-user table
+            table_name = create_instagram_media_table(username, engine)
+            from sqlalchemy import Table, MetaData, insert
+            metadata = MetaData()
+            media_table = Table(table_name, metadata, autoload_with=engine)
+            # Remove old media for this user/instagram_id
+            db.execute(media_table.delete().where(
+                (media_table.c.user_id == user_id) &
+                (media_table.c.instagram_id == instagram_id)
+            ))
+            # Insert new media (only media details)
+            for media in media_data:
+                db.execute(insert(media_table).values(
+                    media_id=media.get("id"),
+                    user_id=user_id,
+                    instagram_id=instagram_id,
+                    media_data=media,
+                    fetched_at=fetched_at
+                ))
+            db.commit()
+            return {"success": True}
+        except Exception as e:
+            log.error(f"Error upserting Instagram profile/media: {e}")
+            db.rollback()
+            return {"success": False, "error": str(e)}
+        finally:
+            db.close()
+
+    @staticmethod
+    def get_instagram_profile_and_media(user_id: int):
+        """
+        Fetch Instagram profile and media data for a user.
+        """
+        db = SessionLocal()
+        try:
+            profile = db.query(InstagramData).filter(
+                InstagramData.user_id == user_id
+            ).order_by(InstagramData.fetched_at.desc()).first()
+            if not profile:
+                return None
+            username = profile.username
+            table_name = f"instagram_{username}"
+            from sqlalchemy import Table, MetaData, select, inspect
+            metadata = MetaData()
+            inspector = inspect(engine)
+            if not inspector.has_table(table_name):
+                return {
+                    "profile_data": profile.profile_data,
+                    "media_data": [],
+                    "fetched_at": profile.fetched_at.isoformat()
+                }
+            media_table = Table(table_name, metadata, autoload_with=engine)
+            media_rows = db.execute(
+                select(media_table.c.media_data).where(media_table.c.user_id == user_id)
+            ).fetchall()
+            media_data = [row[0] for row in media_rows]
+            return {
+                "profile_data": profile.profile_data,
+                "media_data": media_data,
+                "fetched_at": profile.fetched_at.isoformat()
+            }
+        except Exception as e:
+            log.error(f"Error fetching Instagram profile/media: {e}")
             return None
         finally:
             db.close()

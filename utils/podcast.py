@@ -1,165 +1,459 @@
 import requests
 import re
-from utils.youtube import get_youtube_data
+from datetime import datetime, timedelta
+import os
+import math
+from dotenv import load_dotenv
+from pytrends.request import TrendReq
+from isodate import parse_duration
+load_dotenv()
 
 PODCAST_KEYWORDS = ["podcast", "episode", "ep.", "talk", "interview", "fo"]
 MIN_DURATION_SECONDS = 20 * 60
 MAX_DURATION_SECONDS = 180 * 60
+YOUTUBE_API_KEY= os.getenv("YOUTUBE_API_KEY")
+SEARCH_URL = "https://www.googleapis.com/youtube/v3/search"
+VIDEO_URL = "https://www.googleapis.com/youtube/v3/videos"
 
-def duration_to_seconds(duration_str: str) -> int:
-    parts = duration_str.split(":")
+def analyze_guest_performance(episodes):
+   
+    guest_stats = {}
+    for ep in episodes:
+        guest = ep.get("guest") or ep.get("guest_name") or "Unknown"
+        views = ep.get("viewCount", 0)
+        likes = ep.get("likeCount", 0)
+        guest_stats.setdefault(guest, {"episodes": 0, "total_views": 0, "total_likes": 0})
+        guest_stats[guest]["episodes"] += 1
+        guest_stats[guest]["total_views"] += int(views)
+        guest_stats[guest]["total_likes"] += int(likes)
+    for guest in guest_stats:
+        stats = guest_stats[guest]
+        stats["virality"] = stats["total_views"] + 2 * stats["total_likes"]
+    return guest_stats
+
+def preprocess_comment(text):
+    import re
+    
+    text = re.sub(r'http\S+|www\S+|https\S+', '', text, flags=re.MULTILINE)
+    text = re.sub(r'[^a-zA-Z0-9\s,]', '', text)
+    text = text.lower()
+    stopwords = set([
+        "the", "is", "and", "a", "an", "to", "of", "in", "for", "on", "with", "at", "by", "from", "up", "about", "as",
+        "into", "like", "through", "after", "over", "between", "out", "against", "during", "without", "before", "under",
+        "around", "among"
+    ])
+    text = " ".join([word for word in text.split() if word not in stopwords])
+    return text
+
+def analyze_sentiment_for_episodes(episodes, max_comments=200):
+   
     try:
-        if len(parts) == 3:
-            h, m, s = map(int, parts)
-            return h * 3600 + m * 60 + s
-        elif len(parts) == 2:
-            m, s = map(int, parts)
-            return m * 60 + s
-        else:
-            return int(parts[0])
+        from utils.comment_analysis import get_video_comments
+        from nltk.sentiment.vader import SentimentIntensityAnalyzer
+        import nltk
+        nltk.download("vader_lexicon", quiet=True)
+        sia = SentimentIntensityAnalyzer()
     except Exception:
+        sia = None
+
+    from datetime import datetime, timedelta, timezone
+
+    total_comments = 0
+    pos_count, neu_count, neg_count = 0, 0, 0
+
+    cutoff_date = datetime.now(timezone.utc) - timedelta(days=30)
+
+    for ep in episodes:
+        published_at = ep.get("publishedAt")
+        if not published_at:
+            continue
+        try:
+            # normalize timestamp
+            if published_at.endswith("Z"):
+                pub_date = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+            else:
+                pub_date = datetime.fromisoformat(published_at)
+            if pub_date.tzinfo is None:
+                pub_date = pub_date.replace(tzinfo=timezone.utc)
+            else:
+                pub_date = pub_date.astimezone(timezone.utc)
+        except Exception:
+            continue
+
+        if pub_date < cutoff_date:
+            continue
+
+        vid = ep.get("videoId")
+        try:
+            comments = get_video_comments(vid, max_comments=max_comments)
+        except Exception:
+            comments = []
+
+        if not isinstance(comments, list):
+            comments = []
+
+        for c in comments:
+            text = c["text"] if isinstance(c, dict) and "text" in c else str(c)
+            if not text.strip():
+                continue
+
+            if sia:
+                try:
+                    score = sia.polarity_scores(text)["compound"]
+                except Exception:
+                    continue
+                total_comments += 1
+                if score > 0.05:
+                    pos_count += 1
+                elif score < -0.05:
+                    neg_count += 1
+                else:
+                    neu_count += 1
+
+    if total_comments == 0:
+        return {"positive": 0, "neutral": 0, "negative": 0, "total_comments": 0}
+
+    return {
+        "positive": round((pos_count / total_comments) * 100, 2),
+        "neutral": round((neu_count / total_comments) * 100, 2),
+        "negative": round((neg_count / total_comments) * 100, 2),
+        "total_comments": total_comments
+    }
+
+
+
+
+def search_guest_episodes(guest_name, max_results=50, min_duration_minutes=20):
+   
+    params = {
+        "part": "snippet",
+        "q": f"{guest_name} podcast",
+        "type": "video",
+        "maxResults": max_results,
+        "key": YOUTUBE_API_KEY
+    }
+    response = requests.get(SEARCH_URL, params=params).json()
+    video_ids = []
+
+    for item in response.get("items", []):
+        video_ids.append(item["id"]["videoId"])
+
+    if not video_ids:
+        return []
+
+    params = {
+        "part": "contentDetails",
+        "id": ",".join(video_ids),
+        "key": YOUTUBE_API_KEY
+    }
+    response = requests.get(VIDEO_URL, params=params).json()
+    filtered_ids = []
+
+    for item in response.get("items", []):
+        duration = parse_duration(item["contentDetails"]["duration"])
+        if duration.total_seconds() >= min_duration_minutes * 60:
+            filtered_ids.append(item["id"])
+
+    return filtered_ids
+
+
+def fetch_video_stats(video_ids):
+   
+    if not video_ids:
+        return []
+
+    params = {
+        "part": "statistics",
+        "id": ",".join(video_ids),
+        "key": YOUTUBE_API_KEY
+    }
+    response = requests.get(VIDEO_URL, params=params).json()
+    stats = []
+
+    for item in response.get("items", []):
+        video_data = {
+            "videoId": item["id"],
+            "views": int(item["statistics"].get("viewCount", 0)),
+            "likes": int(item["statistics"].get("likeCount", 0)),
+            "comments": int(item["statistics"].get("commentCount", 0))
+        }
+        stats.append(video_data)
+
+    return stats
+
+
+def fetch_google_trends_score(guest_name: str, timeframe="today 12-m", geo="IN"):
+    try:
+        pytrends = TrendReq(hl='en-US', tz=360)
+        query = f"{guest_name} podcast"
+        pytrends.build_payload([query], cat=0, timeframe=timeframe, geo=geo, gprop='')
+        data = pytrends.interest_over_time()
+        if data.empty:
+            return 0
+        column_name = query
+        if column_name not in data.columns:
+            return 0
+        max_score = int(data[column_name].max())
+        return max_score
+    except Exception as e:
+        print(f"Google Trends error: {e}")
         return 0
 
-def keyword_score(text: str, keywords: list) -> float:
-    """Return a score based on number of keyword matches in text."""
-    text = text or ""
-    text_lower = text.lower()
-    score = 0
-    for kw in keywords:
-        if len(kw) <= 2:
-            if kw.lower() in text_lower:
-                score += 1
-        else:
-            if re.search(rf"\b{re.escape(kw)}\b", text, re.IGNORECASE):
-                score += 1
-    return score / max(len(keywords), 1)
 
-def is_podcast(video: dict, podcast_playlist_ids: set, weight_title=0.4, weight_desc=0.3, weight_tag=0.2, weight_duration=0.1, threshold=0.3) -> bool:
-    video_id = video.get("video_id")
-    title = video.get("title", "")
-    description = video.get("description", "")
-    tags = [t.lower() for t in video.get("tags", [])] if video.get("tags") else []
-    duration_str = video.get("duration_formatted", "") or video.get("duration", "")
-    duration_sec = duration_to_seconds(duration_str)
+def calculate_guest_performance(stats, guest_name: str):
+    
+    if not stats:
+        return {
+            "videos": [],
+            "youtube_gpi": 0,
+            "google_trends_score": 0,
+            "overall_gpi": 0
+        }
 
-    # Scores for each feature
-    title_score = keyword_score(title, PODCAST_KEYWORDS)
-    desc_score = keyword_score(description, PODCAST_KEYWORDS)
-    tag_score = sum(1 for t in tags if t in PODCAST_KEYWORDS) / max(len(PODCAST_KEYWORDS), 1)
-    duration_score = 1.0 if MIN_DURATION_SECONDS <= duration_sec <= MAX_DURATION_SECONDS else 0.0
-    playlist_score = 1.0 if video_id in podcast_playlist_ids else 0.0
+    gpi_scores = []
+    for s in stats:
+        gpi = (s["views"] * 0.5) + (s["likes"] * 0.3) + (s["comments"] * 0.2)
+        gpi_scores.append({
+            "videoId": s["videoId"],
+            "views": s["views"],
+            "likes": s["likes"],
+            "comments": s["comments"],
+            "raw_GPI": gpi
+        })
 
-    # Weighted final score
-    final_score = (title_score * weight_title +
-                   desc_score * weight_desc +
-                   tag_score * weight_tag +
-                   duration_score * weight_duration +
-                   playlist_score * 0.5)  # playlist match is strong indicator
+    max_gpi = max([v["raw_GPI"] for v in gpi_scores])
+    for v in gpi_scores:
+        v["GPI_scaled"] = round((math.log1p(v["raw_GPI"]) / math.log1p(max_gpi)) * 100, 2)
 
-    return final_score >= threshold
+    youtube_gpi = round(sum([v["GPI_scaled"] for v in gpi_scores]) / len(gpi_scores), 2)
+    trends_score = fetch_google_trends_score(guest_name)
 
+    trends_score_scaled = min(trends_score, 100)
 
-def extract_podcast_episodes(videos: list, playlist_data: list) -> list:
-    podcast_playlist_ids = set()
-    for playlist in playlist_data:
-        if matches_keywords(playlist.get("title", ""), PODCAST_KEYWORDS):
-            for vid in playlist.get("videos", []):
-                vid_id = vid.get("video_id")
-                if vid_id:
-                    podcast_playlist_ids.add(vid_id)
+    overall_gpi = round((youtube_gpi * 0.7) + (trends_score_scaled * 0.3), 2)
 
-    seen_ids = set()
-    podcast_episodes = []
-    for v in videos:
-        vid_id = v.get("video_id")
-        if not vid_id or vid_id in seen_ids:
-            continue
-        seen_ids.add(vid_id)
+    return {
+        "videos": gpi_scores,
+        "youtube_gpi": youtube_gpi,
+        "google_trends_score": trends_score_scaled,
+        "overall_gpi": overall_gpi
+    }
 
-        if is_podcast(v, podcast_playlist_ids):
-            podcast_episodes.append({
-                "title": v.get("title"),
-                "url": f"https://www.youtube.com/watch?v={vid_id}",
-                "language": v.get("language"),
-                "release_date": v.get("upload_date"),
-                "description": v.get("description"),
-                "thumbnails": v.get("thumbnail_url"),
-                "duration": v.get("duration_formatted") or v.get("duration")
+def list_podcast_playlists(channel_id):
+    YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
+    url = "https://www.googleapis.com/youtube/v3/playlists"
+    params = {
+        "part": "snippet,status",
+        "channelId": channel_id,
+        "maxResults": 50,
+        "key": YOUTUBE_API_KEY
+    }
+    out = []
+    while True:
+        r = requests.get(url, params=params).json()
+        for pl in r.get("items", []):
+            if pl.get("status", {}).get("podcastStatus") == "enabled":
+                out.append({
+                    "id": pl["id"],
+                    "title": pl["snippet"].get("title"),
+                    "description": pl["snippet"].get("description"),
+                    "thumbnails": pl["snippet"].get("thumbnails"),
+                })
+        token = r.get("nextPageToken")
+        if not token: break
+        params["pageToken"] = token
+    return out
+
+def list_episode_video_ids(playlist_id):
+    YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
+    url = "https://www.googleapis.com/youtube/v3/playlistItems"
+    params = {
+        "part": "snippet,contentDetails",
+        "playlistId": playlist_id,
+        "maxResults": 50,
+        "key": YOUTUBE_API_KEY
+    }
+    vids = []
+    while True:
+        r = requests.get(url, params=params).json()
+        for it in r.get("items", []):
+            vids.append({
+                "videoId": it["contentDetails"]["videoId"],
+                "title": it["snippet"].get("title"),
+                "publishedAt": it["contentDetails"].get("videoPublishedAt"),
+                "description": it["snippet"].get("description"),
+                "thumbnails": it["snippet"].get("thumbnails"),
             })
-    return podcast_episodes
+        token = r.get("nextPageToken")
+        if not token: break
+        params["pageToken"] = token
+    return vids
 
-def fetch_youtube_podcast(channel_id: str) -> dict:
-    data = get_youtube_data(channel_id=channel_id)
-    channel = data.get("channel_data", {})
-    videos = data.get("video_data", [])
-    playlists = data.get("playlist_data", [])
+def get_video_details(video_ids):
+    YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
+    if not video_ids:
+        return []
+    url = "https://www.googleapis.com/youtube/v3/videos"
+    details = []
+    for i in range(0, len(video_ids), 50):
+        batch = video_ids[i:i+50]
+        params = {
+            "part": "snippet,contentDetails,statistics",
+            "id": ",".join(batch),
+            "key": YOUTUBE_API_KEY
+        }
+        r = requests.get(url, params=params).json()
+        for v in r.get("items", []):
+            details.append({
+                "videoId": v["id"],
+                "title": v["snippet"].get("title"),
+                "description": v["snippet"].get("description"),
+                "publishedAt": v["snippet"].get("publishedAt"),
+                "duration": v["contentDetails"].get("duration"),
+                "viewCount": v["statistics"].get("viewCount"),
+                "likeCount": v["statistics"].get("likeCount"),
+                "commentCount": v["statistics"].get("commentCount"),
+                "thumbnails": v["snippet"].get("thumbnails"),
+            })
+    return details
 
-    podcast_episodes = extract_podcast_episodes(videos, playlists)
+def add_rank_and_virality_to_episodes(episodes):
+    for ep in episodes:
+        try:
+            views = int(ep.get("viewCount", 0) or 0)
+            likes = int(ep.get("likeCount", 0) or 0)
+        except Exception:
+            views, likes = 0, 0
+        ep["virality"] = views + 2 * likes
 
-    return {
-        "title": channel.get("channel_name"),
-        "cover_image": channel.get("profile_picture_url"),
-        "publisher": channel.get("channel_name"),
-        "description": channel.get("description"),
-        "episodes": podcast_episodes
-    }
+    sorted_eps = sorted(episodes, key=lambda x: x.get("virality", 0), reverse=True)
+    for idx, ep in enumerate(sorted_eps, 1):
+        ep["rank"] = idx
+    vid_to_rank = {ep["videoId"]: ep["rank"] for ep in sorted_eps if "videoId" in ep}
+    for ep in episodes:
+        ep["rank"] = vid_to_rank.get(ep.get("videoId"), None)
+    return episodes
 
-def analyze_guest_sentiment(comments: list, guest_name: str, sentiment_func):
+from openai import OpenAI
+
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+client = OpenAI(api_key=OPENAI_API_KEY)
+
+def extract_guest_name_from_video(video):
+    text = f"""
+    Title: {video.get("title")}
+    Description: {video.get("description")}
+    """
+
+    prompt = f"""
+    You are a podcast analyzer. 
+    Extract only the guest name from the given YouTube video data. 
+    Reply with only the guest name as plain text, no JSON, no extra words.
+
+    Video Info:
+    {text}
+    """
+
+    response = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0
+    )
+
+    guest_name = response.choices[0].message.content.strip()
+    guest_name = guest_name.strip(' "\'\n')
+    guest_name = re.sub(r"^(guest\s*[:-]?\s*)", "", guest_name, flags=re.IGNORECASE)
+    return guest_name
+
+
+
+def get_guest_niche(guest_name, title=None, caption=None, description=None):
+    """
+    Use OpenAI to infer the niche of a guest based on their public presence and video context.
+    """
+    prompt = f"""
+    You are an expert in social media and influencer analytics.
+    Given the name of a podcast guest and their video context, determine their primary niche or area of expertise (e.g., Technology, Finance, Health, Comedy, Sports, etc.).
+    Reply with only the niche as a single word or short phrase, no extra words.
+
+    Guest: {guest_name}
+    """
+    # Add more context if available
+    if title or caption or description:
+        prompt += "\n\nContext:"
+        if title:
+            prompt += f"\nTitle: {title}"
+        if caption:
+            prompt += f"\nCaption: {caption}"
+        if description:
+            prompt += f"\nDescription: {description}"
+
+    try:
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0
+        )
+        niche = response.choices[0].message.content.strip()
+        return niche
+    except Exception:
+        return "Unknown"
+
+def suggest_guests_for_niche(niche, exclude_guests=None, max_results=3, context_examples=None):
+   
+    exclude_guests = exclude_guests or []
+    context_str = ""
+    if context_examples:
+        context_lines = []
+        for ex in context_examples:
+            line = f"- Guest: {ex.get('guest_name','')}"
+            if ex.get('title'):
+                line += f", Title: {ex.get('title')}"
+            if ex.get('caption'):
+                line += f", Caption: {ex.get('caption')}"
+            if ex.get('description'):
+                line += f", Description: {ex.get('description')}"
+            context_lines.append(line)
+        context_str = "\nHere are some example guests and their video context in this niche:\n" + "\n".join(context_lines)
+
+    prompt = f"""
+    You are a podcast guest recommender.
+    Suggest {max_results} well-known or emerging personalities who would be great podcast guests in the '{niche}' niche.
+    Do not include these names: {', '.join(exclude_guests)}.
+    {context_str}
+    Reply with a comma-separated list of names, no extra words.
+    """
+    try:
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.2
+        )
+        names = [n.strip() for n in response.choices[0].message.content.split(",") if n.strip()]
+        return names
+    except Exception:
+        return []
+
+def suggest_guests_by_niche(top_guests_info):
     
-    guest_comments = [c for c in comments if guest_name.lower() in c.lower()]
-    if not guest_comments:
-        return {"sentiment_score": None, "sample_comments": []}
-    scores = [sentiment_func(c) for c in guest_comments]
-    avg_score = sum(scores) / len(scores) if scores else None
-    return {
-        "sentiment_score": avg_score,
-        "sample_comments": guest_comments[:5]
-    }
+    guest_niche_map = {}
+    for guest_info in top_guests_info:
+        guest_name = guest_info.get("guest_name")
+        title = guest_info.get("title")
+        caption = guest_info.get("caption")
+        description = guest_info.get("description")
+        niche = get_guest_niche(guest_name, title=title, caption=caption, description=description)
+        guest_niche_map[guest_name] = niche
 
-def suggest_future_guests(existing_guests: list, audience_keywords: list, podcast_db: list):
-    
+    unique_niches = set(n for n in guest_niche_map.values() if n and n != "Unknown")
+
     suggestions = []
-    for entry in podcast_db:
-        if entry["guest"] not in existing_guests and any(
-            kw.lower() in entry.get("topic", "").lower() for kw in audience_keywords
-        ):
-            suggestions.append({
-                "guest": entry["guest"],
-                "topic": entry["topic"],
-                "avg_views": entry.get("avg_views", 0)
-            })
-    suggestions = sorted(suggestions, key=lambda x: x["avg_views"], reverse=True)
-    return suggestions[:5]
-
-def fetch_spotify_podcast_metadata(spotify_show_id: str):
-    
-    base_url = f"https://api.spotify.com/v1/shows/{spotify_show_id}"
-    headers = {"Accept": "application/json"}
-    params = {"market": "US"}
-    resp = requests.get(base_url, headers=headers, params=params)
-    if resp.status_code != 200:
-        return {"error": f"Spotify API error: {resp.status_code}"}
-    show = resp.json()
-    episodes = []
-    next_url = show.get("episodes", {}).get("href")
-    while next_url:
-        ep_resp = requests.get(next_url, headers=headers)
-        if ep_resp.status_code != 200:
-            break
-        ep_data = ep_resp.json()
-        for ep in ep_data.get("items", []):
-            episodes.append({
-                "title": ep.get("name"),
-                "url": ep.get("external_urls", {}).get("spotify"),
-                "language": ep.get("language"),
-                "release_date": ep.get("release_date")
-            })
-        next_url = ep_data.get("next")
-    return {
-        "title": show.get("name"),
-        "cover_image": show.get("images", [{}])[0].get("url"),
-        "publisher": show.get("publisher"),
-        "description": show.get("description"),
-        "episodes": episodes
-    }
-
+    for niche in unique_niches:
+        exclude = [g for g, n in guest_niche_map.items() if n == niche]
+        context_examples = [info for info in top_guests_info if guest_niche_map.get(info.get("guest_name")) == niche]
+        suggested_guests = suggest_guests_for_niche(niche, exclude_guests=exclude, context_examples=context_examples)
+        suggestions.append({
+            "niche": niche,
+            "suggested_guests": suggested_guests
+        })
+    return suggestions

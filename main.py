@@ -12,9 +12,9 @@ from decimal import Decimal
 import secrets
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest
+from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,GuestRequest, InstagramDataRequest
 from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_growth_suggestions,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
-from utils.instagram import fetch_instagram_metrics
+from utils.instagram import fetch_instagram_metrics, fetch_and_store_instagram_data
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
 from utils.users import hash_password, verify_password, create_access_token, verify_token,generate_otp, validate_email, send_email_otp, create_response
 from db.users_db import execute_query
@@ -34,7 +34,19 @@ from utils.youtube_videos import get_paginated_videos
 import logging
 import time
 import os
-from utils.podcast import fetch_youtube_podcast
+from utils.podcast import (
+    calculate_guest_performance,
+    list_podcast_playlists,
+    list_episode_video_ids,
+    get_video_details,
+    search_guest_episodes,
+    fetch_video_stats,
+    analyze_guest_performance,
+    analyze_sentiment_for_episodes,
+    extract_guest_name_from_video,
+    add_rank_and_virality_to_episodes,
+    suggest_guests_by_niche
+)
 import xml.etree.ElementTree as ET
 import json
 import re
@@ -999,8 +1011,9 @@ def virality_predictor(request: ContentVirality):
         historical_match = scores["historical_match_score"]
         
         virality_summary = get_virality_suggestions(content)
-        vocabulary_summary = virality_summary["score"]
-        virality_suggestions = virality_summary["suggestions"]
+        vocabulary_summary = virality_summary.get("score")
+        virality_suggestions = virality_summary.get("suggestions", [])
+        vocabulary_score = virality_summary.get("vocabulary_score", vocabulary_summary)  # fallback to score if vocabulary_score missing
         
         return {
             "success": True,
@@ -1008,9 +1021,9 @@ def virality_predictor(request: ContentVirality):
             "hashtags": hashtags,
             "virality_score": virality,
             "historical_match_score": historical_match,
-            "vocabulary_summary":vocabulary_summary,
-            "vocabulary_score":virality_summary["vocabulary_score"],
-            "Suggestions":virality_suggestions
+            "vocabulary_summary": vocabulary_summary,
+            "vocabulary_score": vocabulary_score,
+            "Suggestions": virality_suggestions
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
@@ -1346,17 +1359,119 @@ def collab_api(payload: dict):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Collaboration module unavailable: {e}")
 
+
+@app.post("/instagram-data")
+async def get_instagram_data(request: InstagramDataRequest, current_user: int = Depends(get_current_user)):
+    try:
+        user_id = request.user_id or current_user
+        if not user_id:
+            raise HTTPException(status_code=400, detail="user_id is required")
+        data = fetch_and_store_instagram_data(user_id)
+        if not data:
+            raise HTTPException(status_code=404, detail="Instagram data not found or failed to fetch/store")
+        return {
+            "success": True,
+            "profile_data": data["profile_data"],
+            "media_data": data["media_data"]
+        }
+    except Exception as e:
+        log.error(f"Error fetching/storing Instagram data: {e}")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
+    
 @app.post("/podcast-results")
 def get_podcast_results(payload: dict):
     try:
         channel_id = payload.get("channel_id")
         if not channel_id:
             raise HTTPException(status_code=400, detail="channel_id is required")
-        
-        result = fetch_youtube_podcast(channel_id)
-        if "error" in result:
-            raise HTTPException(status_code=404, detail=result["error"])
-        return {"success": True, "data": result}
+
+        YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
+        if not YOUTUBE_API_KEY:
+            raise HTTPException(status_code=500, detail="Missing YOUTUBE_API_KEY")
+
+        podcast_playlists = list_podcast_playlists(channel_id)
+        if not podcast_playlists:
+            return {"success": True, "data": {"podcast_playlists": [], "episodes": []}}
+
+        all_episodes = []
+        for pl in podcast_playlists:
+            playlist_id = pl.get("id")
+            if not playlist_id:
+                continue
+            episodes = list_episode_video_ids(playlist_id)
+            if isinstance(episodes, list):
+                all_episodes.extend(episodes)
+
+        all_episodes = sorted(
+            all_episodes,
+            key=lambda ep: ep.get("publishedAt") or "",
+            reverse=True
+        )[:150]
+
+        all_video_ids = [ep["videoId"] for ep in all_episodes]
+        detailed_episodes = get_video_details(all_video_ids) if all_video_ids else []
+
+        detailed_episodes = add_rank_and_virality_to_episodes(detailed_episodes)
+
+        sentiment_scores = analyze_sentiment_for_episodes(detailed_episodes)
+
+        top_guests = []
+        top_guests_info = []
+        for ep in detailed_episodes:
+            try:
+                if ep.get("rank", 100) <= 10:
+                    guest = extract_guest_name_from_video(ep)
+                    if guest:
+                        ep["guest"] = guest
+                        top_guests.append(guest)
+                        top_guests_info.append({
+                            "guest_name": guest,
+                            "videoId": ep.get("videoId"),
+                            "title": ep.get("title"),
+                            "caption": ep.get("caption")
+                        })
+            except Exception:
+                continue
+
+        # Pass the list of dicts to suggest_guests_by_niche
+        suggested_guests = suggest_guests_by_niche(top_guests_info) if top_guests_info else []
+
+        return {
+            "success": True,
+            "data": {
+                "podcast_playlists": podcast_playlists,
+                "episodes": detailed_episodes,
+                "sentiment_scores": sentiment_scores,
+                "top_guests": top_guests,
+                "suggested_guests": suggested_guests
+            }
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Podcast fetch failed: {e}")
     
+@app.post("/guest-performance")
+def guest_performance(payload: dict):
+    try:
+        guest_name = payload.get("guest_name")
+        if not guest_name:
+            raise HTTPException(status_code=400, detail="guest_name is required")
+
+        video_ids = search_guest_episodes(guest_name, max_results=20)
+        stats = fetch_video_stats(video_ids)
+        performance = calculate_guest_performance(stats, guest_name)
+
+        return {"success": True, "guest": guest_name, "performance": performance}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Guest performance analysis failed: {e}")
+
+from utils.podcast_questions import fetch_guest_questions
+
+@app.post("/guest-questions")
+def suggest_guest_questions(request: GuestRequest):
+    all_questions = fetch_guest_questions(request.guest_name)
+   
+    if not all_questions:
+        raise HTTPException(status_code=404, detail="No questions could be generated.")
+
+    return all_questions
+
