@@ -264,6 +264,23 @@ def list_podcast_playlists(channel_id):
         params["pageToken"] = token
     return out
 
+
+def format_iso_duration_hm(iso_duration):
+    try:
+        td = parse_duration(iso_duration)
+        total_seconds = int(td.total_seconds())
+        hours = total_seconds // 3600
+        minutes = (total_seconds % 3600) // 60
+        parts = []
+        if hours > 0:
+            parts.append(f"{hours}h")
+        if minutes > 0 or hours == 0:
+            parts.append(f"{minutes}m")
+        return " ".join(parts)
+    except Exception:
+        return None
+
+
 def list_episode_video_ids(playlist_id):
     YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
     url = "https://www.googleapis.com/youtube/v3/playlistItems"
@@ -276,16 +293,32 @@ def list_episode_video_ids(playlist_id):
     vids = []
     while True:
         r = requests.get(url, params=params).json()
+        video_ids = [it["contentDetails"]["videoId"] for it in r.get("items", []) if "contentDetails" in it and "videoId" in it["contentDetails"]]
+        # Fetch durations in batch (up to 50 at a time)
+        durations_map = {}
+        if video_ids:
+            video_url = "https://www.googleapis.com/youtube/v3/videos"
+            video_params = {
+                "part": "contentDetails",
+                "id": ",".join(video_ids),
+                "key": YOUTUBE_API_KEY
+            }
+            video_resp = requests.get(video_url, params=video_params).json()
+            for v in video_resp.get("items", []):
+                durations_map[v["id"]] = v["contentDetails"].get("duration")
         for it in r.get("items", []):
+            vid = it["contentDetails"]["videoId"]
             vids.append({
-                "videoId": it["contentDetails"]["videoId"],
+                "videoId": vid,
                 "title": it["snippet"].get("title"),
                 "publishedAt": it["contentDetails"].get("videoPublishedAt"),
                 "description": it["snippet"].get("description"),
                 "thumbnails": it["snippet"].get("thumbnails"),
+                "duration": format_iso_duration_hm(durations_map.get(vid))
             })
         token = r.get("nextPageToken")
-        if not token: break
+        if not token:
+            break
         params["pageToken"] = token
     return vids
 
@@ -304,12 +337,13 @@ def get_video_details(video_ids):
         }
         r = requests.get(url, params=params).json()
         for v in r.get("items", []):
+            iso_duration = v["contentDetails"].get("duration")
             details.append({
                 "videoId": v["id"],
                 "title": v["snippet"].get("title"),
                 "description": v["snippet"].get("description"),
                 "publishedAt": v["snippet"].get("publishedAt"),
-                "duration": v["contentDetails"].get("duration"),
+                "duration": format_iso_duration_hm(iso_duration),  # Use formatted duration
                 "viewCount": v["statistics"].get("viewCount"),
                 "likeCount": v["statistics"].get("likeCount"),
                 "commentCount": v["statistics"].get("commentCount"),
