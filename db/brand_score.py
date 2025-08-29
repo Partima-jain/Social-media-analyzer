@@ -13,7 +13,7 @@ def upsert_brand_score(channel_id, score_data):
 
 def get_brand_score(channel_id: str):
     db = get_db_connection()
-    if db is None:
+    if db is None or not channel_id or channel_id in ["", "none", None]:
         return []
     try:
         latest = (
@@ -42,6 +42,5 @@ def get_brand_score(channel_id: str):
         return snapshots
     finally:
         db.close()
-        
-        
-        
+
+

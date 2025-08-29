@@ -563,28 +563,95 @@ async def analyze_brand(data: BrandScoreRequest):
         
         instagram_username = data.instagram_username
         youtube_channel_id = data.youtube_channel_id
-        
-        insta_data = fetch_instagram_metrics(instagram_username) if instagram_username else create_default_metrics("instagram")
-        yt_data = get_youtube_metrics(youtube_channel_id) if youtube_channel_id else create_default_metrics("youtube")
+        days = data.days if hasattr(data, "days") and data.days else 30
 
-        if not insta_data and not yt_data:
-            raise HTTPException(status_code=404, detail="No data found for the provided Instagram username or YouTube channel ID")
-        
+        has_instagram = bool(instagram_username and instagram_username.strip())
+        has_youtube = bool(youtube_channel_id and youtube_channel_id.strip())
+
+        def filter_by_days(items, date_key, days):
+            from datetime import datetime, timedelta, timezone
+            now = datetime.now(timezone.utc)
+            cutoff = now - timedelta(days=days)
+            filtered = []
+            for item in items or []:
+                dt = item.get(date_key)
+                if not dt:
+                    continue
+                try:
+                    if dt.endswith("Z"):
+                        pub_date = datetime.fromisoformat(dt.replace("Z", "+00:00"))
+                    elif "+" in dt:
+                        pub_date = datetime.fromisoformat(dt)
+                    else:
+                        pub_date = datetime.strptime(dt, "%Y-%m-%dT%H:%M:%S")
+                    if pub_date.tzinfo is None:
+                        pub_date = pub_date.replace(tzinfo=timezone.utc)
+                    else:
+                        pub_date = pub_date.astimezone(timezone.utc)
+                except Exception:
+                    continue
+                if pub_date >= cutoff:
+                    filtered.append(item)
+            return filtered
+
+        insta_data = create_default_metrics("instagram")
+        yt_data = create_default_metrics("youtube")
+
+        if has_instagram and instagram_username != "":
+            fetched_insta = fetch_instagram_metrics(instagram_username)
+            if fetched_insta:
+                insta_data.update(fetched_insta)
+            posts_data = insta_data.get("posts_data") if isinstance(insta_data.get("posts_data"), list) else []
+            insta_data["posts_data"] = filter_by_days(posts_data, "timestamp", days)
+            insta_data["posts"] = len(insta_data["posts_data"])
+        if has_youtube and youtube_channel_id != "":
+            fetched_yt = get_youtube_metrics(youtube_channel_id)
+            if fetched_yt:
+                yt_data.update(fetched_yt)
+            video_details = yt_data.get("video_details") if isinstance(yt_data.get("video_details"), list) else []
+            yt_data["video_details"] = filter_by_days(video_details, "published_at", days)
+            yt_data["videos"] = len(yt_data["video_details"])
+
         total_followers = 0
-        if insta_data:
+        if has_instagram and instagram_username != "":
             total_followers += insta_data.get("followers", 0)
-        if yt_data:
+        if has_youtube and youtube_channel_id != "":
             total_followers += yt_data.get("subscribers", 0)
-        
         tier = get_influencer_tier(total_followers)
-        
-        engagement_rate = get_engagement_rate(insta_data, yt_data, tier)
-        posting_consistency = get_posting_consistency(insta_data, yt_data, tier)
-        follower_growth = get_follower_growth(insta_data, yt_data, tier, username=instagram_username, channel_id=youtube_channel_id)
-        platform_diversity = get_platform_diversity(insta_data, yt_data)
-        content_velocity = get_content_velocity(insta_data, yt_data, tier)
-        weekly_progress = get_weekly_progress(insta_data, yt_data, username=instagram_username, channel_id=youtube_channel_id)
-        
+
+        engagement_rate = get_engagement_rate(
+            insta_data if has_instagram and instagram_username != "" else None,
+            yt_data if has_youtube and youtube_channel_id != "" else None,
+            tier
+        )
+        posting_consistency = get_posting_consistency(
+            insta_data if has_instagram and instagram_username != "" else None,
+            yt_data if has_youtube and youtube_channel_id != "" else None,
+            tier
+        )
+        follower_growth = get_follower_growth(
+            insta_data if has_instagram and instagram_username != "" else None,
+            yt_data if has_youtube and youtube_channel_id != "" else None,
+            tier,
+            username=instagram_username if has_instagram and instagram_username != "" else None,
+            channel_id=youtube_channel_id if has_youtube and youtube_channel_id != "" else None
+        )
+        platform_diversity = get_platform_diversity(
+            insta_data if has_instagram and instagram_username != "" else None,
+            yt_data if has_youtube and youtube_channel_id != "" else None
+        )
+        content_velocity = get_content_velocity(
+            insta_data if has_instagram and instagram_username != "" else None,
+            yt_data if has_youtube and youtube_channel_id != "" else None,
+            tier
+        )
+        weekly_progress = get_weekly_progress(
+            insta_data if has_instagram and instagram_username != "" else None,
+            yt_data if has_youtube and youtube_channel_id != "" else None,
+            username=instagram_username if has_instagram and instagram_username != "" else None,
+            channel_id=youtube_channel_id if has_youtube and youtube_channel_id != "" else None
+        )
+
         score_input = {
             "engagement_rate": round(engagement_rate, 2),
             "posting_consistency": round(posting_consistency, 2),
@@ -594,26 +661,32 @@ async def analyze_brand(data: BrandScoreRequest):
             "weekly_progress": round(weekly_progress, 2),
             "tier": tier
         }
-        
-        final_score = calculate_brand_score(score_input, tier)
-        
-        previous_score = get_brand_score(channel_id = youtube_channel_id)
-        print(previous_score)
+
+        # Defensive: Only call get_brand_score if has_youtube and channel_id is not empty
+        previous_score = []
+        if has_youtube:
+            try:
+                previous_score = get_brand_score(channel_id=youtube_channel_id)
+            except Exception:
+                previous_score = []
         previous_engagement = Decimal(previous_score[0]["engagement_rate"]) if previous_score else 0
-        
-        
-        score_input["brand_score"] = final_score
-        upsert_brand_score(channel_id=youtube_channel_id, score_data=score_input)
+
+        score_input["brand_score"] = calculate_brand_score(score_input, tier)
+        upsert_brand_score(channel_id=youtube_channel_id if has_youtube else "none", score_data=score_input)
         score_input["previous_engagement"] = round(previous_engagement, 2)
+
         return {
             "details": score_input,
-            "score": final_score,
+            "score": score_input["brand_score"],
             "tier": tier,
             "instagram_metrics": insta_data,
             "youtube_metrics": yt_data
         }
-        
+
     except Exception as e:
+        # Add more context to the error for debugging
+        import traceback
+        log.error(f"Brand-score error: {e}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/youtube-data")

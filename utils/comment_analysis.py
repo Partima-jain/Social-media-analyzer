@@ -45,6 +45,8 @@ def get_comment_ranges(total_comments):
 
 def get_channel_videos(channel_id):
     try:
+        if not channel_id or channel_id.strip() == "":
+            return []
         videos = YouTubeDatabase.get_videos_by_channel_id(channel_id)
         if videos:
             return videos
@@ -293,4 +295,3 @@ def analyze_channel(channel_id):
         'comments_analysis': sentiment_results,
         'updated_at': datetime.utcnow().isoformat()
     }
-    

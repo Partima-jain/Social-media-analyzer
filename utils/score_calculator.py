@@ -227,82 +227,155 @@ def get_posting_consistency(insta_data: dict, yt_data: dict, tier: str) -> float
     else:
         return 1
 
-def get_follower_growth(insta_data: dict, yt_data: dict, tier: str, username: Optional[str] = None,channel_id: Optional[str] = None) -> float:
+def get_follower_growth(insta_data: dict, yt_data: dict, tier: str, username: Optional[str] = None, channel_id: Optional[str] = None) -> float:
+    # Default values
+    insta_current = 0
+    yt_current = 0
+    insta_previous = 0
+    yt_previous = 0
 
-    insta_current = insta_data.get("followers", 0) if insta_data else 0
-    yt_current = yt_data.get("subscribers", 0) if yt_data else 0
-    
-    insta_previous = insta_current * 0.995
-    yt_previous = yt_current * 0.995
-    
-    if username:
-        try:
-            
-            historical_data = get_snapshot(username, weeks_ago=1)
-            if historical_data:
-                insta_previous = historical_data.get("followers", insta_current * 0.995)
-        except Exception as e:
-            logging.exception(f"Error fetching historical snapshot for {username}: {e}")
-    if channel_id:
-        try:
-            historical_data = get_snapshot(channel_id, weeks_ago=1)
-            if historical_data:
-                yt_previous = historical_data.get("subscriber_count", yt_current * 0.995)
-        except Exception as e:
-            logging.exception(f"Error fetching historical snapshot for {channel_id}: {e}")
-            
-    if not username:
-        yt_previous = yt_current * 0.995
-    
-    if not channel_id:
-        yt_previous = yt_current * 0.995
-        
-    total_current = insta_current + yt_current
-    total_previous = insta_previous + yt_previous
-    
-    if total_previous <= 0:
-        return 1
-    
-    growth_rate = (total_current - total_previous) / total_previous
-    weekly_growth_percentage = growth_rate * 100
-    
-    suspicious_growth_threshold = {
-        "nano": 15,
-        "micro": 10,
-        "mid": 7,
-        "macro": 5,
-        "mega": 3
-    }
-    
-    engagement_to_growth_ratio = 1.0 
-    if weekly_growth_percentage > 0:
-        new_followers = total_current - total_previous
-        if new_followers > 0:
-            total_engagement = (insta_data.get("avg_likes", 0) + insta_data.get("avg_comments", 0) + 
-                              yt_data.get("avg_likes", 0) + yt_data.get("avg_comments", 0))
-            expected_engagement_from_new = new_followers * 0.02 
-            engagement_to_growth_ratio = min(2.0, total_engagement / expected_engagement_from_new) if expected_engagement_from_new > 0 else 0.5
-    
-    if weekly_growth_percentage > suspicious_growth_threshold[tier]:
-        base_score = 40
-        penalty_multiplier = 0.7
-    elif 0.5 <= weekly_growth_percentage <= 2:
-        base_score = 80 + (engagement_to_growth_ratio - 1) * 20
-    elif 0.1 <= weekly_growth_percentage < 0.5:
-        base_score = 60 + (weekly_growth_percentage / 0.5) * 20
-    elif -0.5 <= weekly_growth_percentage < 0.1:
-        base_score = 40 + ((weekly_growth_percentage + 0.5) / 0.6) * 20
-    else:
-        base_score = max(20, 40 + weekly_growth_percentage * 10)
-        penalty_multiplier = 1.0
-    
-    final_score = base_score * engagement_to_growth_ratio
-    
-    if weekly_growth_percentage > suspicious_growth_threshold[tier]:
-        final_score *= penalty_multiplier
-    
-    return min(100.0, max(20.0, final_score))
+    # Instagram logic
+    if insta_data and insta_data.get("followers", 0) > 0:
+        insta_current = insta_data.get("followers", 0)
+        insta_previous = insta_current * 0.995
+        if username:
+            try:
+                historical_data = get_snapshot(username, weeks_ago=1)
+                if historical_data:
+                    insta_previous = historical_data.get("followers", insta_current * 0.995)
+            except Exception as e:
+                logging.exception(f"Error fetching historical snapshot for {username}: {e}")
 
+    # YouTube logic
+    if yt_data and yt_data.get("subscribers", 0) > 0:
+        yt_current = yt_data.get("subscribers", 0)
+        yt_previous = yt_current * 0.995
+        if channel_id:
+            try:
+                historical_data = get_snapshot(channel_id, weeks_ago=1)
+                if historical_data:
+                    yt_previous = historical_data.get("subscriber_count", yt_current * 0.995)
+            except Exception as e:
+                logging.exception(f"Error fetching historical snapshot for {channel_id}: {e}")
+
+    # Only Instagram data present
+    if insta_current > 0 and yt_current == 0:
+        if insta_previous <= 0:
+            return 1
+        growth_rate = (insta_current - insta_previous) / insta_previous
+        weekly_growth_percentage = growth_rate * 100
+        suspicious_growth_threshold = {
+            "nano": 15,
+            "micro": 10,
+            "mid": 7,
+            "macro": 5,
+            "mega": 3
+        }
+        engagement_to_growth_ratio = 1.0
+        if weekly_growth_percentage > 0:
+            new_followers = insta_current - insta_previous
+            if new_followers > 0:
+                total_engagement = insta_data.get("avg_likes", 0) + insta_data.get("avg_comments", 0)
+                expected_engagement_from_new = new_followers * 0.02
+                engagement_to_growth_ratio = min(2.0, total_engagement / expected_engagement_from_new) if expected_engagement_from_new > 0 else 0.5
+        if weekly_growth_percentage > suspicious_growth_threshold[tier]:
+            base_score = 40
+            penalty_multiplier = 0.7
+        elif 0.5 <= weekly_growth_percentage <= 2:
+            base_score = 80 + (engagement_to_growth_ratio - 1) * 20
+        elif 0.1 <= weekly_growth_percentage < 0.5:
+            base_score = 60 + (weekly_growth_percentage / 0.5) * 20
+        elif -0.5 <= weekly_growth_percentage < 0.1:
+            base_score = 40 + ((weekly_growth_percentage + 0.5) / 0.6) * 20
+        else:
+            base_score = max(20, 40 + weekly_growth_percentage * 10)
+            penalty_multiplier = 1.0
+        final_score = base_score * engagement_to_growth_ratio
+        if weekly_growth_percentage > suspicious_growth_threshold[tier]:
+            final_score *= penalty_multiplier
+        return min(100.0, max(20.0, final_score))
+
+    # Only YouTube data present
+    if yt_current > 0 and insta_current == 0:
+        if yt_previous <= 0:
+            return 1
+        growth_rate = (yt_current - yt_previous) / yt_previous
+        weekly_growth_percentage = growth_rate * 100
+        suspicious_growth_threshold = {
+            "nano": 15,
+            "micro": 10,
+            "mid": 7,
+            "macro": 5,
+            "mega": 3
+        }
+        engagement_to_growth_ratio = 1.0
+        if weekly_growth_percentage > 0:
+            new_followers = yt_current - yt_previous
+            if new_followers > 0:
+                total_engagement = yt_data.get("avg_likes", 0) + yt_data.get("avg_comments", 0)
+                expected_engagement_from_new = new_followers * 0.02
+                engagement_to_growth_ratio = min(2.0, total_engagement / expected_engagement_from_new) if expected_engagement_from_new > 0 else 0.5
+        if weekly_growth_percentage > suspicious_growth_threshold[tier]:
+            base_score = 40
+            penalty_multiplier = 0.7
+        elif 0.5 <= weekly_growth_percentage <= 2:
+            base_score = 80 + (engagement_to_growth_ratio - 1) * 20
+        elif 0.1 <= weekly_growth_percentage < 0.5:
+            base_score = 60 + (weekly_growth_percentage / 0.5) * 20
+        elif -0.5 <= weekly_growth_percentage < 0.1:
+            base_score = 40 + ((weekly_growth_percentage + 0.5) / 0.6) * 20
+        else:
+            base_score = max(20, 40 + weekly_growth_percentage * 10)
+            penalty_multiplier = 1.0
+        final_score = base_score * engagement_to_growth_ratio
+        if weekly_growth_percentage > suspicious_growth_threshold[tier]:
+            final_score *= penalty_multiplier
+        return min(100.0, max(20.0, final_score))
+
+    # Both Instagram and YouTube data present
+    if insta_current > 0 and yt_current > 0:
+        total_current = insta_current + yt_current
+        total_previous = insta_previous + yt_previous
+        if total_previous <= 0:
+            return 1
+        growth_rate = (total_current - total_previous) / total_previous
+        weekly_growth_percentage = growth_rate * 100
+        suspicious_growth_threshold = {
+            "nano": 15,
+            "micro": 10,
+            "mid": 7,
+            "macro": 5,
+            "mega": 3
+        }
+        engagement_to_growth_ratio = 1.0
+        if weekly_growth_percentage > 0:
+            new_followers = total_current - total_previous
+            if new_followers > 0:
+                total_engagement = (
+                    insta_data.get("avg_likes", 0) + insta_data.get("avg_comments", 0) +
+                    yt_data.get("avg_likes", 0) + yt_data.get("avg_comments", 0)
+                )
+                expected_engagement_from_new = new_followers * 0.02
+                engagement_to_growth_ratio = min(2.0, total_engagement / expected_engagement_from_new) if expected_engagement_from_new > 0 else 0.5
+        if weekly_growth_percentage > suspicious_growth_threshold[tier]:
+            base_score = 40
+            penalty_multiplier = 0.7
+        elif 0.5 <= weekly_growth_percentage <= 2:
+            base_score = 80 + (engagement_to_growth_ratio - 1) * 20
+        elif 0.1 <= weekly_growth_percentage < 0.5:
+            base_score = 60 + (weekly_growth_percentage / 0.5) * 20
+        elif -0.5 <= weekly_growth_percentage < 0.1:
+            base_score = 40 + ((weekly_growth_percentage + 0.5) / 0.6) * 20
+        else:
+            base_score = max(20, 40 + weekly_growth_percentage * 10)
+            penalty_multiplier = 1.0
+        final_score = base_score * engagement_to_growth_ratio
+        if weekly_growth_percentage > suspicious_growth_threshold[tier]:
+            final_score *= penalty_multiplier
+        return min(100.0, max(20.0, final_score))
+
+    # If no data at all
+    return 1
 
 def get_platform_diversity(insta_data: dict, yt_data: dict) -> float:
     
@@ -540,6 +613,5 @@ def get_growth_suggestions(channel_id: str):
 
     return suggestions
 
-    
-    
-    
+
+

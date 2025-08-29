@@ -61,6 +61,8 @@ def get_youtube_metrics(channel_id, video_limit=10):
         "video_details": [],
         "error": None
     }
+    if not channel_id or channel_id.strip() == "":
+        return default_youtube_data
     if not YOUTUBE_API_KEY:
         log.error("YouTube API key not found or not set properly")
         return {**default_youtube_data, "error": "YouTube API key not found"}

@@ -39,6 +39,7 @@ class BrandScoreRequest(BaseModel):
     instagram_username: str
     youtube_channel_id: str
     platforms: list[str]
+    days: Optional[int] = 30
 
 class YouTubeRequest(BaseModel):
     youtube_channel_id: str
