@@ -80,10 +80,11 @@ class ModifyContent(BaseModel):
     tone:str
     
 class ContentVirality(BaseModel):
-    content:str
-    channel_id:str  
-    followers:str
-    category:str
+    username: str
+    content: str
+    channel_id: str
+    followers: str
+    category: str
     hashtags: Optional[List[str]] = None
     region_code: str = "IN"
     max_results: int = 20
