@@ -77,6 +77,8 @@ jobs:
         host: ${{ secrets.REMOTE_HOST_DEV }}
         username: ${{ secrets.SERVER_USERNAME_DEV }}
         key: ${{ secrets.SSH_PRIVATE_KEY_DEV }}
+        timeout: 40m
+        command_timeout: 40m
         script: |
           set -e
 
