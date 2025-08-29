@@ -102,3 +102,5 @@ git+https://github.com/openai/CLIP.git@main
 phonenumbers
 wikipedia==1.4.0
 tweepy>=4.16.0
+pytrends>=4.9.2
+nltk
