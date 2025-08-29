@@ -1,4 +1,4 @@
-from typing import Optional, Dict, Any
+from typing import Optional
 from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response,File, Form
 from fastapi.responses import PlainTextResponse,RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -34,10 +34,10 @@ from utils.youtube_videos import get_paginated_videos
 import logging
 import time
 import os
-from utils.podcast import calculate_guest_performance,list_podcast_playlists,list_episode_video_ids,get_video_details,search_guest_episodes,fetch_video_stats,analyze_guest_performance,analyze_sentiment_for_episodes,extract_guest_name_from_video,add_rank_and_virality_to_episodes,suggest_guests_by_niche
+from utils.podcast import calculate_guest_performance,list_podcast_playlists,list_episode_video_ids,get_video_details,search_guest_episodes,fetch_video_stats,analyze_sentiment_for_episodes,extract_guest_name_from_video,add_rank_and_virality_to_episodes,suggest_guests_by_niche
 from utils.instagram_virality import get_instagram_trends,get_instagram_hashtag_recommendations,get_instagram_virality_suggestions,suggest_instagram_content
+from utils.podcast_questions import fetch_guest_questions
 import xml.etree.ElementTree as ET
-import json
 import re
 
 
@@ -1623,6 +1623,8 @@ def get_podcast_results(payload: dict):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Podcast fetch failed: {e}")
     
+
+
 @app.post("/guest-performance")
 def guest_performance(payload: dict):
     try:
@@ -1634,18 +1636,26 @@ def guest_performance(payload: dict):
         stats = fetch_video_stats(video_ids)
         performance = calculate_guest_performance(stats, guest_name)
 
-        return {"success": True, "guest": guest_name, "performance": performance}
+        all_questions = []
+        if video_ids:
+            video_details = get_video_details(video_ids)
+            for vid in video_details:
+                description = vid.get("description", "")
+                questions = []
+                if description:
+                    questions += fetch_guest_questions(description)
+                
+                questions = [q.strip() for q in questions if isinstance(q, str) and len(q.strip()) > 8 and q.strip().endswith('?')]
+                all_questions.extend(questions)
+
+            all_questions = list({q for q in all_questions if q and isinstance(q, str) and len(q.strip()) > 8 and q.strip().endswith('?')})
+
+        return {
+            "success": True,
+            "guest": guest_name,
+            "performance": performance,
+            "all_questions": all_questions
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Guest performance analysis failed: {e}")
-
-from utils.podcast_questions import fetch_guest_questions
-
-@app.post("/guest-questions")
-def suggest_guest_questions(request: GuestRequest):
-    all_questions = fetch_guest_questions(request.guest_name)
-   
-    if not all_questions:
-        raise HTTPException(status_code=404, detail="No questions could be generated.")
-
-    return all_questions
 
