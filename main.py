@@ -1416,6 +1416,7 @@ def get_podcast_results(payload: dict):
         sentiment_scores = analyze_sentiment_for_episodes(detailed_episodes)
 
         top_guests = []
+        top_guests_info = []
         for ep in detailed_episodes:
             try:
                 if ep.get("rank", 100) <= 10:
@@ -1423,10 +1424,17 @@ def get_podcast_results(payload: dict):
                     if guest:
                         ep["guest"] = guest
                         top_guests.append(guest)
+                        top_guests_info.append({
+                            "guest_name": guest,
+                            "videoId": ep.get("videoId"),
+                            "title": ep.get("title"),
+                            "caption": ep.get("caption")
+                        })
             except Exception:
                 continue
-            
-        suggested_guests = suggest_guests_by_niche(top_guests) if top_guests else []
+
+        # Pass the list of dicts to suggest_guests_by_niche
+        suggested_guests = suggest_guests_by_niche(top_guests_info) if top_guests_info else []
 
         return {
             "success": True,

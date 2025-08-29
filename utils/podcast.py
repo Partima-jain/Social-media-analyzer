@@ -367,17 +367,27 @@ def extract_guest_name_from_video(video):
 
 
 
-def get_guest_niche(guest_name):
+def get_guest_niche(guest_name, title=None, caption=None, description=None):
     """
-    Use OpenAI to infer the niche of a guest based on their public presence.
+    Use OpenAI to infer the niche of a guest based on their public presence and video context.
     """
     prompt = f"""
     You are an expert in social media and influencer analytics.
-    Given the name of a podcast guest, determine their primary niche or area of expertise (e.g., Technology, Finance, Health, Comedy, Sports, etc.).
+    Given the name of a podcast guest and their video context, determine their primary niche or area of expertise (e.g., Technology, Finance, Health, Comedy, Sports, etc.).
     Reply with only the niche as a single word or short phrase, no extra words.
 
     Guest: {guest_name}
     """
+    # Add more context if available
+    if title or caption or description:
+        prompt += "\n\nContext:"
+        if title:
+            prompt += f"\nTitle: {title}"
+        if caption:
+            prompt += f"\nCaption: {caption}"
+        if description:
+            prompt += f"\nDescription: {description}"
+
     try:
         response = client.chat.completions.create(
             model="gpt-4o-mini",
@@ -389,15 +399,31 @@ def get_guest_niche(guest_name):
     except Exception:
         return "Unknown"
 
-def suggest_guests_for_niche(niche, exclude_guests=None, max_results=3):
+def suggest_guests_for_niche(niche, exclude_guests=None, max_results=3, context_examples=None):
     """
-    Use OpenAI to suggest other potential podcast guests in the same niche.
+    Use OpenAI to suggest other potential podcast guests in the same niche, using context from top guests.
     """
     exclude_guests = exclude_guests or []
+    context_str = ""
+    if context_examples:
+        context_lines = []
+        for ex in context_examples:
+            # Add more context fields if available
+            line = f"- Guest: {ex.get('guest_name','')}"
+            if ex.get('title'):
+                line += f", Title: {ex.get('title')}"
+            if ex.get('caption'):
+                line += f", Caption: {ex.get('caption')}"
+            if ex.get('description'):
+                line += f", Description: {ex.get('description')}"
+            context_lines.append(line)
+        context_str = "\nHere are some example guests and their video context in this niche:\n" + "\n".join(context_lines)
+
     prompt = f"""
     You are a podcast guest recommender.
     Suggest {max_results} well-known or emerging personalities who would be great podcast guests in the '{niche}' niche.
     Do not include these names: {', '.join(exclude_guests)}.
+    {context_str}
     Reply with a comma-separated list of names, no extra words.
     """
     try:
@@ -411,18 +437,27 @@ def suggest_guests_for_niche(niche, exclude_guests=None, max_results=3):
     except Exception:
         return []
 
-def suggest_guests_by_niche(top_guests):
+def suggest_guests_by_niche(top_guests_info):
+    """
+    top_guests_info: list of dicts with guest_name, videoId, title, caption, description (optional)
+    """
     guest_niche_map = {}
-    for guest in top_guests:
-        niche = get_guest_niche(guest)
-        guest_niche_map[guest] = niche
+    for guest_info in top_guests_info:
+        guest_name = guest_info.get("guest_name")
+        title = guest_info.get("title")
+        caption = guest_info.get("caption")
+        description = guest_info.get("description")
+        niche = get_guest_niche(guest_name, title=title, caption=caption, description=description)
+        guest_niche_map[guest_name] = niche
 
     unique_niches = set(n for n in guest_niche_map.values() if n and n != "Unknown")
 
     suggestions = []
     for niche in unique_niches:
         exclude = [g for g, n in guest_niche_map.items() if n == niche]
-        suggested_guests = suggest_guests_for_niche(niche, exclude_guests=exclude)
+        # Provide context examples for this niche
+        context_examples = [info for info in top_guests_info if guest_niche_map.get(info.get("guest_name")) == niche]
+        suggested_guests = suggest_guests_for_niche(niche, exclude_guests=exclude, context_examples=context_examples)
         suggestions.append({
             "niche": niche,
             "suggested_guests": suggested_guests
