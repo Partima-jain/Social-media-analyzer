@@ -365,3 +365,69 @@ def extract_guest_name_from_video(video):
     guest_name = re.sub(r"^(guest\s*[:-]?\s*)", "", guest_name, flags=re.IGNORECASE)
     return guest_name
 
+
+
+def get_guest_niche(guest_name):
+    """
+    Use OpenAI to infer the niche of a guest based on their public presence.
+    """
+    prompt = f"""
+    You are an expert in social media and influencer analytics.
+    Given the name of a podcast guest, determine their primary niche or area of expertise (e.g., Technology, Finance, Health, Comedy, Sports, etc.).
+    Reply with only the niche as a single word or short phrase, no extra words.
+
+    Guest: {guest_name}
+    """
+    try:
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0
+        )
+        niche = response.choices[0].message.content.strip()
+        return niche
+    except Exception:
+        return "Unknown"
+
+def suggest_guests_for_niche(niche, exclude_guests=None, max_results=3):
+    """
+    Use OpenAI to suggest other potential podcast guests in the same niche.
+    """
+    exclude_guests = exclude_guests or []
+    prompt = f"""
+    You are a podcast guest recommender.
+    Suggest {max_results} well-known or emerging personalities who would be great podcast guests in the '{niche}' niche.
+    Do not include these names: {', '.join(exclude_guests)}.
+    Reply with a comma-separated list of names, no extra words.
+    """
+    try:
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.2
+        )
+        names = [n.strip() for n in response.choices[0].message.content.split(",") if n.strip()]
+        return names
+    except Exception:
+        return []
+
+def suggest_guests_by_niche(top_guests):
+    # For each guest, get their niche
+    guest_niche_map = {}
+    for guest in top_guests:
+        niche = get_guest_niche(guest)
+        guest_niche_map[guest] = niche
+
+    # Build a set of unique niches
+    unique_niches = set(n for n in guest_niche_map.values() if n and n != "Unknown")
+
+    # For each niche, suggest other guests (excluding already present guests)
+    suggestions = []
+    for niche in unique_niches:
+        exclude = [g for g, n in guest_niche_map.items() if n == niche]
+        suggested_guests = suggest_guests_for_niche(niche, exclude_guests=exclude)
+        suggestions.append({
+            "niche": niche,
+            "suggested_guests": suggested_guests
+        })
+    return suggestions

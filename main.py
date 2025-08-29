@@ -44,7 +44,8 @@ from utils.podcast import (
     analyze_guest_performance,
     analyze_sentiment_for_episodes,
     extract_guest_name_from_video,
-    add_rank_and_virality_to_episodes  # <-- import here
+    add_rank_and_virality_to_episodes,
+    suggest_guests_by_niche
 )
 import xml.etree.ElementTree as ET
 import json
@@ -1414,21 +1415,28 @@ def get_podcast_results(payload: dict):
 
         sentiment_scores = analyze_sentiment_for_episodes(detailed_episodes)
 
+        # --- New logic for top guests and dynamic suggestions ---
+        top_guests = []
         for ep in detailed_episodes:
             try:
-                if ep["rank"] < 6:
+                if ep.get("rank", 100) <= 10:  # rank 1-10
                     guest = extract_guest_name_from_video(ep)
                     if guest:
                         ep["guest"] = guest
+                        top_guests.append(guest)
             except Exception:
                 continue
+            
+        suggested_guests = suggest_guests_by_niche(top_guests) if top_guests else []
 
         return {
             "success": True,
             "data": {
                 "podcast_playlists": podcast_playlists,
                 "episodes": detailed_episodes,
-                "sentiment_scores": sentiment_scores
+                "sentiment_scores": sentiment_scores,
+                "top_guests": top_guests,
+                "suggested_guests": suggested_guests
             }
         }
     except Exception as e:
@@ -1449,20 +1457,14 @@ def guest_performance(payload: dict):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Guest performance analysis failed: {e}")
 
-# @app.post("/guest-questions")
-# def suggest_guest_questions(request: GuestRequest):
-#     guest_data = fetch_guest_data(request.guest_name)
-#     all_posts = guest_data["social_media_posts"] + guest_data["previous_interviews"]
-#     discussed_topics = extract_topics(all_posts)
-#     gap_topics = list(set(guest_data["recent_projects"] + guest_data["key_achievements"]) - set(discussed_topics))
+from utils.podcast_questions import fetch_guest_questions
 
-#     categories = ["Icebreaker", "Career", "Industry Insights", "Fun"]
-#     all_questions = []
-#     for category in categories:
-#         all_questions.extend(generate_questions(guest_data, category, gap_topics))
+@app.post("/guest-questions")
+def suggest_guest_questions(request: GuestRequest):
+    all_questions = fetch_guest_questions(request.guest_name)
+   
+    if not all_questions:
+        raise HTTPException(status_code=404, detail="No questions could be generated.")
 
-#     if not all_questions:
-#         raise HTTPException(status_code=404, detail="No questions could be generated.")
-
-#     return all_questions
+    return all_questions
 
