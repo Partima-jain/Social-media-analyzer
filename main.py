@@ -1413,7 +1413,7 @@ def get_podcast_results(payload: dict):
 
         detailed_episodes = add_rank_and_virality_to_episodes(detailed_episodes)
 
-        sentiment_scores = analyze_sentiment_for_episodes(detailed_episodes)
+        sentiment_scores, previous_sentiment_scores = analyze_sentiment_for_episodes(detailed_episodes)
 
         top_guests = []
         top_guests_info = []
@@ -1433,7 +1433,6 @@ def get_podcast_results(payload: dict):
             except Exception:
                 continue
 
-        # Pass the list of dicts to suggest_guests_by_niche
         suggested_guests = suggest_guests_by_niche(top_guests_info) if top_guests_info else []
 
         return {
@@ -1442,6 +1441,7 @@ def get_podcast_results(payload: dict):
                 "podcast_playlists": podcast_playlists,
                 "episodes": detailed_episodes,
                 "sentiment_scores": sentiment_scores,
+                "previous_sentiment_scores": previous_sentiment_scores,
                 "top_guests": top_guests,
                 "suggested_guests": suggested_guests
             }
