@@ -80,9 +80,9 @@ class ModifyContent(BaseModel):
     tone:str
     
 class ContentVirality(BaseModel):
-    username: str
+    username: Optional[str] = None
     content: str
-    channel_id: str
+    channel_id: Optional[str] = None
     followers: str
     category: str
     hashtags: Optional[List[str]] = None
@@ -133,8 +133,9 @@ class VideoViralityRequest(BaseModel):
         )
      
 class ImageAnalysisRequest(BaseModel):
+    username: Optional[str] = None
     content: str
-    channel_id: str = ""
+    channel_id: Optional[str] = None
     followers: str = ""
     category: str = ""
     hashtags: Optional[str] = None
@@ -144,8 +145,9 @@ class ImageAnalysisRequest(BaseModel):
     @classmethod
     def as_form(
         cls,
+        username: Optional[str] = Form(None),
         content: str = Form(...),
-        channel_id: str = Form(""),
+        channel_id: Optional[str] = Form(None),
         followers: str = Form(""),
         category: str = Form(""),
         hashtags: Optional[str] = Form(None),
@@ -160,6 +162,7 @@ class ImageAnalysisRequest(BaseModel):
                 tags = hashtags.split(",")
 
         return cls(
+            username=username,
             content=content,
             channel_id=channel_id,
             followers=followers,

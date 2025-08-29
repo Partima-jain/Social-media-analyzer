@@ -54,52 +54,6 @@ def get_instagram_trends(username, max_results=10):
     random.shuffle(trending_tags)
     return captions[:max_results], trending_tags[:max_results]
 
-def get_instagram_virality_score(content, username, trending_titles=None):
-    base_score = 50.0
-
-    try:
-        user = InstagramDatabase.get_instagram_credentials_by_username(username)
-        avg_likes = avg_comments = followers = 0
-        if user:
-            user_id = user.get("user_id")
-            profile_and_media = InstagramDatabase.get_instagram_profile_and_media(user_id)
-            profile_data = profile_and_media.get("profile_data", {}) if profile_and_media else {}
-            followers = profile_data.get("followers_count", 0)
-            media_data = profile_and_media.get("media_data", []) if profile_and_media else []
-            if media_data:
-                likes = [post.get("like_count", 0) for post in media_data if post.get("like_count") is not None]
-                comments = [post.get("comments_count", 0) for post in media_data if post.get("comments_count") is not None]
-                avg_likes = sum(likes) / len(likes) if likes else 0
-                avg_comments = sum(comments) / len(comments) if comments else 0
-
-        engagement_rate = ((avg_likes + avg_comments) / followers) if followers > 0 else 0
-        if engagement_rate > 0.05:
-            base_score += 10
-        elif engagement_rate > 0.02:
-            base_score += 5
-        elif engagement_rate < 0.01:
-            base_score -= 5
-    except Exception:
-        pass
-
-    if trending_titles:
-        matches = sum(1 for t in trending_titles if t.lower() in content.lower())
-        base_score += matches * 5
-
-    if len(content) > 100:
-        base_score += 10
-    elif len(content) < 40:
-        base_score -= 5
-
-    hashtag_count = content.count("#")
-    if hashtag_count >= 5:
-        base_score += 5
-    elif hashtag_count == 0:
-        base_score -= 5
-
-    score = min(100.0, max(10.0, base_score + random.uniform(-3, 3)))
-    historical_match_score = min(100.0, max(10.0, base_score + random.uniform(-8, 8)))
-    return {"virality_score": round(score, 2), "historical_match_score": round(historical_match_score, 2)}
 
 def get_instagram_hashtag_recommendations(username, trending_titles, trending_tags):
 
@@ -117,9 +71,12 @@ def get_instagram_hashtag_recommendations(username, trending_titles, trending_ta
     except Exception:
         pass
 
-    all_tags = list(hashtags_from_captions) + [tag for tag in trending_tags if tag not in hashtags_from_captions]
+    trending_tags_set = set(tag.lower() for tag in trending_tags if tag)
+    hashtags_from_captions = set(tag.lower() for tag in hashtags_from_captions if tag)
+
+    all_tags = list(trending_tags_set | hashtags_from_captions)
     random.shuffle(all_tags)
-    return {"hashtags": all_tags[:10]}
+    return {"hashtags": all_tags[:20]}
 
 def get_instagram_virality_suggestions(content):
     prompt = f"""
