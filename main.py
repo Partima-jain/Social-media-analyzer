@@ -1415,11 +1415,10 @@ def get_podcast_results(payload: dict):
 
         sentiment_scores = analyze_sentiment_for_episodes(detailed_episodes)
 
-        # --- New logic for top guests and dynamic suggestions ---
         top_guests = []
         for ep in detailed_episodes:
             try:
-                if ep.get("rank", 100) <= 10:  # rank 1-10
+                if ep.get("rank", 100) <= 10:
                     guest = extract_guest_name_from_video(ep)
                     if guest:
                         ep["guest"] = guest

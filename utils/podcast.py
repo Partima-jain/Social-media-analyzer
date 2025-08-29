@@ -412,16 +412,13 @@ def suggest_guests_for_niche(niche, exclude_guests=None, max_results=3):
         return []
 
 def suggest_guests_by_niche(top_guests):
-    # For each guest, get their niche
     guest_niche_map = {}
     for guest in top_guests:
         niche = get_guest_niche(guest)
         guest_niche_map[guest] = niche
 
-    # Build a set of unique niches
     unique_niches = set(n for n in guest_niche_map.values() if n and n != "Unknown")
 
-    # For each niche, suggest other guests (excluding already present guests)
     suggestions = []
     for niche in unique_niches:
         exclude = [g for g, n in guest_niche_map.items() if n == niche]
