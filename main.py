@@ -1,4 +1,4 @@
-from typing import Optional, Dict, Any
+from typing import Optional
 from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response,File, Form
 from fastapi.responses import PlainTextResponse,RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -34,21 +34,10 @@ from utils.youtube_videos import get_paginated_videos
 import logging
 import time
 import os
-from utils.podcast import (
-    calculate_guest_performance,
-    list_podcast_playlists,
-    list_episode_video_ids,
-    get_video_details,
-    search_guest_episodes,
-    fetch_video_stats,
-    analyze_guest_performance,
-    analyze_sentiment_for_episodes,
-    extract_guest_name_from_video,
-    add_rank_and_virality_to_episodes,
-    suggest_guests_by_niche
-)
+from utils.podcast import calculate_guest_performance,list_podcast_playlists,list_episode_video_ids,get_video_details,search_guest_episodes,fetch_video_stats,analyze_sentiment_for_episodes,extract_guest_name_from_video,add_rank_and_virality_to_episodes,suggest_guests_by_niche
+from utils.instagram_virality import get_instagram_trends,get_instagram_hashtag_recommendations,get_instagram_virality_suggestions,suggest_instagram_content
+from utils.podcast_questions import fetch_guest_questions
 import xml.etree.ElementTree as ET
-import json
 import re
 
 
@@ -563,28 +552,95 @@ async def analyze_brand(data: BrandScoreRequest):
         
         instagram_username = data.instagram_username
         youtube_channel_id = data.youtube_channel_id
-        
-        insta_data = fetch_instagram_metrics(instagram_username) if instagram_username else create_default_metrics("instagram")
-        yt_data = get_youtube_metrics(youtube_channel_id) if youtube_channel_id else create_default_metrics("youtube")
+        days = data.days if hasattr(data, "days") and data.days else 30
 
-        if not insta_data and not yt_data:
-            raise HTTPException(status_code=404, detail="No data found for the provided Instagram username or YouTube channel ID")
-        
+        has_instagram = bool(instagram_username and instagram_username.strip())
+        has_youtube = bool(youtube_channel_id and youtube_channel_id.strip())
+
+        def filter_by_days(items, date_key, days):
+            from datetime import datetime, timedelta, timezone
+            now = datetime.now(timezone.utc)
+            cutoff = now - timedelta(days=days)
+            filtered = []
+            for item in items or []:
+                dt = item.get(date_key)
+                if not dt:
+                    continue
+                try:
+                    if dt.endswith("Z"):
+                        pub_date = datetime.fromisoformat(dt.replace("Z", "+00:00"))
+                    elif "+" in dt:
+                        pub_date = datetime.fromisoformat(dt)
+                    else:
+                        pub_date = datetime.strptime(dt, "%Y-%m-%dT%H:%M:%S")
+                    if pub_date.tzinfo is None:
+                        pub_date = pub_date.replace(tzinfo=timezone.utc)
+                    else:
+                        pub_date = pub_date.astimezone(timezone.utc)
+                except Exception:
+                    continue
+                if pub_date >= cutoff:
+                    filtered.append(item)
+            return filtered
+
+        insta_data = create_default_metrics("instagram")
+        yt_data = create_default_metrics("youtube")
+
+        if has_instagram and instagram_username != "":
+            fetched_insta = fetch_instagram_metrics(instagram_username)
+            if fetched_insta:
+                insta_data.update(fetched_insta)
+            posts_data = insta_data.get("posts_data") if isinstance(insta_data.get("posts_data"), list) else []
+            insta_data["posts_data"] = filter_by_days(posts_data, "timestamp", days)
+            insta_data["posts"] = len(insta_data["posts_data"])
+        if has_youtube and youtube_channel_id != "":
+            fetched_yt = get_youtube_metrics(youtube_channel_id)
+            if fetched_yt:
+                yt_data.update(fetched_yt)
+            video_details = yt_data.get("video_details") if isinstance(yt_data.get("video_details"), list) else []
+            yt_data["video_details"] = filter_by_days(video_details, "published_at", days)
+            yt_data["videos"] = len(yt_data["video_details"])
+
         total_followers = 0
-        if insta_data:
+        if has_instagram and instagram_username != "":
             total_followers += insta_data.get("followers", 0)
-        if yt_data:
+        if has_youtube and youtube_channel_id != "":
             total_followers += yt_data.get("subscribers", 0)
-        
         tier = get_influencer_tier(total_followers)
-        
-        engagement_rate = get_engagement_rate(insta_data, yt_data, tier)
-        posting_consistency = get_posting_consistency(insta_data, yt_data, tier)
-        follower_growth = get_follower_growth(insta_data, yt_data, tier, username=instagram_username, channel_id=youtube_channel_id)
-        platform_diversity = get_platform_diversity(insta_data, yt_data)
-        content_velocity = get_content_velocity(insta_data, yt_data, tier)
-        weekly_progress = get_weekly_progress(insta_data, yt_data, username=instagram_username, channel_id=youtube_channel_id)
-        
+
+        engagement_rate = get_engagement_rate(
+            insta_data if has_instagram and instagram_username != "" else None,
+            yt_data if has_youtube and youtube_channel_id != "" else None,
+            tier
+        )
+        posting_consistency = get_posting_consistency(
+            insta_data if has_instagram and instagram_username != "" else None,
+            yt_data if has_youtube and youtube_channel_id != "" else None,
+            tier
+        )
+        follower_growth = get_follower_growth(
+            insta_data if has_instagram and instagram_username != "" else None,
+            yt_data if has_youtube and youtube_channel_id != "" else None,
+            tier,
+            username=instagram_username if has_instagram and instagram_username != "" else None,
+            channel_id=youtube_channel_id if has_youtube and youtube_channel_id != "" else None
+        )
+        platform_diversity = get_platform_diversity(
+            insta_data if has_instagram and instagram_username != "" else None,
+            yt_data if has_youtube and youtube_channel_id != "" else None
+        )
+        content_velocity = get_content_velocity(
+            insta_data if has_instagram and instagram_username != "" else None,
+            yt_data if has_youtube and youtube_channel_id != "" else None,
+            tier
+        )
+        weekly_progress = get_weekly_progress(
+            insta_data if has_instagram and instagram_username != "" else None,
+            yt_data if has_youtube and youtube_channel_id != "" else None,
+            username=instagram_username if has_instagram and instagram_username != "" else None,
+            channel_id=youtube_channel_id if has_youtube and youtube_channel_id != "" else None
+        )
+
         score_input = {
             "engagement_rate": round(engagement_rate, 2),
             "posting_consistency": round(posting_consistency, 2),
@@ -594,26 +650,32 @@ async def analyze_brand(data: BrandScoreRequest):
             "weekly_progress": round(weekly_progress, 2),
             "tier": tier
         }
-        
-        final_score = calculate_brand_score(score_input, tier)
-        
-        previous_score = get_brand_score(channel_id = youtube_channel_id)
-        print(previous_score)
+
+        # Defensive: Only call get_brand_score if has_youtube and channel_id is not empty
+        previous_score = []
+        if has_youtube:
+            try:
+                previous_score = get_brand_score(channel_id=youtube_channel_id)
+            except Exception:
+                previous_score = []
         previous_engagement = Decimal(previous_score[0]["engagement_rate"]) if previous_score else 0
-        
-        
-        score_input["brand_score"] = final_score
-        upsert_brand_score(channel_id=youtube_channel_id, score_data=score_input)
+
+        score_input["brand_score"] = calculate_brand_score(score_input, tier)
+        upsert_brand_score(channel_id=youtube_channel_id if has_youtube else "none", score_data=score_input)
         score_input["previous_engagement"] = round(previous_engagement, 2)
+
         return {
             "details": score_input,
-            "score": final_score,
+            "score": score_input["brand_score"],
             "tier": tier,
             "instagram_metrics": insta_data,
             "youtube_metrics": yt_data
         }
-        
+
     except Exception as e:
+        # Add more context to the error for debugging
+        import traceback
+        log.error(f"Brand-score error: {e}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/youtube-data")
@@ -981,50 +1043,76 @@ def virality_predictor(request: ContentVirality):
     try:
         content = request.content
         channel_id = request.channel_id
+        instagram_username = request.username
         followers = request.followers
         category_name = request.category
-        hashtags= request.hashtags or []
+        hashtags = request.hashtags or []
         region_code = request.region_code or "IN"
         max_results = request.max_results or 2
-        
-        if not content or not channel_id or not followers:
-            raise HTTPException(status_code=400, detail="Content, channel_id, and followers are required fields")
 
-        trending_titles, trending_tags = get_youtube_trends(region_code=region_code, category_name=category_name, max_results=max_results)
+        if not content or not followers:
+            raise HTTPException(status_code=400, detail="Content and followers are required fields")
 
-        if hashtags:
-            trending_tags.extend([f"#{tag.lstrip('#')}" for tag in hashtags])
+        if channel_id and channel_id.strip():
+            trending_titles, trending_tags = get_youtube_trends(region_code=region_code, category_name=category_name, max_results=max_results)
+            if hashtags:
+                trending_tags.extend([f"#{tag.lstrip('#')}" for tag in hashtags])
+            trending_tags = list(dict.fromkeys(trending_tags))
+            trending_context = ", ".join(trending_titles)
+            suggestions = suggest_content(followers, category_name, trending_context)
+            get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
+            hashtags_final = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
+            combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags_final)
+            scores = get_virality_score(combined_text, channel_id, trending_titles[:20])
+            virality = scores["virality_score"]
+            historical_match = scores["historical_match_score"]
+            virality_summary = get_virality_suggestions(content)
+            vocabulary_summary = virality_summary.get("score")
+            virality_suggestions = virality_summary.get("suggestions", [])
+            vocabulary_score = virality_summary.get("vocabulary_score", vocabulary_summary)
+            return {
+                "success": True,
+                "platform": "youtube",
+                "content": suggestions,
+                "hashtags": hashtags_final,
+                "virality_score": virality,
+                "historical_match_score": historical_match,
+                "vocabulary_summary": vocabulary_summary,
+                "vocabulary_score": vocabulary_score,
+                "Suggestions": virality_suggestions
+            }
+        elif instagram_username and instagram_username.strip():
+            trending_titles, trending_tags = get_instagram_trends(instagram_username, max_results=max_results)
+            if hashtags:
+                trending_tags.extend([f"#{tag.lstrip('#')}" for tag in hashtags])
+            trending_tags = list(dict.fromkeys(trending_tags))
+            trending_context = ", ".join(trending_titles) + f" | {', '.join(content)}"
+            suggestions = suggest_instagram_content(followers, trending_context)
+            get_hashtags = get_instagram_hashtag_recommendations(instagram_username, trending_titles, trending_tags)
+            hashtags_final = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
+            combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags_final)
+            scores = get_virality_score(combined_text, instagram_username, trending_titles[:20])
+            virality = scores["virality_score"]
+            historical_match = scores["historical_match_score"]
+            virality_summary = get_instagram_virality_suggestions(content)
+            vocabulary_summary = virality_summary.get("score")
+            virality_suggestions = virality_summary.get("suggestions", [])
+            vocabulary_score = virality_summary.get("vocabulary_score", vocabulary_summary)
+            return {
+                "success": True,
+                "platform": "instagram",
+                "content": suggestions,
+                "hashtags": hashtags_final,
+                "virality_score": virality,
+                "historical_match_score": historical_match,
+                "vocabulary_summary": vocabulary_summary,
+                "vocabulary_score": vocabulary_score,
+                "Suggestions": virality_suggestions,
+                "trending_tags": trending_tags
+            }
+        else:
+            raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or instagram_username (Instagram) must be provided.")
 
-        trending_tags = list(dict.fromkeys(trending_tags))
-
-        trending_context = ", ".join(trending_titles) 
-        suggestions = suggest_content(followers, category_name, trending_context)
-
-        get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
-        hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
-
-        combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags)
-
-        scores = get_virality_score(combined_text, channel_id, trending_titles[:20])
-
-        virality = scores["virality_score"]
-        historical_match = scores["historical_match_score"]
-        
-        virality_summary = get_virality_suggestions(content)
-        vocabulary_summary = virality_summary.get("score")
-        virality_suggestions = virality_summary.get("suggestions", [])
-        vocabulary_score = virality_summary.get("vocabulary_score", vocabulary_summary)  # fallback to score if vocabulary_score missing
-        
-        return {
-            "success": True,
-            "content": suggestions,
-            "hashtags": hashtags,
-            "virality_score": virality,
-            "historical_match_score": historical_match,
-            "vocabulary_summary": vocabulary_summary,
-            "vocabulary_score": vocabulary_score,
-            "Suggestions": virality_suggestions
-        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
 
@@ -1036,63 +1124,104 @@ async def image_analysis(
     try:
         content = request.content
         channel_id = request.channel_id
+        username = request.username
         followers = request.followers
         category_name = request.category
-        hashtags= request.hashtags or []
+        hashtags = request.hashtags or []
         region_code = request.region_code or "IN"
         max_results = request.max_results or 2
         image_bytes = await image.read()
-        if not content or not channel_id or not followers:
-            raise HTTPException(status_code=400, detail="Content, channel_id, and followers are required fields")
-        trending_titles, trending_tags = [], []
-        if category_name:
-            trending_titles, trending_tags = get_youtube_trends(
-                region_code=region_code,
-                category_name=category_name,
-                max_results=max_results
-            )
 
-        user_tags = []
-        if hashtags:
-            user_tags = [t.lstrip("#").strip().lower() for t in re.split(r"[,\s]+", hashtags) if t and t.strip()]
-            if user_tags:
-                trending_tags.extend([f"#{t}" for t in user_tags])
+        if not content or not followers:
+            raise HTTPException(status_code=400, detail="Content and followers are required fields")
 
-        trending_tags = list(dict.fromkeys(trending_tags))
+        if channel_id and channel_id.strip() and channel_id != "":
+            trending_titles, trending_tags = [], []
+            if category_name:
+                trending_titles, trending_tags = get_youtube_trends(
+                    region_code=region_code,
+                    category_name=category_name,
+                    max_results=max_results
+                )
 
-        trending_context = ", ".join(trending_titles)
-        suggestions = suggest_content(followers, category_name, trending_context)
+            user_tags = []
+            if hashtags:
+                user_tags = [t.lstrip("#").strip().lower() for t in re.split(r"[,\s]+", hashtags) if t and t.strip()]
+                if user_tags:
+                    trending_tags.extend([f"#{t}" for t in user_tags])
 
-        get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
-        recommended_hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
+            trending_tags = list(dict.fromkeys(trending_tags))
+            trending_context = ", ".join(trending_titles)
+            suggestions = suggest_content(followers, category_name, trending_context)
+            get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
+            recommended_hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
+            all_tags = sorted(list(set((user_tags or []) + recommended_hashtags)))
+            combined_text = content + (" " + " ".join(f"#{t}" for t in all_tags) if all_tags else "")
+            scores = get_virality_score(combined_text, channel_id, trending_titles[:20] if trending_titles else None)
+            virality = scores["virality_score"]
+            historical_match = scores["historical_match_score"]
+            image_score = analyze_image_virality(image_bytes=image_bytes)
+            img_score = image_score["score"]
+            virality_score = (virality + img_score) / 2 if virality and img_score else max(virality, img_score)
+            virality_summary = get_image_based_analysis(content, image_score)
+            vocabulary_summary = virality_summary["vocabulary_appeal"]
+            vocabulary_score = virality_summary["vocabulary_score"]
+            virality_suggestions = virality_summary["suggestions"]
 
-        all_tags = sorted(list(set((user_tags or []) + recommended_hashtags)))
-        combined_text = content + (" " + " ".join(f"#{t}" for t in all_tags) if all_tags else "")
+            return {
+                "success": True,
+                "platform": "youtube",
+                "content": suggestions,
+                "hashtags": recommended_hashtags,
+                "virality_score": virality_score,
+                "historical_match_score": historical_match,
+                "vocabulary_summary": vocabulary_summary,
+                "vocabulary_score": vocabulary_score,
+                "Suggestions": virality_suggestions,
+                "image_metrics": image_score
+            }
 
-        scores = get_virality_score(combined_text, channel_id, trending_titles[:20] if trending_titles else None)
-        virality = scores["virality_score"]
-        historical_match = scores["historical_match_score"]
+        elif username and username.strip():
+            trending_titles, trending_tags = get_instagram_trends(username, max_results=max_results)
+            user_tags = []
+            if hashtags:
+                user_tags = [t.lstrip("#").strip().lower() for t in re.split(r"[,\s]+", hashtags) if t and t.strip()]
+                if user_tags:
+                    trending_tags.extend([f"#{t}" for t in user_tags])
+            trending_tags = list(dict.fromkeys(trending_tags))
+            trending_context = ", ".join(trending_titles)
+            suggestions = suggest_instagram_content(followers, trending_context)
+            get_hashtags = get_instagram_hashtag_recommendations(username, trending_titles, trending_tags)
+            recommended_hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
+            
+            all_tags = sorted(list(set((user_tags or []) + recommended_hashtags)))
+            combined_text = content + (" " + " ".join(f"#{t}" for t in all_tags) if all_tags else "")
+            scores = get_virality_score(combined_text, instagram_username, trending_titles[:20] if trending_titles else None)
+            virality = scores["virality_score"]
+            historical_match = scores["historical_match_score"]
+            image_score = analyze_image_virality(image_bytes=image_bytes)
+            img_score = image_score["score"]
+            virality_score = (virality + img_score) / 2 if virality and img_score else max(virality, img_score)
+            virality_summary = get_image_based_analysis(content, image_score)
+            vocabulary_summary = virality_summary["vocabulary_appeal"]
+            vocabulary_score = virality_summary["vocabulary_score"]
+            virality_suggestions = virality_summary["suggestions"]
+            return {
+                "success": True,
+                "platform": "instagram",
+                "content": suggestions,
+                "hashtags": recommended_hashtags,
+                "virality_score": virality,
+                "historical_match_score": historical_match,
+                "vocabulary_summary": vocabulary_summary,
+                "vocabulary_score": vocabulary_score,
+                "Suggestions": virality_suggestions,
+                "image_metrics": image_score
+            }
 
-        image_score = analyze_image_virality(image_bytes=image_bytes)
-        img_score = image_score["score"]
-        
-        virality_score = (virality + img_score) / 2 if virality and img_score else max(virality, img_score)
-        virality_summary = get_image_based_analysis(content, image_score)
-        
-        vocabulary_summary = virality_summary["vocabulary_appeal"]
-        vocabulary_score = virality_summary["vocabulary_score"]
-        virality_suggestions = virality_summary["suggestions"]
+        else:
+            raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or instagram_username (Instagram) must be provided.")
 
-        return {
-            "success": True,
-            "content": suggestions,
-            "hashtags": recommended_hashtags,
-            "virality_score": virality_score,
-            "historical_match_score": historical_match,
-            "vocabulary_summary": vocabulary_summary,
-            "vocabulary_score": vocabulary_score,
-            "Suggestions": virality_suggestions
-        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
 
@@ -1255,33 +1384,16 @@ async def video_virality_analysis(
     try:
         content = req.content
         channel_id = req.channel_id
+        username = req.username
         followers = req.followers or ""
         category_name = req.category
         region_code = req.region_code or "IN"
         max_results = req.max_results or 20
         hashtags_str = req.hashtags or ""
-        script= req.script or ""
-        
-        if not content or not channel_id or not followers:
-            raise HTTPException(status_code=400, detail="Content, channel_id, and followers are required fields")
-            
-        if not category_name:
-            raise HTTPException(status_code=400, detail=f"Invalid category: {category_name}")
+        script = req.script or ""
 
-        trending_titles, trending_tags = get_youtube_trends(region_code=region_code, category_name=category_name, max_results=max_results)
-
-        if hashtags_str:
-            trending_tags.extend([f"#{tag.lstrip('#')}" for tag in hashtags_str])
-        
-
-        trending_tags = list(dict.fromkeys(trending_tags))
-
-        trending_context = ", ".join(trending_titles) 
-        suggestions = suggest_content(followers, category_name, trending_context)
-
-        get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
-        hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
-
+        if not content or not followers:
+            raise HTTPException(status_code=400, detail="Content and followers are required fields")
 
         suffix = os.path.splitext(video.filename or "")[-1] or ".mp4"
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
@@ -1289,32 +1401,94 @@ async def video_virality_analysis(
             tmp.write(content_bytes)
             tmp_path = tmp.name
 
-        video_result = analyze_video(tmp_path, script)
-        video_score = float(video_result.get("virality_score", 0.0))
+        # --- PATCH: Ensure hashtags_str is a string for re.split ---
+        if isinstance(hashtags_str, list):
+            hashtags_str = ",".join([str(h) for h in hashtags_str if h])
+        # ----------------------------------------------------------
 
-        vocab = get_vocab_suggestion(content, video_result,script)
+        if channel_id and channel_id.strip():
+            if not category_name:
+                raise HTTPException(status_code=400, detail=f"Invalid category: {category_name}")
 
-        combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags_str)
-        text_scores = get_virality_score(combined_text, channel_id, trending_titles[:20])
-        content_virality = float(text_scores.get("virality_score", 0.0))
-        historical_match_score = float(text_scores.get("historical_match_score", 0.0))
-        
+            trending_titles, trending_tags = get_youtube_trends(region_code=region_code, category_name=category_name, max_results=max_results)
+            if hashtags_str:
+                trending_tags.extend([f"#{tag.lstrip('#')}" for tag in hashtags_str.split(",") if tag.strip()])
+            trending_tags = list(dict.fromkeys(trending_tags))
+            trending_context = ", ".join(trending_titles)
+            suggestions = suggest_content(followers, category_name, trending_context)
+            get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
+            hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
 
-        final_virality = round(0.7 * video_score + 0.3 * content_virality, 2)
+            video_result = analyze_video(tmp_path, script)
+            video_score = float(video_result.get("virality_score", 0.0))
+            vocab = get_vocab_suggestion(content, video_result, script)
+            combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags)
+            text_scores = get_virality_score(combined_text, channel_id, trending_titles[:20])
+            content_virality = float(text_scores.get("virality_score", 0.0))
+            historical_match_score = float(text_scores.get("historical_match_score", 0.0))
+            final_virality = round(0.7 * video_score + 0.3 * content_virality, 2)
 
-        return {
-            "success": True,
-            "video_score": video_score,
-            "content_score":content_virality,
-            "historical_match_score": historical_match_score,
-            "virality_score": final_virality,
-            "content": suggestions,
-            "hashtags": hashtags,
-            "vocabulary_summary": vocab.get("vocabulary_summary"),
-            "vocabulary_score": vocab.get("vocabulary_score"),
-            "Suggestions": vocab.get("Suggestions"),
-            "enhanced_script": vocab.get("enhanced_script")
-        }
+            return {
+                "success": True,
+                "platform": "youtube",
+                "video_score": video_score,
+                "content_score": content_virality,
+                "historical_match_score": historical_match_score,
+                "virality_score": final_virality,
+                "content": suggestions,
+                "hashtags": hashtags,
+                "vocabulary_summary": vocab.get("vocabulary_summary"),
+                "vocabulary_score": vocab.get("vocabulary_score"),
+                "Suggestions": vocab.get("Suggestions"),
+                "enhanced_script": vocab.get("enhanced_script")
+            }
+
+        elif username and username.strip():
+            from utils.instagram_virality import (
+                get_instagram_trends,
+                get_instagram_hashtag_recommendations,
+                suggest_instagram_content
+            )
+            trending_titles, trending_tags = get_instagram_trends(username, max_results=max_results)
+            user_tags = []
+            if hashtags_str:
+                user_tags = [t.lstrip("#").strip().lower() for t in re.split(r"[,\s]+", hashtags_str) if t and t.strip()]
+                if user_tags:
+                    trending_tags.extend([f"#{t}" for t in user_tags])
+            trending_tags = list(dict.fromkeys(trending_tags))
+            trending_context = ", ".join(trending_titles)
+            suggestions = suggest_instagram_content(followers, trending_context)
+            get_hashtags = get_instagram_hashtag_recommendations(username, trending_titles, trending_tags)
+            hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
+
+            video_result = analyze_video(tmp_path, script)
+            video_score = float(video_result.get("virality_score", 0.0))
+            vocab = get_vocab_suggestion(content, video_result, script)
+            combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags)
+            text_scores = get_virality_score(combined_text, channel_id, trending_titles[:20])
+            content_virality = float(text_scores.get("virality_score", 0.0))
+            historical_match_score = float(text_scores.get("historical_match_score", 0.0))
+            final_virality = round(0.7 * video_score + 0.3 * content_virality, 2)
+            
+
+            return {
+                "success": True,
+                "platform": "instagram",
+                "video_score": video_score,
+                "content_score": content_virality,
+                "historical_match_score": historical_match_score,
+                "virality_score": final_virality,
+                "content": suggestions,
+                "hashtags": hashtags,
+                "vocabulary_summary": vocab.get("vocabulary_summary"),
+                "vocabulary_score": vocab.get("vocabulary_score"),
+                "Suggestions": vocab.get("Suggestions"),
+                "enhanced_script": vocab.get("enhanced_script")
+            }
+
+        else:
+            raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or username (Instagram) must be provided.")
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1413,7 +1587,7 @@ def get_podcast_results(payload: dict):
 
         detailed_episodes = add_rank_and_virality_to_episodes(detailed_episodes)
 
-        sentiment_scores = analyze_sentiment_for_episodes(detailed_episodes)
+        sentiment_scores, previous_sentiment_scores = analyze_sentiment_for_episodes(detailed_episodes)
 
         top_guests = []
         top_guests_info = []
@@ -1433,7 +1607,6 @@ def get_podcast_results(payload: dict):
             except Exception:
                 continue
 
-        # Pass the list of dicts to suggest_guests_by_niche
         suggested_guests = suggest_guests_by_niche(top_guests_info) if top_guests_info else []
 
         return {
@@ -1442,6 +1615,7 @@ def get_podcast_results(payload: dict):
                 "podcast_playlists": podcast_playlists,
                 "episodes": detailed_episodes,
                 "sentiment_scores": sentiment_scores,
+                "previous_sentiment_scores": previous_sentiment_scores,
                 "top_guests": top_guests,
                 "suggested_guests": suggested_guests
             }
@@ -1449,6 +1623,8 @@ def get_podcast_results(payload: dict):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Podcast fetch failed: {e}")
     
+
+
 @app.post("/guest-performance")
 def guest_performance(payload: dict):
     try:
@@ -1460,18 +1636,26 @@ def guest_performance(payload: dict):
         stats = fetch_video_stats(video_ids)
         performance = calculate_guest_performance(stats, guest_name)
 
-        return {"success": True, "guest": guest_name, "performance": performance}
+        all_questions = []
+        if video_ids:
+            video_details = get_video_details(video_ids)
+            for vid in video_details:
+                description = vid.get("description", "")
+                questions = []
+                if description:
+                    questions += fetch_guest_questions(description)
+                
+                questions = [q.strip() for q in questions if isinstance(q, str) and len(q.strip()) > 8 and q.strip().endswith('?')]
+                all_questions.extend(questions)
+
+            all_questions = list({q for q in all_questions if q and isinstance(q, str) and len(q.strip()) > 8 and q.strip().endswith('?')})
+
+        return {
+            "success": True,
+            "guest": guest_name,
+            "performance": performance,
+            "all_questions": all_questions
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Guest performance analysis failed: {e}")
-
-from utils.podcast_questions import fetch_guest_questions
-
-@app.post("/guest-questions")
-def suggest_guest_questions(request: GuestRequest):
-    all_questions = fetch_guest_questions(request.guest_name)
-   
-    if not all_questions:
-        raise HTTPException(status_code=404, detail="No questions could be generated.")
-
-    return all_questions
 

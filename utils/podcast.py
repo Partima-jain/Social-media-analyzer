@@ -46,7 +46,6 @@ def preprocess_comment(text):
     return text
 
 def analyze_sentiment_for_episodes(episodes, max_comments=200):
-   
     try:
         from utils.comment_analysis import get_video_comments
         from nltk.sentiment.vader import SentimentIntensityAnalyzer
@@ -58,17 +57,18 @@ def analyze_sentiment_for_episodes(episodes, max_comments=200):
 
     from datetime import datetime, timedelta, timezone
 
-    total_comments = 0
-    pos_count, neu_count, neg_count = 0, 0, 0
+   
+    now = datetime.now(timezone.utc)
+    cutoff_date = now - timedelta(days=30)
+    prev_cutoff_date = now - timedelta(days=60)
 
-    cutoff_date = datetime.now(timezone.utc) - timedelta(days=30)
-
+    
+    filtered_episodes = []
     for ep in episodes:
         published_at = ep.get("publishedAt")
         if not published_at:
             continue
         try:
-            # normalize timestamp
             if published_at.endswith("Z"):
                 pub_date = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
             else:
@@ -79,46 +79,81 @@ def analyze_sentiment_for_episodes(episodes, max_comments=200):
                 pub_date = pub_date.astimezone(timezone.utc)
         except Exception:
             continue
+        if pub_date >= prev_cutoff_date:
+            ep["_pub_date"] = pub_date
+            filtered_episodes.append(ep)
 
-        if pub_date < cutoff_date:
-            continue
+    fast_max_comments = min(max_comments, 50)
 
+    total_comments = 0
+    pos_count, neu_count, neg_count = 0, 0, 0
+    prev_total_comments = 0
+    prev_pos_count, prev_neu_count, prev_neg_count = 0, 0, 0
+
+    for ep in filtered_episodes:
+        pub_date = ep["_pub_date"]
         vid = ep.get("videoId")
         try:
-            comments = get_video_comments(vid, max_comments=max_comments)
+            comments = get_video_comments(vid, max_comments=fast_max_comments)
         except Exception:
             comments = []
-
         if not isinstance(comments, list):
             comments = []
 
-        for c in comments:
-            text = c["text"] if isinstance(c, dict) and "text" in c else str(c)
-            if not text.strip():
-                continue
+        
+        if len(comments) > 25:
+            comments = comments[:25]
 
-            if sia:
-                try:
-                    score = sia.polarity_scores(text)["compound"]
-                except Exception:
+        if pub_date >= cutoff_date:
+            for c in comments:
+                text = c["text"] if isinstance(c, dict) and "text" in c else str(c)
+                if not text.strip():
                     continue
-                total_comments += 1
-                if score > 0.05:
-                    pos_count += 1
-                elif score < -0.05:
-                    neg_count += 1
-                else:
-                    neu_count += 1
+                if sia:
+                    try:
+                        score = sia.polarity_scores(text)["compound"]
+                    except Exception:
+                        continue
+                    total_comments += 1
+                    if score > 0.05:
+                        pos_count += 1
+                    elif score < -0.05:
+                        neg_count += 1
+                    else:
+                        neu_count += 1
+        elif prev_cutoff_date <= pub_date < cutoff_date:
+            for c in comments:
+                text = c["text"] if isinstance(c, dict) and "text" in c else str(c)
+                if not text.strip():
+                    continue
+                if sia:
+                    try:
+                        score = sia.polarity_scores(text)["compound"]
+                    except Exception:
+                        continue
+                    prev_total_comments += 1
+                    if score > 0.05:
+                        prev_pos_count += 1
+                    elif score < -0.05:
+                        prev_neg_count += 1
+                    else:
+                        prev_neu_count += 1
 
-    if total_comments == 0:
-        return {"positive": 0, "neutral": 0, "negative": 0, "total_comments": 0}
-
-    return {
-        "positive": round((pos_count / total_comments) * 100, 2),
-        "neutral": round((neu_count / total_comments) * 100, 2),
-        "negative": round((neg_count / total_comments) * 100, 2),
+    sentiment_scores = {
+        "positive": round((pos_count / total_comments) * 100, 2) if total_comments else 0,
+        "neutral": round((neu_count / total_comments) * 100, 2) if total_comments else 0,
+        "negative": round((neg_count / total_comments) * 100, 2) if total_comments else 0,
         "total_comments": total_comments
     }
+
+    previous_sentiment_scores = {
+        "positive": round((prev_pos_count / prev_total_comments) * 100, 2) if prev_total_comments else 0,
+        "neutral": round((prev_neu_count / prev_total_comments) * 100, 2) if prev_total_comments else 0,
+        "negative": round((prev_neg_count / prev_total_comments) * 100, 2) if prev_total_comments else 0,
+        "total_comments": prev_total_comments
+    }
+
+    return sentiment_scores, previous_sentiment_scores
 
 
 
@@ -264,6 +299,23 @@ def list_podcast_playlists(channel_id):
         params["pageToken"] = token
     return out
 
+
+def format_iso_duration_hm(iso_duration):
+    try:
+        td = parse_duration(iso_duration)
+        total_seconds = int(td.total_seconds())
+        hours = total_seconds // 3600
+        minutes = (total_seconds % 3600) // 60
+        parts = []
+        if hours > 0:
+            parts.append(f"{hours}h")
+        if minutes > 0 or hours == 0:
+            parts.append(f"{minutes}m")
+        return " ".join(parts)
+    except Exception:
+        return None
+
+
 def list_episode_video_ids(playlist_id):
     YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
     url = "https://www.googleapis.com/youtube/v3/playlistItems"
@@ -276,16 +328,32 @@ def list_episode_video_ids(playlist_id):
     vids = []
     while True:
         r = requests.get(url, params=params).json()
+        video_ids = [it["contentDetails"]["videoId"] for it in r.get("items", []) if "contentDetails" in it and "videoId" in it["contentDetails"]]
+
+        durations_map = {}
+        if video_ids:
+            video_url = "https://www.googleapis.com/youtube/v3/videos"
+            video_params = {
+                "part": "contentDetails",
+                "id": ",".join(video_ids),
+                "key": YOUTUBE_API_KEY
+            }
+            video_resp = requests.get(video_url, params=video_params).json()
+            for v in video_resp.get("items", []):
+                durations_map[v["id"]] = v["contentDetails"].get("duration")
         for it in r.get("items", []):
+            vid = it["contentDetails"]["videoId"]
             vids.append({
-                "videoId": it["contentDetails"]["videoId"],
+                "videoId": vid,
                 "title": it["snippet"].get("title"),
                 "publishedAt": it["contentDetails"].get("videoPublishedAt"),
                 "description": it["snippet"].get("description"),
                 "thumbnails": it["snippet"].get("thumbnails"),
+                "duration": format_iso_duration_hm(durations_map.get(vid))
             })
         token = r.get("nextPageToken")
-        if not token: break
+        if not token:
+            break
         params["pageToken"] = token
     return vids
 
@@ -304,12 +372,13 @@ def get_video_details(video_ids):
         }
         r = requests.get(url, params=params).json()
         for v in r.get("items", []):
+            iso_duration = v["contentDetails"].get("duration")
             details.append({
                 "videoId": v["id"],
                 "title": v["snippet"].get("title"),
                 "description": v["snippet"].get("description"),
                 "publishedAt": v["snippet"].get("publishedAt"),
-                "duration": v["contentDetails"].get("duration"),
+                "duration": format_iso_duration_hm(iso_duration),  # Use formatted duration
                 "viewCount": v["statistics"].get("viewCount"),
                 "likeCount": v["statistics"].get("likeCount"),
                 "commentCount": v["statistics"].get("commentCount"),
@@ -329,9 +398,34 @@ def add_rank_and_virality_to_episodes(episodes):
     sorted_eps = sorted(episodes, key=lambda x: x.get("virality", 0), reverse=True)
     for idx, ep in enumerate(sorted_eps, 1):
         ep["rank"] = idx
+
+    virality_scores = [ep.get("virality", 0) for ep in episodes if ep.get("virality", 0) > 0]
+    if virality_scores:
+        max_v = max(virality_scores)
+        min_v = min(virality_scores)
+        avg_v = sum(virality_scores) / len(virality_scores)
+
+        sorted_scores = sorted(virality_scores)
+        p80 = sorted_scores[int(0.8 * len(sorted_scores)) - 1] if len(sorted_scores) >= 5 else max_v
+        p50 = sorted_scores[int(0.5 * len(sorted_scores)) - 1] if len(sorted_scores) >= 5 else avg_v
+        p25 = sorted_scores[int(0.25 * len(sorted_scores)) - 1] if len(sorted_scores) >= 5 else min_v
+    else:
+        p80 = p50 = p25 = 0
+
+    for ep in episodes:
+        v = ep.get("virality", 0)
+        if v >= p80 and v > 0:
+            ep["performance"] = "Excellent"
+        elif v >= p50 and v > 0:
+            ep["performance"] = "Good"
+        elif v > p25 and v > 0:
+            ep["performance"] = "Average"
+        else:
+            ep["performance"] = "Low"
+
     vid_to_rank = {ep["videoId"]: ep["rank"] for ep in sorted_eps if "videoId" in ep}
     for ep in episodes:
-        ep["rank"] = vid_to_rank.get(ep.get("videoId"), None)
+        ep["rank"] = vid_to_rank.get(ep.get("videoId"), ep.get("rank"))
     return episodes
 
 from openai import OpenAI

@@ -39,6 +39,7 @@ class BrandScoreRequest(BaseModel):
     instagram_username: str
     youtube_channel_id: str
     platforms: list[str]
+    days: Optional[int] = 30
 
 class YouTubeRequest(BaseModel):
     youtube_channel_id: str
@@ -79,10 +80,11 @@ class ModifyContent(BaseModel):
     tone:str
     
 class ContentVirality(BaseModel):
-    content:str
-    channel_id:str  
-    followers:str
-    category:str
+    username: Optional[str] = None
+    content: str
+    channel_id: Optional[str] = None
+    followers: str
+    category: str
     hashtags: Optional[List[str]] = None
     region_code: str = "IN"
     max_results: int = 20
@@ -91,9 +93,10 @@ class ContentSuggestions(BaseModel):
      content:str
 
 class VideoViralityRequest(BaseModel):
+    username: Optional[str] = None
     content: str
-    channel_id: str
-    followers: Optional[str] = ""
+    channel_id: Optional[str] = None
+    followers: Optional[str] = None
     category: str
     hashtags: Optional[List[str]] = None
     region_code: str = "IN"
@@ -103,8 +106,9 @@ class VideoViralityRequest(BaseModel):
     @classmethod
     def as_form(
         cls,
+        username: Optional[str] = Form(None),
         content: str = Form(...),
-        channel_id: str = Form(...),
+        channel_id: Optional[str] = Form(None),
         followers: str = Form(""),
         category: str = Form(...),
         hashtags: Optional[str] = Form(None),
@@ -118,8 +122,9 @@ class VideoViralityRequest(BaseModel):
                 tags = hashtags
             else:
                 tags = hashtags.split(",")
-
+            parsed_hashtags = [t.strip() for t in tags if t.strip()]
         return cls(
+            username=username,
             content=content,
             channel_id=channel_id,
             followers=followers,
@@ -131,8 +136,9 @@ class VideoViralityRequest(BaseModel):
         )
      
 class ImageAnalysisRequest(BaseModel):
+    username: Optional[str] = None
     content: str
-    channel_id: str = ""
+    channel_id: Optional[str] = None
     followers: str = ""
     category: str = ""
     hashtags: Optional[str] = None
@@ -142,8 +148,9 @@ class ImageAnalysisRequest(BaseModel):
     @classmethod
     def as_form(
         cls,
+        username: Optional[str] = Form(None),
         content: str = Form(...),
-        channel_id: str = Form(""),
+        channel_id: Optional[str] = Form(None),
         followers: str = Form(""),
         category: str = Form(""),
         hashtags: Optional[str] = Form(None),
@@ -158,6 +165,7 @@ class ImageAnalysisRequest(BaseModel):
                 tags = hashtags.split(",")
 
         return cls(
+            username=username,
             content=content,
             channel_id=channel_id,
             followers=followers,
