@@ -182,3 +182,8 @@ class GuestRequest(BaseModel):
 class InstagramDataRequest(BaseModel):
     user_id: Optional[int] = None
     username: Optional[str] = None
+
+class PeakTimeInstagram(BaseModel):
+    username: Optional[str] = None
+    
+    

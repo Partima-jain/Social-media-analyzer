@@ -12,7 +12,7 @@ from decimal import Decimal
 import secrets
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,HashtagRecommendations,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,GuestRequest, InstagramDataRequest
+from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,PeakTimeInstagram,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,GuestRequest, InstagramDataRequest
 from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_growth_suggestions,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics, fetch_and_store_instagram_data
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
@@ -27,7 +27,7 @@ from utils.collaboration import get_collaboration_suggestions
 from db.youtube_db import YouTubeDatabase
 from db.comments import get_comment_summary, upsert_comment_summary
 from datetime import datetime, timedelta
-from utils.peak_time import get_best_posting_times,get_carousel
+from utils.peak_time import get_best_posting_times,get_carousel,get_best_instagram_posting_times,get_instagram_carousel
 from db.brand_score import upsert_brand_score,get_brand_score
 from db.instagram_db import InstagramDatabase
 from utils.youtube_videos import get_paginated_videos
@@ -909,6 +909,22 @@ def youtube_content_carousel(request: GrowthSuggestion, video_limit: int = 350):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error generating content carousel: {e}")
 
+@app.post("/instagram-carousel")
+def instagram_content_carousel(request: PeakTimeInstagram, post_limit: int = 100):
+    try:
+        if not request.username or not request.username.strip():
+            raise HTTPException(status_code=400, detail="Instagram username is required")
+        instagram_username = request.username
+        carousel, summary = get_instagram_carousel(instagram_username, post_limit=post_limit)
+        return {
+            "success": True,
+            "username": instagram_username,
+            "carousel": carousel,
+            "summary": summary
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error generating Instagram carousel: {e}")
+
 @app.post("/youtube-videos")
 def get_youtube_videos(request:YoutubeVideoRequest):
     try:
@@ -1196,7 +1212,7 @@ async def image_analysis(
             
             all_tags = sorted(list(set((user_tags or []) + recommended_hashtags)))
             combined_text = content + (" " + " ".join(f"#{t}" for t in all_tags) if all_tags else "")
-            scores = get_virality_score(combined_text, instagram_username, trending_titles[:20] if trending_titles else None)
+            scores = get_virality_score(combined_text, username, trending_titles[:20] if trending_titles else None)
             virality = scores["virality_score"]
             historical_match = scores["historical_match_score"]
             image_score = analyze_image_virality(image_bytes=image_bytes)
@@ -1218,9 +1234,8 @@ async def image_analysis(
                 "Suggestions": virality_suggestions,
                 "image_metrics": image_score
             }
-
         else:
-            raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or instagram_username (Instagram) must be provided.")
+            raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or username (Instagram) must be provided.")
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
@@ -1659,3 +1674,16 @@ def guest_performance(payload: dict):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Guest performance analysis failed: {e}")
 
+@app.post("/peak-time-instagram")
+def peak_time_instagram(request: PeakTimeInstagram):
+    try:
+        if not request.username or not request.username.strip():
+            raise HTTPException(status_code=400, detail="Instagram username is required")
+        instagram_username = request.username
+        result = get_best_instagram_posting_times(instagram_username)
+        return {
+            "success": True,
+            "analysis": result
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error during generation: {e}")

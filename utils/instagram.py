@@ -81,7 +81,7 @@ def fetch_instagram_metrics(username: str):
             "error": "Missing user_id"
         }
     data = InstagramDatabase.get_instagram_profile_and_media(user_id)
-    print(f"Fetched Instagram data for user_id={user_id}: {data}")
+    
     if not data or not data.get("profile_data"):
         log.error(f"No Instagram data found for user_id={user_id}")
         return {
@@ -93,7 +93,10 @@ def fetch_instagram_metrics(username: str):
         }
 
     profile = data.get("profile_data", {})
-    media = data.get("media_data", [])
+    
+    media = data.get("media_data")
+    if not media or not isinstance(media, list) or len(media) == 0:
+        media = data.get("posts_data", [])
 
     posts = int(profile.get("media_count", 0))
     followers = int(profile.get("followers_count", 0))
@@ -116,6 +119,7 @@ def fetch_instagram_metrics(username: str):
         "follows": follows,
         "avg_likes": avg_likes,
         "avg_comments": avg_comments,
+        "posts_data": media,
         "error": None
     }
 
