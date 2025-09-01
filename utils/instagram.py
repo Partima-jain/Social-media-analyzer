@@ -174,7 +174,8 @@ def fetch_and_store_instagram_data(user_id: int):
         username=username,
         profile_data=profile_data,
         media_data=media_data,
-        fetched_at=datetime.utcnow()
+        fetched_at=datetime.utcnow(),
+        replace_media=True  # Pass a flag to control replacement
     )
     if not result.get("success"):
         log.error(f"Failed to store Instagram data: {result.get('error')}")

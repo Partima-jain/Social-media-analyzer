@@ -30,7 +30,7 @@ from datetime import datetime, timedelta
 from utils.peak_time import get_best_posting_times,get_carousel,get_best_instagram_posting_times,get_instagram_carousel
 from db.brand_score import upsert_brand_score,get_brand_score
 from db.instagram_db import InstagramDatabase
-from utils.youtube_videos import get_paginated_videos
+from utils.youtube_videos import get_paginated_videos,get_paginated_instagram_posts
 import logging
 import time
 import os
@@ -1687,3 +1687,22 @@ def peak_time_instagram(request: PeakTimeInstagram):
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
+
+@app.post("/instagram-videos")
+def instagram_videos_with_follower_gain(request: PeakTimeInstagram):
+    try:
+        if not request.username or not request.username.strip():
+            raise HTTPException(status_code=400, detail="Instagram username is required")
+        username = request.username
+        page = getattr(request, "Page_Number", 1)
+        page_size = getattr(request, "Page_Size", 10)
+        result = get_paginated_instagram_posts(username=username, page=page, page_size=page_size)
+        if not result or not result.get("videos"):
+            raise HTTPException(status_code=404, detail="No posts found for this Instagram user.")
+        return {
+            "success": True,
+            "Videos": result
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching Instagram videos with follower gain: {e}")
+       
