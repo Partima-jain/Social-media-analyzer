@@ -1212,7 +1212,7 @@ async def image_analysis(
             
             all_tags = sorted(list(set((user_tags or []) + recommended_hashtags)))
             combined_text = content + (" " + " ".join(f"#{t}" for t in all_tags) if all_tags else "")
-            scores = get_virality_score(combined_text, instagram_username, trending_titles[:20] if trending_titles else None)
+            scores = get_virality_score(combined_text, username, trending_titles[:20] if trending_titles else None)
             virality = scores["virality_score"]
             historical_match = scores["historical_match_score"]
             image_score = analyze_image_virality(image_bytes=image_bytes)
@@ -1234,9 +1234,8 @@ async def image_analysis(
                 "Suggestions": virality_suggestions,
                 "image_metrics": image_score
             }
-
         else:
-            raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or instagram_username (Instagram) must be provided.")
+            raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or username (Instagram) must be provided.")
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
@@ -1688,4 +1687,3 @@ def peak_time_instagram(request: PeakTimeInstagram):
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
-
