@@ -1370,18 +1370,13 @@ async def instagram_oauth_callback(code: str = None, state: str = None, error: s
                 return RedirectResponse(
                     url=f"https://buildos-fe.perimattic.dev/dashboard?error=database_error&detail={store_result.get('error','')}"
                 )
-            # Subscribe to media webhook for this user
-            # try:
-            #     callback_url = "https://buildos-ai.perimattic.dev/webhook/instagram"
-            #     subscribe_resp = subscribe_to_instagram_media(
-            #         ig_user_id=instagram_id,
-            #         access_token=access_token,
-            #         callback_url=callback_url,
-            #         verify_token=INSTAGRAM_VERIFY_TOKEN
-            #     )
-            #     print("Instagram media subscription response:", subscribe_resp)
-            # except Exception as e:
-            #     log.error(f"Failed to subscribe to Instagram media webhook: {e}")
+            
+            try:
+                callback_url = "https://buildos-ai.perimattic.dev/webhook/instagram"
+                subscribe_resp = subscribe_page_to_instagram(page_id, page_access_token)
+                print("Instagram media subscription response:", subscribe_resp)
+            except Exception as e:
+                log.error(f"Failed to subscribe to Instagram media webhook: {e}")
 
         return RedirectResponse(
             url=f"https://buildos-fe.perimattic.dev/dashboard?instagram_user_name={username}"
@@ -1741,7 +1736,7 @@ async def instagram_webhook(request: Request):
             changes = entry.get("changes", [])
 
             for change in changes:
-                if change.get("field") == "media":
+                if change.get("field") == "feed":
                     try:
                         
                         creds = InstagramDatabase.get_instagram_credentials_by_ig_id(ig_user_id)
@@ -1760,23 +1755,17 @@ async def instagram_webhook(request: Request):
         return {"status": "error", "message": str(e)}
 
 
-def setup_instagram_webhook():
-    APP_ID = FACEBOOK_CLIENT_ID
-    APP_SECRET = FACEBOOK_CLIENT_SECRET
-    APP_ACCESS_TOKEN = f"{APP_ID}|{APP_SECRET}"
-
-    url = f"https://graph.facebook.com/v19.0/{APP_ID}/subscriptions"
+def subscribe_page_to_instagram(page_id: str, page_access_token: str):
+   
+    url = f"https://graph.facebook.com/v19.0/{page_id}/subscribed_apps"
     params = {
-        "object": "user",
-        "fields": "media",
-        "callback_url": "https://buildos-ai.perimattic.dev/webhook/instagram",
-        "verify_token": INSTAGRAM_VERIFY_TOKEN,
-        "access_token": APP_ACCESS_TOKEN
+        "subscribed_fields": "feed",
+        "access_token": page_access_token
     }
-
     resp = requests.post(url, data=params)
-    return resp.json()
-
-
+    try:
+        return resp.json()
+    except Exception:
+        return {"error": "invalid_response", "text": resp.text}
 
 
