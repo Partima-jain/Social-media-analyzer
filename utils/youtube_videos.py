@@ -1,6 +1,7 @@
 from db.models import YouTubeData
 from db.users_db import get_db_connection
 from db.youtube_db import YouTubeDatabase
+from db.instagram_db import InstagramDatabase
 from datetime import datetime
 
 def get_paginated_videos(channel_id: str, page: int = 1, page_size: int = 10):
@@ -93,4 +94,131 @@ def get_paginated_videos(channel_id: str, page: int = 1, page_size: int = 10):
             "page_size": page_size
         }
     finally:
+        db.close()
+        
+
+def get_paginated_instagram_posts(username: str, page: int = 1, page_size: int = 10):
+    """
+    Paginate Instagram posts and calculate follower gain after each post using instagram_data snapshots.
+    Remove duplicate posts by media_id.
+    """
+    from sqlalchemy import Table, MetaData, select
+    from db import engine
+    from db.models import InstagramData
+    import pytz
+
+    def parse_ts(ts):
+        if not ts:
+            return datetime.min.replace(tzinfo=None)
+        ts_fixed = ts.replace("+0000", "+00:00") if "+0000" in ts else ts
+        try:
+            dt = datetime.fromisoformat(ts_fixed.replace("Z", "+00:00"))
+            if dt.tzinfo is not None:
+                dt = dt.astimezone(pytz.UTC).replace(tzinfo=None)
+            return dt
+        except Exception:
+            return datetime.min.replace(tzinfo=None)
+
+    def get_follower_snapshots(db, username):
+        snapshots = db.query(InstagramData).filter(
+            InstagramData.username == username
+        ).order_by(InstagramData.fetched_at.asc()).all()
+        points = []
+        for snap in snapshots:
+            followers = None
+            profile_data = snap.profile_data
+            if isinstance(profile_data, dict):
+                followers = profile_data.get("followers_count")
+            elif isinstance(profile_data, str):
+                import json
+                try:
+                    pdict = json.loads(profile_data)
+                    followers = pdict.get("followers_count")
+                except Exception:
+                    followers = None
+            try:
+                followers = int(followers)
+            except (TypeError, ValueError):
+                followers = None
+            snap_time = snap.fetched_at
+            if snap_time and getattr(snap_time, "tzinfo", None) is not None:
+                snap_time = snap_time.astimezone(pytz.UTC).replace(tzinfo=None)
+            if followers is not None:
+                points.append((snap_time, followers))
+        return points
+
+    def find_before_after_snapshots(snapshots, ts):
+        before = None
+        after = None
+        for snap_time, followers in snapshots:
+            if snap_time <= ts:
+                before = (snap_time, followers)
+            elif snap_time > ts and after is None:
+                after = (snap_time, followers)
+        return before, after
+
+    metadata = MetaData()
+    table_name = f"instagram_{username}"
+    media_table = Table(table_name, metadata, autoload_with=engine)
+    conn = engine.connect()
+    posts_rows = conn.execute(select(media_table.c.media_data, media_table.c.fetched_at)).fetchall()
+    posts = []
+    seen_media_ids = set()
+    for row in posts_rows:
+        media = row[0]
+        media_id = media.get("id")
+        if media_id and media_id not in seen_media_ids:
+            seen_media_ids.add(media_id)
+            posts.append({
+                "media_id": media_id,
+                "caption": media.get("caption"),
+                "media_url": media.get("media_url"),
+                "permalink": media.get("permalink"),
+                "timestamp": media.get("timestamp"),
+                "like_count": media.get("like_count", 0),
+                "comments_count": media.get("comments_count", 0),
+                "media_type": media.get("media_type", ""),
+            })
+
+    posts_sorted = sorted(posts, key=lambda p: parse_ts(p.get("timestamp")))
+
+    db = get_db_connection()
+    try:
+        snapshot_points = get_follower_snapshots(db, username)
+        result = []
+        total_posts = len(posts_sorted)
+        start = (page - 1) * page_size
+        end = start + page_size
+        paginated_posts = posts_sorted[start:end]
+
+        for post in paginated_posts:
+            post_ts = parse_ts(post.get("timestamp"))
+            before, after = find_before_after_snapshots(snapshot_points, post_ts)
+            follower_gain = None
+            if before and after and after[1] != before[1]:
+                follower_gain = after[1] - before[1]
+            elif before and len(snapshot_points) > 0 and snapshot_points[-1][1] != before[1]:
+                follower_gain = snapshot_points[-1][1] - before[1]
+            else:
+                follower_gain = 0
+            result.append({
+                "media_id": post.get("media_id"),
+                "caption": post.get("caption"),
+                "media_url": post.get("media_url"),
+                "permalink": post.get("permalink"),
+                "timestamp": post.get("timestamp"),
+                "like_count": post.get("like_count"),
+                "comments_count": post.get("comments_count"),
+                "media_type": post.get("media_type"),
+                "follower_gain": follower_gain
+            })
+
+        return {
+            "videos": result,
+            "total": total_posts,
+            "page": page,
+            "page_size": page_size
+        }
+    finally:
+        conn.close()
         db.close()

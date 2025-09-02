@@ -235,41 +235,36 @@ class InstagramDatabase:
             db.close()
 
     @staticmethod
-    def upsert_instagram_profile_and_media(user_id: int, instagram_id: str, username: str, profile_data: dict, media_data: list, fetched_at: datetime):
+    def upsert_instagram_profile_and_media(user_id: int, instagram_id: str, username: str, profile_data: dict, media_data: list, fetched_at: datetime, replace_media: bool = False):
         """
-        Store all user details in instagram_data and only media details in instagram_{username}.
+        Append a new row to instagram_data (history), and replace all media in instagram_{username} table if replace_media=True.
         """
         db = SessionLocal()
         try:
-            # Upsert all user details in instagram_data
-            existing = db.query(InstagramData).filter(
-                InstagramData.user_id == user_id,
-                InstagramData.instagram_id == instagram_id
-            ).first()
-            if existing:
-                existing.profile_data = profile_data
-                existing.fetched_at = fetched_at
-            else:
-                db.add(InstagramData(
-                    user_id=user_id,
-                    instagram_id=instagram_id,
-                    username=username,
-                    profile_data=profile_data,
-                    fetched_at=fetched_at
-                ))
+            # Always insert a new InstagramData row (history)
+            db.add(InstagramData(
+                user_id=user_id,
+                instagram_id=instagram_id,
+                username=username,
+                profile_data=profile_data,
+                fetched_at=fetched_at
+            ))
             db.commit()
 
-            # Store only media details in per-user table
+            # Store media details in per-user table
             table_name = create_instagram_media_table(username, engine)
             from sqlalchemy import Table, MetaData, insert
             metadata = MetaData()
             media_table = Table(table_name, metadata, autoload_with=engine)
-            # Remove old media for this user/instagram_id
-            db.execute(media_table.delete().where(
-                (media_table.c.user_id == user_id) &
-                (media_table.c.instagram_id == instagram_id)
-            ))
-            # Insert new media (only media details)
+
+            if replace_media:
+                # Remove all old media for this user/instagram_id
+                db.execute(media_table.delete().where(
+                    (media_table.c.user_id == user_id) &
+                    (media_table.c.instagram_id == instagram_id)
+                ))
+
+            # Insert all new media (replace or append)
             for media in media_data:
                 db.execute(insert(media_table).values(
                     media_id=media.get("id"),
@@ -325,3 +320,52 @@ class InstagramDatabase:
             return None
         finally:
             db.close()
+
+    @staticmethod
+    def get_posts_by_username(username: str):
+        """
+        Returns a list of dicts with keys: post_id, caption, url, published_at, like_count, comment_count
+        """
+        db = SessionLocal()
+        try:
+            posts = []
+            table_name = create_instagram_media_table(username, engine)
+            from sqlalchemy import Table, MetaData, select, inspect
+            metadata = MetaData()
+            inspector = inspect(engine)
+            if not inspector.has_table(table_name):
+                return []
+            media_table = Table(table_name, metadata, autoload_with=engine)
+            rows = db.execute(
+                select(media_table.c.media_data, media_table.c.fetched_at)
+            ).fetchall()
+            for row in rows:
+                media = row[0]
+                posts.append({
+                    "post_id": media.get("id"),
+                    "caption": media.get("caption"),
+                    "url": media.get("permalink"),
+                    "media_url": media.get("media_url"),
+                    "published_at": media.get("timestamp"),
+                    "like_count": media.get("like_count"),
+                    "comment_count": media.get("comments_count")
+                })
+            posts.sort(key=lambda x: x.get("published_at") or "", reverse=True)
+            return posts
+        except Exception as e:
+            log.error(f"Error fetching Instagram posts by username: {e}")
+            return []
+        finally:
+            db.close()
+
+    @staticmethod
+    def get_instagram_credentials_by_ig_id(ig_user_id: str):
+       
+        from db.users_db import execute_query
+        result = execute_query(
+            "SELECT user_id, access_token FROM instagram_credentials WHERE instagram_id = :ig_user_id",
+            {"ig_user_id": ig_user_id}
+        )
+        if result and len(result) > 0:
+            return result[0]
+        return None
