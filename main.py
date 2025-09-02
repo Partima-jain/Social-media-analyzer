@@ -85,6 +85,7 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 FACEBOOK_CLIENT_ID = os.getenv("FACEBOOK_CLIENT_ID")
 FACEBOOK_CLIENT_SECRET = os.getenv("FACEBOOK_CLIENT_SECRET")
 FACEBOOK_REDIRECT_URI = os.getenv("FACEBOOK_REDIRECT_URI")
+INSTAGRAM_VERIFY_TOKEN = os.getenv("INSTAGRAM_VERIFY_TOKEN")
 
 uploads_dir = Path("uploads")
 uploads_dir.mkdir(exist_ok=True)
@@ -1369,6 +1370,18 @@ async def instagram_oauth_callback(code: str = None, state: str = None, error: s
                 return RedirectResponse(
                     url=f"https://buildos-fe.perimattic.dev/dashboard?error=database_error&detail={store_result.get('error','')}"
                 )
+            # Subscribe to media webhook for this user
+            # try:
+            #     callback_url = "https://buildos-ai.perimattic.dev/webhook/instagram"
+            #     subscribe_resp = subscribe_to_instagram_media(
+            #         ig_user_id=instagram_id,
+            #         access_token=access_token,
+            #         callback_url=callback_url,
+            #         verify_token=INSTAGRAM_VERIFY_TOKEN
+            #     )
+            #     print("Instagram media subscription response:", subscribe_resp)
+            # except Exception as e:
+            #     log.error(f"Failed to subscribe to Instagram media webhook: {e}")
 
         return RedirectResponse(
             url=f"https://buildos-fe.perimattic.dev/dashboard?instagram_user_name={username}"
@@ -1705,4 +1718,65 @@ def instagram_videos_with_follower_gain(request: PeakTimeInstagram):
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error fetching Instagram videos with follower gain: {e}")
-       
+
+@app.get("/webhook/instagram")
+async def verify_webhook(request: Request):
+    params = request.query_params
+    if (
+        params.get("hub.mode") == "subscribe"
+        and params.get("hub.verify_token") == INSTAGRAM_VERIFY_TOKEN
+    ):
+        challenge = params.get("hub.challenge")
+        return Response(content=challenge, media_type="text/plain")
+    return Response(status_code=403)
+
+@app.post("/webhook/instagram")
+async def instagram_webhook(request: Request):
+    try:
+        body = await request.json()
+        print("Instagram Webhook Payload:", body)
+
+        for entry in body.get("entry", []):
+            ig_user_id = entry.get("id")
+            changes = entry.get("changes", [])
+
+            for change in changes:
+                if change.get("field") == "media":
+                    try:
+                        
+                        creds = InstagramDatabase.get_instagram_credentials_by_ig_id(ig_user_id)
+                        if creds:
+                            user_id = creds.get("user_id")
+
+                            fetch_and_store_instagram_data(user_id)
+                            print(f"Synced Instagram data for user_id={user_id}, ig_id={ig_user_id}")
+                    except Exception as e:
+                        print(f"Error handling Instagram webhook for ig_user_id={ig_user_id}: {e}")
+
+        return {"status": "received"}
+
+    except Exception as e:
+        print(f"Webhook error: {e}")
+        return {"status": "error", "message": str(e)}
+
+
+def setup_instagram_webhook():
+    APP_ID = FACEBOOK_CLIENT_ID
+    APP_SECRET = FACEBOOK_CLIENT_SECRET
+    APP_ACCESS_TOKEN = f"{APP_ID}|{APP_SECRET}"
+
+    url = f"https://graph.facebook.com/v19.0/{APP_ID}/subscriptions"
+    params = {
+        "object": "user",
+        "fields": "media",
+        "callback_url": "https://buildos-ai.perimattic.dev/webhook/instagram",
+        "verify_token": INSTAGRAM_VERIFY_TOKEN,
+        "access_token": APP_ACCESS_TOKEN
+    }
+
+    resp = requests.post(url, data=params)
+    return resp.json()
+
+
+
+

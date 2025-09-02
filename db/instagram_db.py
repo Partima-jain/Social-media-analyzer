@@ -357,3 +357,15 @@ class InstagramDatabase:
             return []
         finally:
             db.close()
+
+    @staticmethod
+    def get_instagram_credentials_by_ig_id(ig_user_id: str):
+       
+        from db.users_db import execute_query
+        result = execute_query(
+            "SELECT user_id, access_token FROM instagram_credentials WHERE instagram_id = :ig_user_id",
+            {"ig_user_id": ig_user_id}
+        )
+        if result and len(result) > 0:
+            return result[0]
+        return None
