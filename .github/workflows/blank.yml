@@ -41,6 +41,7 @@ jobs:
         echo "FACEBOOK_CLIENT_SECRET=${{ secrets.FACEBOOK_CLIENT_SECRET }}" >> .env
         echo "FACEBOOK_REDIRECT_URI=${{ secrets.FACEBOOK_REDIRECT_URI }}" >> .env
         echo "INSTAGRAM_VERIFY_TOKEN=${{ secrets.INSTAGRAM_VERIFY_TOKEN }}" >> .env
+        echo "SHORT_BASE_URL=${{ secrets.SHORT_BASE_URL }}" >> .env
 
     - name: Set image tag with date and time
       id: set-tag
