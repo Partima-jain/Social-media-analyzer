@@ -1,5 +1,6 @@
-from typing import Optional
-from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response,File, Form
+from typing import Optional,List
+import db
+from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response,File, Form,Body
 from fastapi.responses import PlainTextResponse,RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
@@ -12,7 +13,7 @@ from decimal import Decimal
 import secrets
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,PeakTimeInstagram,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,GuestRequest, InstagramDataRequest
+from models.models import (BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,PeakTimeInstagram,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,CompetitorAnalysisRequest, InstagramDataRequest,CompetitorDataIn)
 from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_growth_suggestions,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics, fetch_and_store_instagram_data
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
@@ -39,6 +40,10 @@ from utils.instagram_virality import get_instagram_trends,get_instagram_hashtag_
 from utils.podcast_questions import fetch_guest_questions
 import xml.etree.ElementTree as ET
 import re
+from sqlalchemy.orm import Session
+from db.competitors import upsert_competitor_data, get_competitor_data
+from db.models import CompetitorData
+
 
 
 logging.basicConfig(
@@ -91,6 +96,7 @@ uploads_dir = Path("uploads")
 uploads_dir.mkdir(exist_ok=True)
 
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+
 
 async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
     token = credentials.credentials
@@ -795,11 +801,33 @@ def get_channel_id(request: YouTubeURLRequest):
             )
         
         channel_id = get_channel_id_from_url(request.youtube_url.strip())
+        channel_name = None
+        profile_picture = None
+
+        # Fetch channel name and profile picture using YouTube Data API if channel_id is found
+        if channel_id:
+            YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
+            if not YOUTUBE_API_KEY:
+                raise HTTPException(status_code=500, detail="Missing YOUTUBE_API_KEY")
+            url = (
+                f"https://www.googleapis.com/youtube/v3/channels"
+                f"?part=snippet&id={channel_id}&key={YOUTUBE_API_KEY}"
+            )
+            resp = requests.get(url, timeout=10)
+            if resp.status_code == 200:
+                data = resp.json()
+                items = data.get("items", [])
+                if items:
+                    snippet = items[0].get("snippet", {})
+                    channel_name = snippet.get("title")
+                    profile_picture = snippet.get("thumbnails", {}).get("high", {}).get("url")
         
         return {
             "success": True,
             "youtube_url": request.youtube_url,
             "channel_id": channel_id,
+            "channel_name": channel_name,
+            "profile_picture": profile_picture,
             "message": "Channel ID extracted successfully"
         }
         
@@ -1370,18 +1398,13 @@ async def instagram_oauth_callback(code: str = None, state: str = None, error: s
                 return RedirectResponse(
                     url=f"https://buildos-fe.perimattic.dev/dashboard?error=database_error&detail={store_result.get('error','')}"
                 )
-            # Subscribe to media webhook for this user
-            # try:
-            #     callback_url = "https://buildos-ai.perimattic.dev/webhook/instagram"
-            #     subscribe_resp = subscribe_to_instagram_media(
-            #         ig_user_id=instagram_id,
-            #         access_token=access_token,
-            #         callback_url=callback_url,
-            #         verify_token=INSTAGRAM_VERIFY_TOKEN
-            #     )
-            #     print("Instagram media subscription response:", subscribe_resp)
-            # except Exception as e:
-            #     log.error(f"Failed to subscribe to Instagram media webhook: {e}")
+            
+            try:
+                callback_url = "https://buildos-ai.perimattic.dev/webhook/instagram"
+                subscribe_resp = subscribe_page_to_instagram(page_id, page_access_token)
+                print("Instagram media subscription response:", subscribe_resp)
+            except Exception as e:
+                log.error(f"Failed to subscribe to Instagram media webhook: {e}")
 
         return RedirectResponse(
             url=f"https://buildos-fe.perimattic.dev/dashboard?instagram_user_name={username}"
@@ -1517,11 +1540,8 @@ async def video_virality_analysis(
         else:
             raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or username (Instagram) must be provided.")
 
-    except HTTPException:
-        raise
     except Exception as e:
-        log.error(f"Video virality analysis failed: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to analyze video: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
     finally:
         try:
             if 'tmp_path' in locals() and os.path.exists(tmp_path):
@@ -1652,7 +1672,6 @@ def get_podcast_results(payload: dict):
         raise HTTPException(status_code=500, detail=f"Podcast fetch failed: {e}")
     
 
-
 @app.post("/guest-performance")
 def guest_performance(payload: dict):
     try:
@@ -1664,29 +1683,24 @@ def guest_performance(payload: dict):
         stats = fetch_video_stats(video_ids)
         performance = calculate_guest_performance(stats, guest_name)
 
-        all_questions = []
-        if video_ids:
-            video_details = get_video_details(video_ids)
-            for vid in video_details:
-                description = vid.get("description", "")
-                questions = []
-                if description:
-                    questions += fetch_guest_questions(description)
-                
-                questions = [q.strip() for q in questions if isinstance(q, str) and len(q.strip()) > 8 and q.strip().endswith('?')]
-                all_questions.extend(questions)
-
-            all_questions = list({q for q in all_questions if q and isinstance(q, str) and len(q.strip()) > 8 and q.strip().endswith('?')})
+        video_details = get_video_details(video_ids) if video_ids else []
+        desc_map = {v.get("videoId"): v.get("description", "") for v in video_details}
+        for v in performance.get("videos", []):
+            video_id = v.get("videoId")
+            description = desc_map.get(video_id, "")
+            questions = []
+            if description:
+                questions += fetch_guest_questions(description)
+            v["questions"] = questions
 
         return {
             "success": True,
             "guest": guest_name,
-            "performance": performance,
-            "all_questions": all_questions
+            "performance": performance
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Guest performance analysis failed: {e}")
-
+        
 @app.post("/peak-time-instagram")
 def peak_time_instagram(request: PeakTimeInstagram):
     try:
@@ -1741,7 +1755,7 @@ async def instagram_webhook(request: Request):
             changes = entry.get("changes", [])
 
             for change in changes:
-                if change.get("field") == "media":
+                if change.get("field") == "feed":
                     try:
                         
                         creds = InstagramDatabase.get_instagram_credentials_by_ig_id(ig_user_id)
@@ -1760,23 +1774,38 @@ async def instagram_webhook(request: Request):
         return {"status": "error", "message": str(e)}
 
 
-def setup_instagram_webhook():
-    APP_ID = FACEBOOK_CLIENT_ID
-    APP_SECRET = FACEBOOK_CLIENT_SECRET
-    APP_ACCESS_TOKEN = f"{APP_ID}|{APP_SECRET}"
-
-    url = f"https://graph.facebook.com/v19.0/{APP_ID}/subscriptions"
+def subscribe_page_to_instagram(page_id: str, page_access_token: str):
+   
+    url = f"https://graph.facebook.com/v19.0/{page_id}/subscribed_apps"
     params = {
-        "object": "user",
-        "fields": "media",
-        "callback_url": "https://buildos-ai.perimattic.dev/webhook/instagram",
-        "verify_token": INSTAGRAM_VERIFY_TOKEN,
-        "access_token": APP_ACCESS_TOKEN
+        "subscribed_fields": "feed",
+        "access_token": page_access_token
     }
-
     resp = requests.post(url, data=params)
-    return resp.json()
+    try:
+        return resp.json()
+    except Exception:
+        return {"error": "invalid_response", "text": resp.text}
 
+@app.post("/youtube/competitor-analysis")
+async def youtube_competitor_analysis(request: CompetitorAnalysisRequest):
+    try:
+        from utils.competitor_analysis import YouTubeCompetitorAnalyzer
 
+        analyzer = YouTubeCompetitorAnalyzer()
+        result = await analyzer.analyze_competitors(request)
+        return result
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
 
+@app.post("/competitor-data")
+def upsert_competitor_data_endpoint(data: CompetitorDataIn):
+    result = upsert_competitor_data(data.channel_id, data.competitors)
+    return result
 
+@app.get("/competitor-data/{channel_id}")
+def get_competitor_data_endpoint(channel_id: str):
+    result = get_competitor_data(channel_id)
+    if not result:
+        raise HTTPException(status_code=404, detail="Competitor data not found")
+    return result

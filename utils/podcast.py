@@ -217,24 +217,6 @@ def fetch_video_stats(video_ids):
     return stats
 
 
-def fetch_google_trends_score(guest_name: str, timeframe="today 12-m", geo="IN"):
-    try:
-        pytrends = TrendReq(hl='en-US', tz=360)
-        query = f"{guest_name} podcast"
-        pytrends.build_payload([query], cat=0, timeframe=timeframe, geo=geo, gprop='')
-        data = pytrends.interest_over_time()
-        if data.empty:
-            return 0
-        column_name = query
-        if column_name not in data.columns:
-            return 0
-        max_score = int(data[column_name].max())
-        return max_score
-    except Exception as e:
-        print(f"Google Trends error: {e}")
-        return 0
-
-
 def calculate_guest_performance(stats, guest_name: str):
     
     if not stats:
@@ -261,17 +243,10 @@ def calculate_guest_performance(stats, guest_name: str):
         v["GPI_scaled"] = round((math.log1p(v["raw_GPI"]) / math.log1p(max_gpi)) * 100, 2)
 
     youtube_gpi = round(sum([v["GPI_scaled"] for v in gpi_scores]) / len(gpi_scores), 2)
-    trends_score = fetch_google_trends_score(guest_name)
-
-    trends_score_scaled = min(trends_score, 100)
-
-    overall_gpi = round((youtube_gpi * 0.7) + (trends_score_scaled * 0.3), 2)
 
     return {
         "videos": gpi_scores,
-        "youtube_gpi": youtube_gpi,
-        "google_trends_score": trends_score_scaled,
-        "overall_gpi": overall_gpi
+        "youtube_gpi": youtube_gpi
     }
 
 def list_podcast_playlists(channel_id):
