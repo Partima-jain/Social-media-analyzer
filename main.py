@@ -1512,11 +1512,8 @@ async def video_virality_analysis(
         else:
             raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or username (Instagram) must be provided.")
 
-    except HTTPException:
-        raise
     except Exception as e:
-        log.error(f"Video virality analysis failed: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to analyze video: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
     finally:
         try:
             if 'tmp_path' in locals() and os.path.exists(tmp_path):
@@ -1647,7 +1644,6 @@ def get_podcast_results(payload: dict):
         raise HTTPException(status_code=500, detail=f"Podcast fetch failed: {e}")
     
 
-
 @app.post("/guest-performance")
 def guest_performance(payload: dict):
     try:
@@ -1659,29 +1655,25 @@ def guest_performance(payload: dict):
         stats = fetch_video_stats(video_ids)
         performance = calculate_guest_performance(stats, guest_name)
 
-        all_questions = []
-        if video_ids:
-            video_details = get_video_details(video_ids)
-            for vid in video_details:
-                description = vid.get("description", "")
-                questions = []
-                if description:
-                    questions += fetch_guest_questions(description)
-                
-                questions = [q.strip() for q in questions if isinstance(q, str) and len(q.strip()) > 8 and q.strip().endswith('?')]
-                all_questions.extend(questions)
-
-            all_questions = list({q for q in all_questions if q and isinstance(q, str) and len(q.strip()) > 8 and q.strip().endswith('?')})
+        video_details = get_video_details(video_ids) if video_ids else []
+        desc_map = {v.get("videoId"): v.get("description", "") for v in video_details}
+        for v in performance.get("videos", []):
+            video_id = v.get("videoId")
+            description = desc_map.get(video_id, "")
+            questions = []
+            if description:
+                questions += fetch_guest_questions(description)
+            questions = [q.strip() for q in questions if isinstance(q, str) and len(q.strip()) > 8 and q.strip().endswith('?')]
+            v["questions"] = questions
 
         return {
             "success": True,
             "guest": guest_name,
-            "performance": performance,
-            "all_questions": all_questions
+            "performance": performance
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Guest performance analysis failed: {e}")
-
+        
 @app.post("/peak-time-instagram")
 def peak_time_instagram(request: PeakTimeInstagram):
     try:

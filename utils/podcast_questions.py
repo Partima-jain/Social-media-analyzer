@@ -1,20 +1,9 @@
 import re
 from transformers import pipeline
 
-# Load zero-shot classifier once (can be reused across calls)
 classifier = pipeline("zero-shot-classification", model="facebook/bart-large-mnli")
 
 def fetch_guest_questions(text: str, threshold: float = 0.7):
-    """
-    Extracts and filters meaningful questions from text using regex + zero-shot ML classification.
-    
-    Args:
-        text (str): Input transcript or text.
-        threshold (float): Confidence threshold for ML classification (default=0.7).
-    
-    Returns:
-        List[str]: Cleaned, unique, meaningful questions.
-    """
 
     if not isinstance(text, str) or not text.strip():
         return []
