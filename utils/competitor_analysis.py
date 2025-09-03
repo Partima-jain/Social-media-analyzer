@@ -410,9 +410,8 @@ class YouTubeCompetitorAnalyzer:
         Provide 5 specific, actionable strategies to beat this competitor. Focus on:
         1. Content strategy improvements
         2. Posting optimization  
-        3. Hook/title improvements
-        4. Format diversification
-        5. Engagement tactics
+        3. Format diversification
+        4. Engagement tactics
 
         Be specific and data-driven in your recommendations.
         """
@@ -516,35 +515,48 @@ class YouTubeCompetitorAnalyzer:
                 your_growth = extract_growth_percent(your_growth)
             your_channel_data["growth"] = your_growth
 
-            leaderboard = []
-            for idx, c in enumerate(sorted_leaderboard, 1):
+            
+            def calc_leaderboard_score(engagement_rate, posting_frequency, growth):
+               return round(
+                    (0.5 * engagement_rate) +
+                    (0.2 * posting_frequency) +
+                    (0.3 * growth), 2
+                )
+
+            leaderboard_unsorted = []
+            for c in [your_channel_data] + successful_competitors:
+                engagement_rate = float(c.get("engagement_rate", 0))
+                posting_frequency = float(c.get("posting_frequency_per_week", 0))
                 if c.get("channel_id") == your_channel_data.get("channel_id"):
                     growth_val = your_growth
                 else:
                     growth_val = extract_growth_percent(
                         c.get("growth", {}) if isinstance(c.get("growth", {}), dict) else {}
                     )
-                entry = {
+                leaderboard_score = calc_leaderboard_score(engagement_rate, posting_frequency, growth_val)
+                leaderboard_unsorted.append({
                     "channel_id": c.get("channel_id"),
                     "channel_name": c.get("channel_name"),
-                    "engagement_rate": round(float(c.get("engagement_rate", 0)), 2),
-                    "posting_frequency_per_week": c.get("posting_frequency_per_week", 0),
+                    "engagement_rate": round(engagement_rate, 2),
+                    "posting_frequency_per_week": posting_frequency,
                     "content_format": c.get("content_format_mix_percent", {}),
-                    "leaderboard_score": round(float(c.get("engagement_rate", 0)), 2),
-                    "growth": growth_val,
-                    "ranking": idx
-                }
-                leaderboard.append(entry)
+                    "leaderboard_score": leaderboard_score,
+                    "growth": growth_val
+                })
+
+            leaderboard_sorted = sorted(leaderboard_unsorted, key=lambda x: x["leaderboard_score"], reverse=True)
+            for idx, entry in enumerate(leaderboard_sorted, 1):
+                entry["ranking"] = idx
 
             return {
                 "success": True,
                 "your_channel": your_channel_data,
                 "competitor_analyses": competitor_analyses,
-                "leaderboard": leaderboard,
+                "leaderboard": leaderboard_sorted,
                 "summary": {
                     "total_competitors_analyzed": len([c for c in competitor_analyses if c.get("success")]),
                     "failed_competitors": len([c for c in competitor_analyses if not c.get("success")]),
-                    "your_ranking": next((i+1 for i, c in enumerate(leaderboard) if c.get("channel_id") == your_channel_data.get("channel_id")), None)
+                    "your_ranking": next((i+1 for i, c in enumerate(leaderboard_sorted) if c.get("channel_id") == your_channel_data.get("channel_id")), None)
                 },
                 "growth": your_growth,
                 "message": "Competitor analysis completed successfully"
