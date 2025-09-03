@@ -249,8 +249,6 @@ class YouTubeCompetitorAnalyzer:
         metrics["engagement_rate"] = self.calculate_engagement_rate(videos)
         metrics["posting_frequency_per_week"] = self.calculate_posting_frequency(recent_videos)
         metrics["content_format_mix_percent"] = self.calculate_format_mix(videos)
-        metrics["growth_velocity_per_week"] = self.estimate_growth_velocity(videos)
-        metrics["performance_scores"] = self.calculate_performance_scores(videos, channel_data)
         return metrics
 
     def calculate_engagement_rate(self, videos: List[Dict[str, Any]]) -> float:
@@ -305,57 +303,12 @@ class YouTubeCompetitorAnalyzer:
     def analyze_hook_structure(self, videos: List[Dict[str, Any]]) -> List[str]:
         return [video.get("title", "")[:100] for video in videos[:15] if video.get("title")]
 
-    def estimate_growth_velocity(self, videos: List[Dict[str, Any]]) -> float:
-        if not videos:
-            return 0.0
-        
-        sorted_videos = sorted(
-            [v for v in videos if v.get("published_at")],
-            key=lambda x: x["published_at"]
-        )
-        
-        if len(sorted_videos) < 5:
-            return 0.0
-        
-        recent_videos = sorted_videos[-10:]
-        older_videos = sorted_videos[:10]
-        
-        recent_avg_views = sum(v.get("view_count", 0) for v in recent_videos) / len(recent_videos)
-        older_avg_views = sum(v.get("view_count", 0) for v in older_videos) / len(older_videos)
-        
-        if older_avg_views == 0:
-            return 0.0
-        
-        growth_rate = ((recent_avg_views - older_avg_views) / older_avg_views) * 100
-        return round(growth_rate, 2)
-
-    def calculate_performance_scores(self, videos: List[Dict[str, Any]], channel_data: Dict[str, Any]) -> Dict[str, Any]:
-        if not videos:
-            return {}
-        
-        total_views = sum(v.get("view_count", 0) for v in videos)
-        total_likes = sum(v.get("like_count", 0) for v in videos)
-        total_comments = sum(v.get("comment_count", 0) for v in videos)
-        
-        avg_views_per_video = total_views / len(videos) if videos else 0
-        subscriber_count = channel_data.get("subscriber_count", 1)
-        
-        return {
-            "total_recent_views": total_views,
-            "total_recent_videos": len(videos),
-            "avg_views_per_video": round(avg_views_per_video, 0),
-            "views_to_subscriber_ratio": round((avg_views_per_video / subscriber_count) * 100, 2) if subscriber_count > 0 else 0,
-            "total_engagement": total_likes + total_comments,
-            "engagement_per_video": round((total_likes + total_comments) / len(videos), 1) if videos else 0
-        }
 
     def get_empty_metrics(self) -> Dict[str, Any]:
         return {
             "engagement_rate": 0.0,
             "posting_frequency_per_week": 0.0,
             "content_format_mix_percent": {"video": 0, "short": 0, "live": 0, "long_form": 0},
-            "growth_velocity_per_week": 0.0,
-            "performance_scores": {},
             "top_post_breakdowns": []
         }
 
@@ -402,15 +355,11 @@ class YouTubeCompetitorAnalyzer:
         - Engagement Rate: {your_data.get('engagement_rate', 0):.2f}%
         - Posting Frequency: {your_data.get('posting_frequency_per_week', 0)} posts/week  
         - Content Mix: {your_data.get('content_format_mix_percent', {})}
-        - Growth Velocity: {your_data.get('growth_velocity_per_week', 0)}% per week
-        - Avg Views/Video: {your_data.get('performance_scores', {}).get('avg_views_per_video', 0)}
 
         COMPETITOR ({competitor_name}) PERFORMANCE:
         - Engagement Rate: {competitor_data.get('engagement_rate', 0):.2f}%
         - Posting Frequency: {competitor_data.get('posting_frequency_per_week', 0)} posts/week
         - Content Mix: {competitor_data.get('content_format_mix_percent', {})}
-        - Growth Velocity: {competitor_data.get('growth_velocity_per_week', 0)}% per week
-        - Avg Views/Video: {competitor_data.get('performance_scores', {}).get('avg_views_per_video', 0)}
 
         COMPETITOR'S TOP PERFORMING CONTENT:
         {self.format_top_content_for_prompt(competitor_data.get('top_post_breakdowns', []))}
@@ -487,30 +436,37 @@ class YouTubeCompetitorAnalyzer:
             
             your_channel_data["is_your_channel"] = True
 
-            # Prepare leaderboard with only minimal info (no ai_recommendations, is_your_channel, etc.)
-            def leaderboard_entry(channel):
-                # Copy only the fields you want to show in leaderboard
-                fields = [
-                    "channel_id", "channel_name", "description", "subscriber_count",
-                    "total_video_count", "total_view_count", "created_at",
-                    "engagement_rate", "posting_frequency_per_week",
-                    "content_format_mix_percent", "hook_analysis",
-                    "growth_velocity_per_week", "performance_scores", "success"
-                ]
-                return {k: v for k, v in channel.items() if k in fields}
+            def format_content_mix(mix):
+                if not mix:
+                    return ""
+                parts = []
+                for k, v in mix.items():
+                    label = k if k != "short" else "shorts"
+                    parts.append(f"{label.capitalize()}: {v}%")
+                return " ".join(parts)
 
             all_channels_for_leaderboard = [your_channel_data] + successful_competitors
-            complete_leaderboard = [
-                leaderboard_entry(c) for c in sorted(
-                    all_channels_for_leaderboard,
-                    key=lambda x: x.get("engagement_rate", 0),
-                    reverse=True
-                )
-            ]
+            sorted_leaderboard = sorted(
+                all_channels_for_leaderboard,
+                key=lambda x: x.get("engagement_rate", 0),
+                reverse=True
+            )
+
+            leaderboard = []
+            for idx, c in enumerate(sorted_leaderboard, 1):
+                leaderboard.append({
+                    "channel_id": c.get("channel_id"),
+                    "channel_name": c.get("channel_name"),
+                    "engagement_rate": round(float(c.get("engagement_rate", 0)), 2),
+                    "posting_frequency_per_week": c.get("posting_frequency_per_week", 0),
+                    "content_format": c.get("content_format_mix_percent", {}),
+                    "leaderboard_score": round(float(c.get("engagement_rate", 0)), 2),
+                    "ranking": idx
+                })
 
             ai_recommendations = []
             if successful_competitors:
-                top_competitor = leaderboard[0]
+                top_competitor = sorted_leaderboard[0]
                 ai_recommendations = self.generate_ai_recommendations(your_channel_data, top_competitor)
             your_channel_data["ai_recommendations"] = ai_recommendations
 
@@ -524,11 +480,11 @@ class YouTubeCompetitorAnalyzer:
                 "success": True,
                 "your_channel": your_channel_data,
                 "competitor_analyses": competitor_analyses,
-                "leaderboard": complete_leaderboard,
+                "leaderboard": leaderboard,
                 "summary": {
                     "total_competitors_analyzed": len([c for c in competitor_analyses if c.get("success")]),
                     "failed_competitors": len([c for c in competitor_analyses if not c.get("success")]),
-                    "your_ranking": next((i+1 for i, c in enumerate(complete_leaderboard) if c.get("channel_id") == your_channel_data.get("channel_id")), None)
+                    "your_ranking": next((i+1 for i, c in enumerate(leaderboard) if c.get("channel_id") == your_channel_data.get("channel_id")), None)
                 },
                 "message": "Competitor analysis completed successfully"
             }
