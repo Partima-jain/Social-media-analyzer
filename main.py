@@ -1,4 +1,5 @@
 from typing import Optional,List
+import db
 from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response,File, Form,Body
 from fastapi.responses import PlainTextResponse,RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -95,16 +96,6 @@ uploads_dir = Path("uploads")
 uploads_dir.mkdir(exist_ok=True)
 
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
-
-# Dependency to get DB session
-def get_db():
-    from db.database import SessionLocal  # adjust import if needed
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
 
 
 async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
@@ -1808,25 +1799,13 @@ async def youtube_competitor_analysis(request: CompetitorAnalysisRequest):
         return {"status": "error", "message": str(e)}
 
 @app.post("/competitor-data")
-def upsert_competitor_data_endpoint(data: CompetitorDataIn, db: Session = Depends(get_db)):
-    obj = upsert_competitor_data(db, data.channel_id, data.competitors)
-    return {
-        "channel_id": obj.channel_id,
-        "competitors": obj.competitors,
-        "created_at": obj.created_at.isoformat(),
-        "updated_at": obj.updated_at.isoformat()
-    }
-
+def upsert_competitor_data_endpoint(data: CompetitorDataIn):
+    result = upsert_competitor_data(data.channel_id, data.competitors)
+    return result
 
 @app.get("/competitor-data/{channel_id}")
-def get_competitor_data_endpoint(channel_id: str, db: Session = Depends(get_db)):
-    obj = get_competitor_data(db, channel_id)
-    if not obj:
+def get_competitor_data_endpoint(channel_id: str):
+    result = get_competitor_data(channel_id)
+    if not result:
         raise HTTPException(status_code=404, detail="Competitor data not found")
-    return {
-        "channel_id": obj.channel_id,
-        "competitors": obj.competitors,
-        "created_at": obj.created_at.isoformat(),
-        "updated_at": obj.updated_at.isoformat()
-    }
-
+    return result

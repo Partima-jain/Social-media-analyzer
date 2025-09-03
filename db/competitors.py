@@ -1,11 +1,19 @@
 from db.models import CompetitorData
-def upsert_competitor_data(session, channel_id, competitors):
-   
+from sqlalchemy.orm import sessionmaker
+from db import engine
+import logging
+
+log = logging.getLogger(__name__)
+SessionLocal = sessionmaker(bind=engine)
+
+def upsert_competitor_data(channel_id, competitors):
+
     from sqlalchemy.exc import SQLAlchemyError
     from datetime import datetime
 
+    db = SessionLocal()
     try:
-        obj = session.query(CompetitorData).filter_by(channel_id=channel_id).first()
+        obj = db.query(CompetitorData).filter_by(channel_id=channel_id).first()
         if obj:
             obj.competitors = competitors
             obj.updated_at = datetime.utcnow()
@@ -16,13 +24,35 @@ def upsert_competitor_data(session, channel_id, competitors):
                 created_at=datetime.utcnow(),
                 updated_at=datetime.utcnow()
             )
-            session.add(obj)
-        session.commit()
-        return obj
+            db.add(obj)
+        db.commit()
+        result = {
+            "channel_id": obj.channel_id,
+            "competitors": obj.competitors,
+            "created_at": obj.created_at.isoformat(),
+            "updated_at": obj.updated_at.isoformat()
+        }
+        return result
     except SQLAlchemyError as e:
-        session.rollback()
+        db.rollback()
         raise e
+    finally:
+        db.close()
 
-def get_competitor_data(session, channel_id):
-    return session.query(CompetitorData).filter_by(channel_id=channel_id).first()
+def get_competitor_data(channel_id):
+   
+    db = SessionLocal()
+    try:
+        obj = db.query(CompetitorData).filter_by(channel_id=channel_id).first()
+        if not obj:
+            return None
+        result = {
+            "channel_id": obj.channel_id,
+            "competitors": obj.competitors,
+            "created_at": obj.created_at.isoformat(),
+            "updated_at": obj.updated_at.isoformat()
+        }
+        return result
+    finally:
+        db.close()
 
