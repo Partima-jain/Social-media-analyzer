@@ -810,11 +810,33 @@ def get_channel_id(request: YouTubeURLRequest):
             )
         
         channel_id = get_channel_id_from_url(request.youtube_url.strip())
+        channel_name = None
+        profile_picture = None
+
+        # Fetch channel name and profile picture using YouTube Data API if channel_id is found
+        if channel_id:
+            YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
+            if not YOUTUBE_API_KEY:
+                raise HTTPException(status_code=500, detail="Missing YOUTUBE_API_KEY")
+            url = (
+                f"https://www.googleapis.com/youtube/v3/channels"
+                f"?part=snippet&id={channel_id}&key={YOUTUBE_API_KEY}"
+            )
+            resp = requests.get(url, timeout=10)
+            if resp.status_code == 200:
+                data = resp.json()
+                items = data.get("items", [])
+                if items:
+                    snippet = items[0].get("snippet", {})
+                    channel_name = snippet.get("title")
+                    profile_picture = snippet.get("thumbnails", {}).get("high", {}).get("url")
         
         return {
             "success": True,
             "youtube_url": request.youtube_url,
             "channel_id": channel_id,
+            "channel_name": channel_name,
+            "profile_picture": profile_picture,
             "message": "Channel ID extracted successfully"
         }
         
