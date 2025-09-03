@@ -7,6 +7,9 @@ import logging
 import openai
 from models.models import CompetitorAnalysisRequest
 import re
+from dotenv import load_dotenv
+
+load_dotenv()
 
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)
@@ -39,16 +42,56 @@ class YouTubeCompetitorAnalyzer:
                 
                 for item in items:
                     if item["snippet"]["title"].lower() == channel_name_or_id.lower():
-                        return item["snippet"]["channelId"]
-                
+                        return item["id"]["channelId"]
+
                 if items:
-                    return items[0]["snippet"]["channelId"]
-            
+                    return items[0]["id"]["channelId"]
+
             logger.warning(f"Channel not found: {channel_name_or_id}")
             return None
             
         except Exception as e:
             logger.error(f"Error searching for channel {channel_name_or_id}: {str(e)}")
+            return None
+
+    def fetch_channel_basic_info(self, channel_id: str) -> Optional[Dict[str, Any]]:
+        channel_url = (
+            f"https://www.googleapis.com/youtube/v3/channels"
+            f"?part=snippet,statistics,brandingSettings&id={channel_id}&key={self.api_key}"
+        )
+
+        try:
+            response = requests.get(channel_url, timeout=10)
+            if response.status_code != 200:
+                logger.error(f"fetch_channel_basic_info failed for {channel_id}: {response.text}")
+                if response.status_code == 403 and "quota" in response.text.lower():
+                    raise RuntimeError("YouTube Data API quota exceeded. Please check your API quota and try again later.")
+                return None
+
+            data = response.json()
+            logger.debug(f"fetch_channel_basic_info response for {channel_id}: {data}")
+            items = data.get("items", [])
+            if not items:
+                logger.error(f"fetch_channel_basic_info got no items for {channel_id}: {data}")
+                return None
+
+            channel_info = items[0]
+            stats = channel_info.get("statistics", {})
+
+            return {
+                "channel_id": channel_id,
+                "channel_name": channel_info["snippet"].get("title", "Unknown"),
+                "description": channel_info["snippet"].get("description", ""),
+                "subscriber_count": int(stats.get("subscriberCount", 0)),
+                "total_video_count": int(stats.get("videoCount", 0)),
+                "total_view_count": int(stats.get("viewCount", 0)),
+                "created_at": channel_info["snippet"].get("publishedAt"),
+            }
+        except RuntimeError as e:
+            logger.error(str(e))
+            raise
+        except Exception as e:
+            logger.error(f"Exception in fetch_channel_basic_info for {channel_id}: {str(e)}")
             return None
 
     def fetch_comprehensive_channel_data(self, channel_id: str) -> Optional[Dict[str, Any]]:
@@ -67,36 +110,12 @@ class YouTubeCompetitorAnalyzer:
             logger.info(f"Successfully fetched data for channel: {channel_data.get('channel_name')}")
             return channel_data
             
+        except RuntimeError as e:
+            logger.error(f"Quota error: {str(e)}")
+            raise
         except Exception as e:
             logger.error(f"Error fetching channel data for {channel_id}: {str(e)}")
             return None
-
-    def fetch_channel_basic_info(self, channel_id: str) -> Optional[Dict[str, Any]]:
-        channel_url = (
-            f"https://www.googleapis.com/youtube/v3/channels"
-            f"?part=snippet,statistics,brandingSettings&id={channel_id}&key={self.api_key}"
-        )
-        
-        response = requests.get(channel_url, timeout=10)
-        if response.status_code != 200:
-            return None
-        
-        items = response.json().get("items", [])
-        if not items:
-            return None
-        
-        channel_info = items[0]
-        stats = channel_info.get("statistics", {})
-        
-        return {
-            "channel_id": channel_id,
-            "channel_name": channel_info["snippet"].get("title", "Unknown"),
-            "description": channel_info["snippet"].get("description", ""),
-            "subscriber_count": int(stats.get("subscriberCount", 0)),
-            "total_video_count": int(stats.get("videoCount", 0)),
-            "total_view_count": int(stats.get("viewCount", 0)),
-            "created_at": channel_info["snippet"].get("publishedAt"),
-        }
 
     def fetch_recent_videos(self, channel_id: str, max_results: int = 100) -> List[Dict[str, Any]]:
         video_ids = self.get_video_ids(channel_id, max_results)
@@ -460,7 +479,10 @@ class YouTubeCompetitorAnalyzer:
                 return {"success": False, "error": "Provide between 1 and 5 competitor channel names"}
             
             logger.info(f"Fetching data for your channel: {request.channel_id}")
-            your_channel_data = self.fetch_comprehensive_channel_data(request.channel_id)
+            try:
+                your_channel_data = self.fetch_comprehensive_channel_data(request.channel_id)
+            except RuntimeError as e:
+                return {"success": False, "error": str(e)}
             
             if not your_channel_data:
                 return {"success": False, "error": "Could not fetch your channel data"}
