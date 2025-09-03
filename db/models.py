@@ -2,6 +2,7 @@ from sqlalchemy import Column, Integer, Float, String, DateTime, Text, ForeignKe
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.dialects.mysql import BIGINT, VARCHAR, DECIMAL, TIMESTAMP, TEXT, LONGTEXT, INTEGER
 from sqlalchemy.orm import relationship
+from sqlalchemy.dialects.mysql import JSON as MYSQL_JSON
 import datetime
 from datetime import datetime
 Base = declarative_base()
@@ -264,3 +265,12 @@ class CommentAnalysisSummary(Base):
 
     updated_at = Column(DateTime, default=datetime.utcnow)
 
+
+
+class CompetitorData(Base):
+    __tablename__ = "competitor_data"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    channel_id = Column(String(100), nullable=False, unique=True, index=True)
+    competitors = Column(MYSQL_JSON, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

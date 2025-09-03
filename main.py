@@ -12,7 +12,7 @@ from decimal import Decimal
 import secrets
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,PeakTimeInstagram,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,CompetitorAnalysisRequest, InstagramDataRequest
+from models.models import (BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,PeakTimeInstagram,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,CompetitorAnalysisRequest, InstagramDataRequest,CompetitorDataIn)
 from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_growth_suggestions,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics, fetch_and_store_instagram_data
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
@@ -39,6 +39,10 @@ from utils.instagram_virality import get_instagram_trends,get_instagram_hashtag_
 from utils.podcast_questions import fetch_guest_questions
 import xml.etree.ElementTree as ET
 import re
+from sqlalchemy.orm import Session
+from db.competitors import upsert_competitor_data, get_competitor_data
+from db.models import CompetitorData
+
 
 
 logging.basicConfig(
@@ -91,6 +95,17 @@ uploads_dir = Path("uploads")
 uploads_dir.mkdir(exist_ok=True)
 
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+
+# Dependency to get DB session
+def get_db():
+    from db.database import SessionLocal  # adjust import if needed
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
 
 async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
     token = credentials.credentials
@@ -1769,4 +1784,27 @@ async def youtube_competitor_analysis(request: CompetitorAnalysisRequest):
         return result
     except Exception as e:
         return {"status": "error", "message": str(e)}
+
+@app.post("/competitor-data")
+def upsert_competitor_data_endpoint(data: CompetitorDataIn, db: Session = Depends(get_db)):
+    obj = upsert_competitor_data(db, data.channel_id, data.competitors)
+    return {
+        "channel_id": obj.channel_id,
+        "competitors": obj.competitors,
+        "created_at": obj.created_at.isoformat(),
+        "updated_at": obj.updated_at.isoformat()
+    }
+
+
+@app.get("/competitor-data/{channel_id}")
+def get_competitor_data_endpoint(channel_id: str, db: Session = Depends(get_db)):
+    obj = get_competitor_data(db, channel_id)
+    if not obj:
+        raise HTTPException(status_code=404, detail="Competitor data not found")
+    return {
+        "channel_id": obj.channel_id,
+        "competitors": obj.competitors,
+        "created_at": obj.created_at.isoformat(),
+        "updated_at": obj.updated_at.isoformat()
+    }
 

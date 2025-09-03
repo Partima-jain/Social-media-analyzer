@@ -436,15 +436,6 @@ class YouTubeCompetitorAnalyzer:
             
             your_channel_data["is_your_channel"] = True
 
-            def format_content_mix(mix):
-                if not mix:
-                    return ""
-                parts = []
-                for k, v in mix.items():
-                    label = k if k != "short" else "shorts"
-                    parts.append(f"{label.capitalize()}: {v}%")
-                return " ".join(parts)
-
             all_channels_for_leaderboard = [your_channel_data] + successful_competitors
             sorted_leaderboard = sorted(
                 all_channels_for_leaderboard,

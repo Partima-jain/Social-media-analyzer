@@ -1,5 +1,5 @@
 from pydantic import BaseModel, EmailStr
-from typing import Optional,List
+from typing import Optional,List,Any
 from fastapi import Form
 import json
 
@@ -190,3 +190,7 @@ class CompetitorAnalysisRequest(BaseModel):
     channel_id: str
     competitors: List[str]
     
+class CompetitorDataIn(BaseModel):
+    channel_id: str
+    competitors: Any
+
