@@ -25,7 +25,6 @@ class YouTubeCompetitorAnalyzer:
             raise ValueError("YOUTUBE_API_KEY environment variable is required")
     
     def search_channel_id(self, channel_name_or_id: str) -> Optional[str]:
-        # If input looks like a channel ID, use it directly
         if channel_name_or_id.startswith("UC") and len(channel_name_or_id) == 24:
             return channel_name_or_id
         
@@ -105,8 +104,6 @@ class YouTubeCompetitorAnalyzer:
             metrics = self.calculate_channel_metrics(videos, channel_data)
             
             channel_data.update(metrics)
-            channel_data["videos"] = videos
-            
             logger.info(f"Successfully fetched data for channel: {channel_data.get('channel_name')}")
             return channel_data
             
@@ -117,14 +114,14 @@ class YouTubeCompetitorAnalyzer:
             logger.error(f"Error fetching channel data for {channel_id}: {str(e)}")
             return None
 
-    def fetch_recent_videos(self, channel_id: str, max_results: int = 100) -> List[Dict[str, Any]]:
+    def fetch_recent_videos(self, channel_id: str, max_results: int = 30) -> List[Dict[str, Any]]:
         video_ids = self.get_video_ids(channel_id, max_results)
         
         if not video_ids:
             return []
         
         videos = []
-        batch_size = 50
+        batch_size = 30
         
         for i in range(0, len(video_ids), batch_size):
             batch_ids = video_ids[i:i + batch_size]
@@ -137,12 +134,15 @@ class YouTubeCompetitorAnalyzer:
         video_ids = []
         next_page_token = ""
         results_per_page = min(50, max_results)
+        
+        published_after = (datetime.utcnow() - timedelta(days=60)).isoformat("T") + "Z"
 
         while len(video_ids) < max_results:
             search_url = (
                 f"https://www.googleapis.com/youtube/v3/search"
                 f"?part=id&channelId={channel_id}&maxResults={results_per_page}"
                 f"&order=date&type=video&key={self.api_key}"
+                f"&publishedAfter={published_after}"
             )
             if next_page_token:
                 search_url += f"&pageToken={next_page_token}"
@@ -249,18 +249,11 @@ class YouTubeCompetitorAnalyzer:
         metrics = {}
         
         metrics["engagement_rate"] = self.calculate_engagement_rate(videos)
-        
         metrics["posting_frequency_per_week"] = self.calculate_posting_frequency(recent_videos)
-        
         metrics["content_format_mix_percent"] = self.calculate_format_mix(videos)
-
-        metrics["hooks_sample"] = self.analyze_hook_structure(videos)
         metrics["hook_analysis"] = self.get_hook_patterns(videos)
-
         metrics["growth_velocity_per_week"] = self.estimate_growth_velocity(videos)
-
         metrics["performance_scores"] = self.calculate_performance_scores(videos, channel_data)
-
         return metrics
 
     def calculate_engagement_rate(self, videos: List[Dict[str, Any]]) -> float:
@@ -384,7 +377,6 @@ class YouTubeCompetitorAnalyzer:
             "engagement_rate": 0.0,
             "posting_frequency_per_week": 0.0,
             "content_format_mix_percent": {"video": 0, "short": 0, "live": 0, "long_form": 0},
-            "hooks_sample": [],
             "hook_analysis": {},
             "growth_velocity_per_week": 0.0,
             "performance_scores": {},
@@ -492,9 +484,7 @@ class YouTubeCompetitorAnalyzer:
             
             for competitor_name in request.competitors:
                 logger.info(f"Analyzing competitor: {competitor_name}")
-                
                 competitor_channel_id = self.search_channel_id(competitor_name)
-                
                 if not competitor_channel_id:
                     competitor_analyses.append({
                         "channel_name": competitor_name,
@@ -502,9 +492,7 @@ class YouTubeCompetitorAnalyzer:
                         "success": False
                     })
                     continue
-                
                 competitor_data = self.fetch_comprehensive_channel_data(competitor_channel_id)
-                
                 if not competitor_data:
                     competitor_analyses.append({
                         "channel_name": competitor_name,
@@ -513,7 +501,6 @@ class YouTubeCompetitorAnalyzer:
                         "success": False
                     })
                     continue
-                
                 competitor_data["success"] = True
                 competitor_analyses.append(competitor_data)
                 successful_competitors.append(competitor_data)
@@ -538,6 +525,12 @@ class YouTubeCompetitorAnalyzer:
                 ai_recommendations = self.generate_ai_recommendations(your_channel_data, top_competitor)
             your_channel_data["ai_recommendations"] = ai_recommendations
 
+            your_channel_data.pop("hooks_sample", None)
+            your_channel_data.pop("videos", None)
+            for comp in competitor_analyses:
+                comp.pop("hooks_sample", None)
+                comp.pop("videos", None)
+
             return {
                 "success": True,
                 "your_channel": your_channel_data,
@@ -550,11 +543,10 @@ class YouTubeCompetitorAnalyzer:
                 },
                 "message": "Competitor analysis completed successfully"
             }
-            
         except Exception as e:
             logger.error(f"Error in competitor analysis: {str(e)}")
             return {
                 "success": False,
                 "error": f"Analysis failed: {str(e)}"
             }
-
+              
