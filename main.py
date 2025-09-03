@@ -1663,7 +1663,6 @@ def guest_performance(payload: dict):
             questions = []
             if description:
                 questions += fetch_guest_questions(description)
-            questions = [q.strip() for q in questions if isinstance(q, str) and len(q.strip()) > 8 and q.strip().endswith('?')]
             v["questions"] = questions
 
         return {
