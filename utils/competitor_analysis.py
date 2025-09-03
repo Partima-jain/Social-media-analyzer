@@ -235,7 +235,6 @@ class YouTubeCompetitorAnalyzer:
         
         now = datetime.now(timezone.utc)
         recent_cutoff = now - timedelta(days=90)
-        # Split videos into 0-30 days (this month), 30-60 days (previous month)
         videos_0_30 = []
         videos_30_60 = []
         for v in videos:
@@ -252,7 +251,6 @@ class YouTubeCompetitorAnalyzer:
             elif 30 <= delta_days < 60:
                 videos_30_60.append(v)
 
-        # Calculate metrics for all, 0-30, and 30-60 days
         engagement_rate_all = self.calculate_engagement_rate(videos)
         posting_freq_all = self.calculate_posting_frequency([
             v for v in videos if v.get("published_at")
@@ -267,7 +265,6 @@ class YouTubeCompetitorAnalyzer:
         posting_freq_30_60 = self.calculate_posting_frequency(videos_30_60)
         content_count_30_60 = len(videos_30_60)
 
-        # Growth calculations (current - previous) / (previous or 1) * 100
         def calc_growth(current, previous):
             if previous == 0:
                 return 100.0 if current > 0 else 0.0
@@ -349,10 +346,6 @@ class YouTubeCompetitorAnalyzer:
         
         total = sum(format_counts.values()) or 1
         return {k: round((v / total) * 100, 1) for k, v in format_counts.items()}
-
-    def analyze_hook_structure(self, videos: List[Dict[str, Any]]) -> List[str]:
-        return [video.get("title", "")[:100] for video in videos[:15] if video.get("title")]
-
 
     def get_empty_metrics(self) -> Dict[str, Any]:
         return {
@@ -505,7 +498,6 @@ class YouTubeCompetitorAnalyzer:
                 comp.pop("hooks_sample", None)
                 comp.pop("videos", None)
 
-            # --- Calculate single growth percent for your_channel_data ---
             def extract_growth_percent(growth_data):
                 if not isinstance(growth_data, dict):
                     return 0.0
@@ -519,16 +511,13 @@ class YouTubeCompetitorAnalyzer:
                     return round(sum(vals) / len(vals), 2)
                 return 0.0
 
-            # Calculate and flatten growth for your_channel_data
             your_growth = your_channel_data.get("growth", 0.0)
             if isinstance(your_growth, dict):
                 your_growth = extract_growth_percent(your_growth)
             your_channel_data["growth"] = your_growth
 
-            # Add growth to leaderboard entries
             leaderboard = []
             for idx, c in enumerate(sorted_leaderboard, 1):
-                # For your channel, use the already-calculated growth value
                 if c.get("channel_id") == your_channel_data.get("channel_id"):
                     growth_val = your_growth
                 else:
