@@ -233,22 +233,72 @@ class YouTubeCompetitorAnalyzer:
         if not videos:
             return self.get_empty_metrics()
         
-        recent_cutoff = datetime.now(timezone.utc) - timedelta(days=90)
-        recent_videos = [
-            v for v in videos
-            if v.get("published_at")
-            and (
-                (lambda dt: datetime.fromisoformat(dt.replace("Z", "+00:00")) if "Z" in dt else datetime.fromisoformat(dt))(
-                    v["published_at"]
-                ).astimezone(timezone.utc) > recent_cutoff
-            )
-        ]
-        
-        metrics = {}
-        
-        metrics["engagement_rate"] = self.calculate_engagement_rate(videos)
-        metrics["posting_frequency_per_week"] = self.calculate_posting_frequency(recent_videos)
-        metrics["content_format_mix_percent"] = self.calculate_format_mix(videos)
+        now = datetime.now(timezone.utc)
+        recent_cutoff = now - timedelta(days=90)
+        # Split videos into 0-30 days (this month), 30-60 days (previous month)
+        videos_0_30 = []
+        videos_30_60 = []
+        for v in videos:
+            published_at = v.get("published_at")
+            if not published_at:
+                continue
+            try:
+                dt = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+            except Exception:
+                continue
+            delta_days = (now - dt).days
+            if 0 <= delta_days < 30:
+                videos_0_30.append(v)
+            elif 30 <= delta_days < 60:
+                videos_30_60.append(v)
+
+        # Calculate metrics for all, 0-30, and 30-60 days
+        engagement_rate_all = self.calculate_engagement_rate(videos)
+        posting_freq_all = self.calculate_posting_frequency([
+            v for v in videos if v.get("published_at")
+        ])
+        format_mix_all = self.calculate_format_mix(videos)
+
+        engagement_rate_0_30 = self.calculate_engagement_rate(videos_0_30)
+        posting_freq_0_30 = self.calculate_posting_frequency(videos_0_30)
+        content_count_0_30 = len(videos_0_30)
+
+        engagement_rate_30_60 = self.calculate_engagement_rate(videos_30_60)
+        posting_freq_30_60 = self.calculate_posting_frequency(videos_30_60)
+        content_count_30_60 = len(videos_30_60)
+
+        # Growth calculations (current - previous) / (previous or 1) * 100
+        def calc_growth(current, previous):
+            if previous == 0:
+                return 100.0 if current > 0 else 0.0
+            return round(((current - previous) / previous) * 100, 2)
+
+        engagement_rate_growth = calc_growth(engagement_rate_0_30, engagement_rate_30_60)
+        posting_freq_growth = calc_growth(posting_freq_0_30, posting_freq_30_60)
+        content_count_growth = calc_growth(content_count_0_30, content_count_30_60)
+
+        metrics = {
+            "engagement_rate": engagement_rate_all,
+            "posting_frequency_per_week": posting_freq_all,
+            "content_format_mix_percent": format_mix_all,
+            "growth": {
+                "engagement_rate": {
+                    "this_month": engagement_rate_0_30,
+                    "previous_month": engagement_rate_30_60,
+                    "growth_percent": engagement_rate_growth
+                },
+                "posting_frequency": {
+                    "this_month": posting_freq_0_30,
+                    "previous_month": posting_freq_30_60,
+                    "growth_percent": posting_freq_growth
+                },
+                "content_count": {
+                    "this_month": content_count_0_30,
+                    "previous_month": content_count_30_60,
+                    "growth_percent": content_count_growth
+                }
+            }
+        }
         return metrics
 
     def calculate_engagement_rate(self, videos: List[Dict[str, Any]]) -> float:
@@ -443,18 +493,6 @@ class YouTubeCompetitorAnalyzer:
                 reverse=True
             )
 
-            leaderboard = []
-            for idx, c in enumerate(sorted_leaderboard, 1):
-                leaderboard.append({
-                    "channel_id": c.get("channel_id"),
-                    "channel_name": c.get("channel_name"),
-                    "engagement_rate": round(float(c.get("engagement_rate", 0)), 2),
-                    "posting_frequency_per_week": c.get("posting_frequency_per_week", 0),
-                    "content_format": c.get("content_format_mix_percent", {}),
-                    "leaderboard_score": round(float(c.get("engagement_rate", 0)), 2),
-                    "ranking": idx
-                })
-
             ai_recommendations = []
             if successful_competitors:
                 top_competitor = sorted_leaderboard[0]
@@ -467,6 +505,48 @@ class YouTubeCompetitorAnalyzer:
                 comp.pop("hooks_sample", None)
                 comp.pop("videos", None)
 
+            # --- Calculate single growth percent for your_channel_data ---
+            def extract_growth_percent(growth_data):
+                if not isinstance(growth_data, dict):
+                    return 0.0
+                vals = []
+                for k in ("engagement_rate", "posting_frequency", "content_count"):
+                    v = growth_data.get(k, {})
+                    percent = v.get("growth_percent", None)
+                    if percent is not None:
+                        vals.append(abs(percent))
+                if vals:
+                    return round(sum(vals) / len(vals), 2)
+                return 0.0
+
+            # Calculate and flatten growth for your_channel_data
+            your_growth = your_channel_data.get("growth", 0.0)
+            if isinstance(your_growth, dict):
+                your_growth = extract_growth_percent(your_growth)
+            your_channel_data["growth"] = your_growth
+
+            # Add growth to leaderboard entries
+            leaderboard = []
+            for idx, c in enumerate(sorted_leaderboard, 1):
+                # For your channel, use the already-calculated growth value
+                if c.get("channel_id") == your_channel_data.get("channel_id"):
+                    growth_val = your_growth
+                else:
+                    growth_val = extract_growth_percent(
+                        c.get("growth", {}) if isinstance(c.get("growth", {}), dict) else {}
+                    )
+                entry = {
+                    "channel_id": c.get("channel_id"),
+                    "channel_name": c.get("channel_name"),
+                    "engagement_rate": round(float(c.get("engagement_rate", 0)), 2),
+                    "posting_frequency_per_week": c.get("posting_frequency_per_week", 0),
+                    "content_format": c.get("content_format_mix_percent", {}),
+                    "leaderboard_score": round(float(c.get("engagement_rate", 0)), 2),
+                    "growth": growth_val,
+                    "ranking": idx
+                }
+                leaderboard.append(entry)
+
             return {
                 "success": True,
                 "your_channel": your_channel_data,
@@ -477,6 +557,7 @@ class YouTubeCompetitorAnalyzer:
                     "failed_competitors": len([c for c in competitor_analyses if not c.get("success")]),
                     "your_ranking": next((i+1 for i, c in enumerate(leaderboard) if c.get("channel_id") == your_channel_data.get("channel_id")), None)
                 },
+                "growth": your_growth,
                 "message": "Competitor analysis completed successfully"
             }
         except Exception as e:
