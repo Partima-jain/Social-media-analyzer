@@ -1,5 +1,5 @@
-from typing import Optional
-from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response,File, Form
+from typing import Optional,List
+from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response,File, Form,Body
 from fastapi.responses import PlainTextResponse,RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
@@ -12,7 +12,7 @@ from decimal import Decimal
 import secrets
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,PeakTimeInstagram,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,GuestRequest, InstagramDataRequest
+from models.models import BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,PeakTimeInstagram,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,CompetitorAnalysisRequest, InstagramDataRequest
 from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_growth_suggestions,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics, fetch_and_store_instagram_data
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
@@ -1768,4 +1768,145 @@ def subscribe_page_to_instagram(page_id: str, page_access_token: str):
     except Exception:
         return {"error": "invalid_response", "text": resp.text}
 
+@app.post("/youtube/competitor-analysis")
+async def youtube_competitor_analysis(
+    request: CompetitorAnalysisRequest
+):
+    from utils.competitor_analysis import (
+        search_channel_id,
+        fetch_channel_data_from_youtube_api,
+    )
+    import openai
 
+    channel_id = request.channel_id
+    competitors = request.competitors
+
+    if not channel_id or not channel_id.strip():
+        raise HTTPException(status_code=400, detail="channel_id is required")
+    if not competitors or len(competitors) < 1 or len(competitors) > 5:
+        raise HTTPException(status_code=400, detail="Provide between 1 and 5 competitor channel names.")
+
+    your_channel_data = YouTubeDatabase.channel_data(channel_id)
+    if not your_channel_data:
+        your_channel_data = fetch_channel_data_from_youtube_api(channel_id)
+
+    analysis = []
+    for name in competitors:
+        comp_channel_id = search_channel_id(name)
+        if not comp_channel_id:
+            analysis.append({"channel_name": name, "error": "Channel not found"})
+            continue
+
+        comp_data = YouTubeDatabase.channel_data(comp_channel_id)
+        if not comp_data:
+            comp_data = fetch_channel_data_from_youtube_api(comp_channel_id)
+            if comp_data:
+                analysis.append(comp_data)
+            else:
+                analysis.append({"channel_id": comp_channel_id, "error": "No data found"})
+            continue
+
+        engagement_rate = comp_data.get("engagement_rate") or 0
+        videos = comp_data.get("videos", [])
+        posting_freq = 0
+        if videos:
+            dates = [datetime.fromisoformat(v.get("published_at")) for v in videos if v.get("published_at")]
+            if dates:
+                days = (max(dates) - min(dates)).days or 1
+                posting_freq = round(len(dates) / (days / 7), 2) if days > 0 else len(dates)
+        format_counts = {"video": 0, "short": 0, "live": 0}
+        for v in videos:
+            fmt = v.get("format") or "video"
+            if "short" in fmt.lower():
+                format_counts["short"] += 1
+            elif "live" in fmt.lower():
+                format_counts["live"] += 1
+            else:
+                format_counts["video"] += 1
+        total_formats = sum(format_counts.values()) or 1
+        format_mix = {k: round(v / total_formats * 100, 2) for k, v in format_counts.items()}
+        hooks = [v.get("title", "") for v in videos[:10]]
+        snapshots = YouTubeDatabase.get_channel_snapshots(comp_channel_id)
+        growth_velocity = 0
+        if snapshots and len(snapshots) > 1:
+            subs_start = snapshots[0].get("subscriber_count", 0)
+            subs_end = snapshots[-1].get("subscriber_count", 0)
+            days = (snapshots[-1].get("timestamp") - snapshots[0].get("timestamp")).days or 1
+            growth_velocity = round((subs_end - subs_start) / (days / 7), 2) if days > 0 else 0
+        top_posts = sorted(videos, key=lambda v: v.get("view_count", 0), reverse=True)[:3]
+        top_post_breakdowns = [
+            {
+                "video_id": v.get("video_id"),
+                "title": v.get("title"),
+                "caption": v.get("description"),
+                "format": v.get("format", "video"),
+                "views": v.get("view_count"),
+                "likes": v.get("like_count"),
+                "comments": v.get("comment_count"),
+                "hook": v.get("title", ""),
+            }
+            for v in top_posts
+        ]
+        total_views = sum(v.get("view_count", 0) for v in videos)
+        weekly_ranking = {
+            "total_views": total_views,
+            "total_videos": len(videos),
+        }
+
+        gpt_prompt = (
+            f"You are a YouTube growth expert. Here is the data for my channel and a competitor:\n"
+            f"MY CHANNEL:\n"
+            f"Engagement Rate: {your_channel_data.get('engagement_rate', 0) if your_channel_data else 0}\n"
+            f"Posting Frequency: {your_channel_data.get('posting_frequency_per_week', 0) if your_channel_data else 0}\n"
+            f"Content Format Mix: {your_channel_data.get('content_format_mix_percent', {}) if your_channel_data else {}}\n"
+            f"Hooks Sample: {your_channel_data.get('hooks_sample', []) if your_channel_data else []}\n"
+            f"COMPETITOR ({comp_data.get('channel_name', comp_channel_id)}):\n"
+            f"Engagement Rate: {engagement_rate}\n"
+            f"Posting Frequency: {posting_freq}\n"
+            f"Content Format Mix: {format_mix}\n"
+            f"Hooks Sample: {hooks}\n"
+            f"Top Posts: {top_post_breakdowns}\n"
+            f"Based on this, give me 3 specific, actionable suggestions to beat this competitor on YouTube. Be concise."
+        )
+        gpt_suggestion = ""
+        try:
+            openai.api_key = os.getenv("OPENAI_API_KEY")
+            if openai.api_key:
+                completion = openai.ChatCompletion.create(
+                    model="gpt-3.5-turbo",
+                    messages=[
+                        {"role": "system", "content": "You are a YouTube growth expert."},
+                        {"role": "user", "content": gpt_prompt}
+                    ],
+                    max_tokens=200,
+                    temperature=0.7,
+                )
+                gpt_suggestion = completion.choices[0].message.content.strip()
+        except Exception as e:
+            gpt_suggestion = f"AI suggestion unavailable: {e}"
+
+        analysis.append({
+            "channel_id": comp_channel_id,
+            "channel_name": comp_data.get("channel_name"),
+            "engagement_rate": engagement_rate,
+            "posting_frequency_per_week": posting_freq,
+            "content_format_mix_percent": format_mix,
+            # "hooks_sample": hooks,
+            "growth_velocity_per_week": growth_velocity,
+            "visual_leaderboard": weekly_ranking,
+            "top_post_breakdowns": top_post_breakdowns,
+            "ai_recommendations": gpt_suggestion,
+        })
+
+    leaderboard = sorted(
+        [a for a in analysis if "engagement_rate" in a],
+        key=lambda x: x.get("engagement_rate", 0),
+        reverse=True
+    ) + [a for a in analysis if "engagement_rate" not in a]
+
+    return {
+        "success": True,
+        "leaderboard": leaderboard,
+        "analysis": analysis,
+        "message": "Competitor analysis complete"
+    }

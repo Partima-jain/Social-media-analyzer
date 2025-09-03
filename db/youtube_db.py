@@ -427,3 +427,26 @@ class YouTubeDatabase:
         finally:
             db.close()
 
+    @staticmethod
+    def get_channel_snapshots(channel_id: str):
+       
+        from db.models import YouTubeData
+        from db.users_db import get_db_connection
+        db = get_db_connection()
+        try:
+            snapshots = (
+                db.query(YouTubeData)
+                .filter(YouTubeData.channel_id == channel_id)
+                .order_by(YouTubeData.timestamp.asc())
+                .all()
+            )
+            result = []
+            for snap in snapshots:
+                result.append({
+                    "subscriber_count": getattr(snap, "subscriber_count", 0),
+                    "timestamp": getattr(snap, "timestamp", None)
+                })
+            return result
+        finally:
+            db.close()
+

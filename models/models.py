@@ -185,5 +185,8 @@ class InstagramDataRequest(BaseModel):
 
 class PeakTimeInstagram(BaseModel):
     username: Optional[str] = None
-    
+
+class CompetitorAnalysisRequest(BaseModel):
+    channel_id: str
+    competitors: List[str]
     
