@@ -6,8 +6,9 @@ from typing import List, Dict, Optional, Any
 import logging
 import openai
 from models.models import CompetitorAnalysisRequest
+import re
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)
 
 YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
@@ -20,11 +21,15 @@ class YouTubeCompetitorAnalyzer:
         if not self.api_key:
             raise ValueError("YOUTUBE_API_KEY environment variable is required")
     
-    def search_channel_id(self, channel_name: str) -> Optional[str]:
+    def search_channel_id(self, channel_name_or_id: str) -> Optional[str]:
+        # If input looks like a channel ID, use it directly
+        if channel_name_or_id.startswith("UC") and len(channel_name_or_id) == 24:
+            return channel_name_or_id
+        
         try:
             search_url = (
                 f"https://www.googleapis.com/youtube/v3/search"
-                f"?part=snippet&type=channel&q={urllib.parse.quote(channel_name)}"
+                f"?part=snippet&type=channel&q={urllib.parse.quote(channel_name_or_id)}"
                 f"&key={self.api_key}&maxResults=5"
             )
             
@@ -33,17 +38,17 @@ class YouTubeCompetitorAnalyzer:
                 items = response.json().get("items", [])
                 
                 for item in items:
-                    if item["snippet"]["title"].lower() == channel_name.lower():
+                    if item["snippet"]["title"].lower() == channel_name_or_id.lower():
                         return item["snippet"]["channelId"]
                 
                 if items:
                     return items[0]["snippet"]["channelId"]
             
-            logger.warning(f"Channel not found: {channel_name}")
+            logger.warning(f"Channel not found: {channel_name_or_id}")
             return None
             
         except Exception as e:
-            logger.error(f"Error searching for channel {channel_name}: {str(e)}")
+            logger.error(f"Error searching for channel {channel_name_or_id}: {str(e)}")
             return None
 
     def fetch_comprehensive_channel_data(self, channel_id: str) -> Optional[Dict[str, Any]]:
@@ -113,32 +118,33 @@ class YouTubeCompetitorAnalyzer:
         video_ids = []
         next_page_token = ""
         results_per_page = min(50, max_results)
-        
+
         while len(video_ids) < max_results:
             search_url = (
                 f"https://www.googleapis.com/youtube/v3/search"
                 f"?part=id&channelId={channel_id}&maxResults={results_per_page}"
                 f"&order=date&type=video&key={self.api_key}"
-                f"&publishedAfter={(datetime.now() - timedelta(days=180)).isoformat()}Z"
             )
-            
             if next_page_token:
                 search_url += f"&pageToken={next_page_token}"
-            
+
             response = requests.get(search_url, timeout=10)
-            if response.status_code != 200:
-                break
-            
             data = response.json()
+            logger.debug(f"Search API raw response: {data}")
+
             items = data.get("items", [])
-            
             for item in items:
-                video_ids.append(item["id"]["videoId"])
-            
+                vid = item.get("id", {}).get("videoId")
+                if vid:
+                    video_ids.append(vid)
+                else:
+                    logger.warning(f"Unexpected item format: {item}")
+
             next_page_token = data.get("nextPageToken")
             if not next_page_token or len(video_ids) >= max_results:
                 break
-        
+
+        logger.info(f"Fetched {len(video_ids)} video IDs for channel {channel_id}")
         return video_ids[:max_results]
 
     def fetch_video_batch_details(self, video_ids: List[str]) -> List[Dict[str, Any]]:
@@ -185,7 +191,6 @@ class YouTubeCompetitorAnalyzer:
         }
 
     def determine_video_format(self, duration: str, title: str) -> str:
-        import re
         duration_match = re.search(r'PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?', duration)
         
         if duration_match:
@@ -209,7 +214,7 @@ class YouTubeCompetitorAnalyzer:
 
     def calculate_channel_metrics(self, videos: List[Dict[str, Any]], channel_data: Dict[str, Any]) -> Dict[str, Any]:
         if not videos:
-            return self._get_empty_metrics()
+            return self.get_empty_metrics()
         
         recent_cutoff = datetime.now(timezone.utc) - timedelta(days=90)
         recent_videos = [
@@ -236,8 +241,6 @@ class YouTubeCompetitorAnalyzer:
         metrics["growth_velocity_per_week"] = self.estimate_growth_velocity(videos)
 
         metrics["performance_scores"] = self.calculate_performance_scores(videos, channel_data)
-
-        metrics["top_post_breakdowns"] = self.get_top_performing_content(videos)
 
         return metrics
 
@@ -357,28 +360,6 @@ class YouTubeCompetitorAnalyzer:
             "engagement_per_video": round((total_likes + total_comments) / len(videos), 1) if videos else 0
         }
 
-    def get_top_performing_content(self, videos: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        sorted_videos = sorted(videos, key=lambda x: x.get("view_count", 0), reverse=True)[:5]
-        
-        top_content = []
-        for video in sorted_videos:
-            content_data = {
-                "video_id": video.get("video_id"),
-                "title": video.get("title", ""),
-                "hook": video.get("title", "")[:100],
-                "caption": video.get("description", "")[:200] + "..." if len(video.get("description", "")) > 200 else video.get("description", ""),
-                "format": video.get("format", "video"),
-                "views": video.get("view_count", 0),
-                "likes": video.get("like_count", 0),
-                "comments": video.get("comment_count", 0),
-                "published_at": video.get("published_at"),
-                "engagement_rate": round(((video.get("like_count", 0) + video.get("comment_count", 0)) / max(video.get("view_count", 1), 1)) * 100, 2),
-                "thumbnail": video.get("thumbnail", "")
-            }
-            top_content.append(content_data)
-        
-        return top_content
-
     def get_empty_metrics(self) -> Dict[str, Any]:
         return {
             "engagement_rate": 0.0,
@@ -391,10 +372,10 @@ class YouTubeCompetitorAnalyzer:
             "top_post_breakdowns": []
         }
 
-    def generate_ai_recommendations(self, your_data: Dict[str, Any], competitor_data: Dict[str, Any]) -> str:
+    def generate_ai_recommendations(self, your_data: Dict[str, Any], competitor_data: Dict[str, Any]) -> list:
         try:
             if not OPENAI_API_KEY:
-                return "AI recommendations unavailable: OpenAI API key not configured"
+                return ["AI recommendations unavailable: OpenAI API key not configured"]
             
             import openai
             openai.api_key = OPENAI_API_KEY
@@ -409,10 +390,20 @@ class YouTubeCompetitorAnalyzer:
                 max_tokens=400,
                 temperature=0.7,
             )
-            return response.choices[0].message.content.strip()
+            text = response.choices[0].message.content.strip()
+            recommendations = self.parse_recommendations_to_list(text)
+            return recommendations
         except Exception as e:
             logger.error(f"Error generating AI recommendations: {str(e)}")
-            return f"AI recommendations unavailable: {str(e)}"
+            return [f"AI recommendations unavailable: {str(e)}"]
+
+    def parse_recommendations_to_list(self, text: str) -> list:
+        items = re.split(r"\n\s*\d+\.\s*", text)
+        if len(items) > 1:
+            items = [item.strip(" \n-") for item in items[1:]]
+        else:
+            items = [line.strip(" \n-") for line in text.split("\n") if line.strip()]
+        return [item for item in items if item]
 
     def create_recommendation_prompt(self, your_data: Dict[str, Any], competitor_data: Dict[str, Any]) -> str:
         competitor_name = competitor_data.get("channel_name", "Competitor")
@@ -501,10 +492,7 @@ class YouTubeCompetitorAnalyzer:
                     })
                     continue
                 
-                ai_recommendations = self.generate_ai_recommendations(your_channel_data, competitor_data)
-                competitor_data["ai_recommendations"] = ai_recommendations
                 competitor_data["success"] = True
-                
                 competitor_analyses.append(competitor_data)
                 successful_competitors.append(competitor_data)
             
@@ -521,7 +509,13 @@ class YouTubeCompetitorAnalyzer:
                 key=lambda x: x.get("engagement_rate", 0),
                 reverse=True
             )
-            
+
+            ai_recommendations = []
+            if successful_competitors:
+                top_competitor = leaderboard[0]
+                ai_recommendations = self.generate_ai_recommendations(your_channel_data, top_competitor)
+            your_channel_data["ai_recommendations"] = ai_recommendations
+
             return {
                 "success": True,
                 "your_channel": your_channel_data,
