@@ -167,31 +167,49 @@ class YouTubeTopicsExtractor:
 
 
 def fetch_guest_questions(description: str) -> List[str]:
+    """
+    Use OpenAI to extract a list of questions directly from the description, 
+    reducing the number of API calls and leveraging the model's contextual understanding.
+    Falls back to the local extractor if OpenAI is unavailable.
+    """
     try:
+        from openai import OpenAI
+        import os
+        api_key = os.getenv("OPENAI_API_KEY")
+        if not api_key:
+            raise Exception("No OpenAI API key")
+        client = OpenAI(api_key=api_key)
+        prompt = (
+            "Given the following YouTube podcast description, extract a concise list of the main questions or topics covered in the episode. "
+            "Return only the list of questions, one per line, phrased as natural interview questions. "
+            "If a topic is not a question, convert it into a relevant question.\n\n"
+            f"Description:\n{description}\n\nQuestions:"
+        )
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3,
+            max_tokens=512
+        )
+        content = response.choices[0].message.content.strip()
+        questions = [line.strip("-• \t") for line in content.splitlines() if line.strip()]
+        questions = [q if q.endswith("?") else q + "?" for q in questions if len(q) > 5]
+        return questions
+    except Exception:
         extractor = YouTubeTopicsExtractor()
-        
         topics = extractor.extract_topics(
             description=description,
             min_length=3,
             max_length=120,
             remove_duplicates=True
         )
-        
         processed_topics = []
-        
         for topic in topics:
             cleaned_topic = clean_guest_topic(topic)
-            
             if cleaned_topic and len(cleaned_topic.strip()) >= 3:
                 processed_topics.append(cleaned_topic)
-        
-        logger.info(f"Successfully extracted {len(processed_topics)} guest questions/topics")
+        logger.info(f"Successfully extracted {len(processed_topics)} guest questions/topics (fallback)")
         return processed_topics
-        
-    except Exception as e:
-        logger.error(f"Error extracting guest questions: {str(e)}")
-        return []
-
 
 def clean_guest_topic(topic: str) -> str:
    
