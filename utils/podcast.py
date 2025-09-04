@@ -437,9 +437,7 @@ def extract_guest_name_from_video(video):
 
 
 def get_guest_niche(guest_name, title=None, caption=None, description=None):
-    """
-    Use OpenAI to infer the niche of a guest based on their public presence and video context.
-    """
+    
     prompt = f"""
     You are an expert in social media and influencer analytics.
     Given the name of a podcast guest and their video context, determine their primary niche or area of expertise (e.g., Technology, Finance, Health, Comedy, Sports, etc.).
@@ -447,7 +445,6 @@ def get_guest_niche(guest_name, title=None, caption=None, description=None):
 
     Guest: {guest_name}
     """
-    # Add more context if available
     if title or caption or description:
         prompt += "\n\nContext:"
         if title:
@@ -468,40 +465,47 @@ def get_guest_niche(guest_name, title=None, caption=None, description=None):
     except Exception:
         return "Unknown"
 
-def suggest_guests_for_niche(niche, exclude_guests=None, max_results=3, context_examples=None):
-   
+def suggest_guests_for_niche(niche, exclude_guests=None, context_examples=None):
     exclude_guests = exclude_guests or []
     context_str = ""
+    
     if context_examples:
         context_lines = []
         for ex in context_examples:
             line = f"- Guest: {ex.get('guest_name','')}"
             if ex.get('title'):
-                line += f", Title: {ex.get('title')}"
+                line += f", Title: {ex['title']}"
             if ex.get('caption'):
-                line += f", Caption: {ex.get('caption')}"
+                line += f", Caption: {ex['caption']}"
             if ex.get('description'):
-                line += f", Description: {ex.get('description')}"
+                line += f", Description: {ex['description']}"
             context_lines.append(line)
         context_str = "\nHere are some example guests and their video context in this niche:\n" + "\n".join(context_lines)
 
     prompt = f"""
     You are a podcast guest recommender.
-    Suggest {max_results} well-known or emerging personalities who would be great podcast guests in the '{niche}' niche.
+    Suggest 1 well-known or emerging personality who would be a great podcast guest in the '{niche}' niche.
     Do not include these names: {', '.join(exclude_guests)}.
     {context_str}
-    Reply with a comma-separated list of names, no extra words.
+    Reply in the following format:
+    Guest Name - One line reason why they would be a great guest.
     """
+
     try:
         response = client.chat.completions.create(
             model="gpt-4o-mini",
             messages=[{"role": "user", "content": prompt}],
-            temperature=0.2
+            temperature=0.3
         )
-        names = [n.strip() for n in response.choices[0].message.content.split(",") if n.strip()]
-        return names
+        content = response.choices[0].message.content.strip()
+        if " - " in content:
+            guest, reason = content.split(" - ", 1)
+            return {"guest": guest.strip(), "reason": reason.strip()}
+        else:
+            return {"guest": content.strip(), "reason": ""}
     except Exception:
-        return []
+        return {"guest": "", "reason": ""}
+
 
 def suggest_guests_by_niche(top_guests_info):
     

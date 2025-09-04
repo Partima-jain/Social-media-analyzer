@@ -37,7 +37,7 @@ import time
 import os
 from utils.podcast import calculate_guest_performance,list_podcast_playlists,list_episode_video_ids,get_video_details,search_guest_episodes,fetch_video_stats,analyze_sentiment_for_episodes,extract_guest_name_from_video,add_rank_and_virality_to_episodes,suggest_guests_by_niche
 from utils.instagram_virality import get_instagram_trends,get_instagram_hashtag_recommendations,get_instagram_virality_suggestions,suggest_instagram_content
-from utils.podcast_questions import fetch_guest_questions
+from utils.podcast_questions import fetch_guest_questions,get_suggested_questions
 import xml.etree.ElementTree as ET
 import re
 from sqlalchemy.orm import Session
@@ -1676,15 +1676,18 @@ def get_podcast_results(payload: dict):
 def guest_performance(payload: dict):
     try:
         guest_name = payload.get("guest_name")
+        niche = payload.get("niche", "")
         if not guest_name:
             raise HTTPException(status_code=400, detail="guest_name is required")
 
-        video_ids = search_guest_episodes(guest_name, max_results=20)
+        video_ids = search_guest_episodes(guest_name, max_results=10)
         stats = fetch_video_stats(video_ids)
         performance = calculate_guest_performance(stats, guest_name)
 
         video_details = get_video_details(video_ids) if video_ids else []
         desc_map = {v.get("videoId"): v.get("description", "") for v in video_details}
+        all_questions = []
+        trending_topics = []
         for v in performance.get("videos", []):
             video_id = v.get("videoId")
             description = desc_map.get(video_id, "")
@@ -1692,11 +1695,20 @@ def guest_performance(payload: dict):
             if description:
                 questions += fetch_guest_questions(description)
             v["questions"] = questions
+            all_questions.extend(questions)
+            if description:
+                from utils.podcast_questions import YouTubeTopicsExtractor
+                extractor = YouTubeTopicsExtractor()
+                topics = extractor.extract_topics(description)
+                trending_topics.extend(topics)
+
+        suggested_questions = get_suggested_questions(guest_name, niche)
 
         return {
             "success": True,
             "guest": guest_name,
-            "performance": performance
+            "performance": performance,
+            "suggested_questions": suggested_questions
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Guest performance analysis failed: {e}")
@@ -1809,3 +1821,4 @@ def get_competitor_data_endpoint(channel_id: str):
     if not result:
         raise HTTPException(status_code=404, detail="Competitor data not found")
     return result
+   
