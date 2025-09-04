@@ -437,9 +437,7 @@ def extract_guest_name_from_video(video):
 
 
 def get_guest_niche(guest_name, title=None, caption=None, description=None):
-    """
-    Use OpenAI to infer the niche of a guest based on their public presence and video context.
-    """
+    
     prompt = f"""
     You are an expert in social media and influencer analytics.
     Given the name of a podcast guest and their video context, determine their primary niche or area of expertise (e.g., Technology, Finance, Health, Comedy, Sports, etc.).
