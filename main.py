@@ -1452,10 +1452,8 @@ async def video_virality_analysis(
             tmp.write(content_bytes)
             tmp_path = tmp.name
 
-        # --- PATCH: Ensure hashtags_str is a string for re.split ---
         if isinstance(hashtags_str, list):
             hashtags_str = ",".join([str(h) for h in hashtags_str if h])
-        # ----------------------------------------------------------
 
         if channel_id and channel_id.strip():
             if not category_name:
@@ -1676,7 +1674,7 @@ def get_podcast_results(payload: dict):
 def guest_performance(payload: dict):
     try:
         guest_name = payload.get("guest_name")
-        niche = payload.get("niche", "")
+        niche = payload.get("niche", None)
         if not guest_name:
             raise HTTPException(status_code=400, detail="guest_name is required")
 
@@ -1702,7 +1700,10 @@ def guest_performance(payload: dict):
                 topics = extractor.extract_topics(description)
                 trending_topics.extend(topics)
 
-        suggested_questions = get_suggested_questions(guest_name, niche)
+        if niche:
+            suggested_questions = get_suggested_questions(guest_name, niche)
+        else:
+            suggested_questions = get_suggested_questions(guest_name, None)
 
         return {
             "success": True,
@@ -1821,4 +1822,3 @@ def get_competitor_data_endpoint(channel_id: str):
     if not result:
         raise HTTPException(status_code=404, detail="Competitor data not found")
     return result
-   

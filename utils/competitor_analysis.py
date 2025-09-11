@@ -334,7 +334,7 @@ class YouTubeCompetitorAnalyzer:
         
         return round(posts_per_week, 2)
 
-    def calculate_format_mix(self, videos: List[Dict[str, Any]]) -> Dict[str, float]:
+    def calculate_format_mix(self, videos: List[Dict[str, Any]]) -> Dict[str, int]:
         format_counts = {"video": 0, "short": 0, "live": 0, "long_form": 0}
         
         for video in videos:
@@ -344,8 +344,7 @@ class YouTubeCompetitorAnalyzer:
             else:
                 format_counts["video"] += 1
         
-        total = sum(format_counts.values()) or 1
-        return {k: round((v / total) * 100, 1) for k, v in format_counts.items()}
+        return format_counts
 
     def get_empty_metrics(self) -> Dict[str, Any]:
         return {
