@@ -7,10 +7,27 @@ import logging
 import requests
 import os
 from db import engine
+from cryptography.fernet import Fernet
+import base64
 
 log = logging.getLogger(__name__)
 
 SessionLocal = sessionmaker(bind=engine)
+
+def get_encryption_key():
+    secret = os.getenv("INSTAGRAM_TOKEN_SECRET", "default_secret_32_bytes")
+    key = base64.urlsafe_b64encode(secret.encode("utf-8"))
+    return key[:32]
+
+def encrypt_token(token: str) -> str:
+    key = get_encryption_key()
+    f = Fernet(key)
+    return f.encrypt(token.encode("utf-8")).decode("utf-8")
+
+def decrypt_token(encrypted_token: str) -> str:
+    key = get_encryption_key()
+    f = Fernet(key)
+    return f.decrypt(encrypted_token.encode("utf-8")).decode("utf-8")
 
 class InstagramDatabase:
     
@@ -48,13 +65,14 @@ class InstagramDatabase:
     def store_instagram_credentials(user_id: int, instagram_id: str, username: str, access_token: str, token_expires_at: datetime):
         db = SessionLocal()
         try:
+            encrypted_token = encrypt_token(access_token)
             existing_cred = db.query(InstagramCredentials).filter(
                 InstagramCredentials.user_id == user_id
             ).first()
             if existing_cred:
                 existing_cred.instagram_id = instagram_id
                 existing_cred.username = username
-                existing_cred.access_token = access_token
+                existing_cred.access_token = encrypted_token
                 existing_cred.token_expires_at = token_expires_at
                 existing_cred.is_connected = True
                 existing_cred.connected_at = datetime.utcnow()
@@ -63,7 +81,7 @@ class InstagramDatabase:
                     user_id=user_id,
                     instagram_id=instagram_id,
                     username=username,
-                    access_token=access_token,
+                    access_token=encrypted_token,
                     token_expires_at=token_expires_at,
                     is_connected=True,
                     connected_at=datetime.utcnow(),
@@ -112,9 +130,16 @@ class InstagramDatabase:
             ).first()
             if not cred:
                 return None
+            decrypted_token = None
+            if cred.access_token:
+                try:
+                    decrypted_token = decrypt_token(cred.access_token)
+                except Exception as e:
+                    log.error(f"Error decrypting Instagram access token: {e}")
+                    decrypted_token = None
             return {
                 "instagram_id": cred.instagram_id,
-                "access_token": cred.access_token,
+                "access_token": decrypted_token,
                 "username": cred.username,
                 "token_expires_at": cred.token_expires_at,
                 "profile_picture_url": cred.profile_picture_url,
@@ -138,10 +163,17 @@ class InstagramDatabase:
             ).first()
             if not cred:
                 return None
+            decrypted_token = None
+            if cred.access_token:
+                try:
+                    decrypted_token = decrypt_token(cred.access_token)
+                except Exception as e:
+                    log.error(f"Error decrypting Instagram access token: {e}")
+                    decrypted_token = None
             return {
                 "user_id": cred.user_id,
                 "instagram_id": cred.instagram_id,
-                "access_token": cred.access_token,
+                "access_token": decrypted_token,
                 "username": cred.username,
                 "token_expires_at": cred.token_expires_at,
                 "profile_picture_url": cred.profile_picture_url,
@@ -360,12 +392,18 @@ class InstagramDatabase:
 
     @staticmethod
     def get_instagram_credentials_by_ig_id(ig_user_id: str):
-       
         from db.users_db import execute_query
         result = execute_query(
             "SELECT user_id, access_token FROM instagram_credentials WHERE instagram_id = :ig_user_id",
             {"ig_user_id": ig_user_id}
         )
         if result and len(result) > 0:
+            # Decrypt token before returning
+            decrypted_token = None
+            try:
+                decrypted_token = decrypt_token(result[0]["access_token"])
+            except Exception as e:
+                log.error(f"Error decrypting Instagram access token: {e}")
+            result[0]["access_token"] = decrypted_token
             return result[0]
         return None

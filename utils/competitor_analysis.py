@@ -19,11 +19,12 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 
 class YouTubeCompetitorAnalyzer:
     
-    def __init__(self):
+    def __init__(self, duration: int = 14):
         self.api_key = YOUTUBE_API_KEY
+        self.duration = duration if duration in [14, 60] else 14
         if not self.api_key:
             raise ValueError("YOUTUBE_API_KEY environment variable is required")
-    
+
     def search_channel_id(self, channel_name_or_id: str) -> Optional[str]:
         if channel_name_or_id.startswith("UC") and len(channel_name_or_id) == 24:
             return channel_name_or_id
@@ -133,9 +134,8 @@ class YouTubeCompetitorAnalyzer:
         video_ids = []
         next_page_token = ""
         results_per_page = min(50, max_results)
-        
-        published_after = (datetime.utcnow() - timedelta(days=60)).isoformat("T") + "Z"
 
+        published_after = (datetime.utcnow() - timedelta(days=self.duration)).isoformat("T") + "Z"
         while len(video_ids) < max_results:
             search_url = (
                 f"https://www.googleapis.com/youtube/v3/search"
@@ -145,11 +145,9 @@ class YouTubeCompetitorAnalyzer:
             )
             if next_page_token:
                 search_url += f"&pageToken={next_page_token}"
-
             response = requests.get(search_url, timeout=10)
             data = response.json()
             logger.debug(f"Search API raw response: {data}")
-
             items = data.get("items", [])
             for item in items:
                 vid = item.get("id", {}).get("videoId")
@@ -157,11 +155,9 @@ class YouTubeCompetitorAnalyzer:
                     video_ids.append(vid)
                 else:
                     logger.warning(f"Unexpected item format: {item}")
-
             next_page_token = data.get("nextPageToken")
             if not next_page_token or len(video_ids) >= max_results:
                 break
-
         logger.info(f"Fetched {len(video_ids)} video IDs for channel {channel_id}")
         return video_ids[:max_results]
 
@@ -232,11 +228,19 @@ class YouTubeCompetitorAnalyzer:
     def calculate_channel_metrics(self, videos: List[Dict[str, Any]], channel_data: Dict[str, Any]) -> Dict[str, Any]:
         if not videos:
             return self.get_empty_metrics()
-        
         now = datetime.now(timezone.utc)
-        recent_cutoff = now - timedelta(days=90)
-        videos_0_30 = []
-        videos_30_60 = []
+        d = self.duration
+        # For weeks: 0-7 days, 7-14 days; For months: 0-30 days, 30-60 days
+        if d == 14:
+            period_1 = (0, 7)
+            period_2 = (7, 14)
+            period_label = "week"
+        else:
+            period_1 = (0, 30)
+            period_2 = (30, 60)
+            period_label = "month"
+        videos_1 = []
+        videos_2 = []
         for v in videos:
             published_at = v.get("published_at")
             if not published_at:
@@ -246,53 +250,51 @@ class YouTubeCompetitorAnalyzer:
             except Exception:
                 continue
             delta_days = (now - dt).days
-            if 0 <= delta_days < 30:
-                videos_0_30.append(v)
-            elif 30 <= delta_days < 60:
-                videos_30_60.append(v)
-
+            if period_1[0] <= delta_days < period_1[1]:
+                videos_1.append(v)
+            elif period_2[0] <= delta_days < period_2[1]:
+                videos_2.append(v)
         engagement_rate_all = self.calculate_engagement_rate(videos)
-        posting_freq_all = self.calculate_posting_frequency([
-            v for v in videos if v.get("published_at")
-        ])
+        posting_freq_all = self.calculate_posting_frequency([v for v in videos if v.get("published_at")])
         format_mix_all = self.calculate_format_mix(videos)
-
-        engagement_rate_0_30 = self.calculate_engagement_rate(videos_0_30)
-        posting_freq_0_30 = self.calculate_posting_frequency(videos_0_30)
-        content_count_0_30 = len(videos_0_30)
-
-        engagement_rate_30_60 = self.calculate_engagement_rate(videos_30_60)
-        posting_freq_30_60 = self.calculate_posting_frequency(videos_30_60)
-        content_count_30_60 = len(videos_30_60)
-
+        engagement_rate_1 = self.calculate_engagement_rate(videos_1)
+        posting_freq_1 = self.calculate_posting_frequency(videos_1)
+        content_count_1 = len(videos_1)
+        engagement_rate_2 = self.calculate_engagement_rate(videos_2)
+        posting_freq_2 = self.calculate_posting_frequency(videos_2)
+        content_count_2 = len(videos_2)
+        format_mix_1 = self.calculate_format_mix(videos_1)
+        format_mix_2 = self.calculate_format_mix(videos_2)
         def calc_growth(current, previous):
             if previous == 0:
                 return 100.0 if current > 0 else 0.0
             return round(((current - previous) / previous) * 100, 2)
-
-        engagement_rate_growth = calc_growth(engagement_rate_0_30, engagement_rate_30_60)
-        posting_freq_growth = calc_growth(posting_freq_0_30, posting_freq_30_60)
-        content_count_growth = calc_growth(content_count_0_30, content_count_30_60)
-
+        engagement_rate_growth = calc_growth(engagement_rate_1, engagement_rate_2)
+        posting_freq_growth = calc_growth(posting_freq_1, posting_freq_2)
+        content_count_growth = calc_growth(content_count_1, content_count_2)
         metrics = {
             "engagement_rate": engagement_rate_all,
             "posting_frequency_per_week": posting_freq_all,
             "content_format_mix_percent": format_mix_all,
             "growth": {
                 "engagement_rate": {
-                    "this_month": engagement_rate_0_30,
-                    "previous_month": engagement_rate_30_60,
+                    f"this_{period_label}": engagement_rate_1,
+                    f"previous_{period_label}": engagement_rate_2,
                     "growth_percent": engagement_rate_growth
                 },
                 "posting_frequency": {
-                    "this_month": posting_freq_0_30,
-                    "previous_month": posting_freq_30_60,
+                    f"this_{period_label}": posting_freq_1,
+                    f"previous_{period_label}": posting_freq_2,
                     "growth_percent": posting_freq_growth
                 },
                 "content_count": {
-                    "this_month": content_count_0_30,
-                    "previous_month": content_count_30_60,
+                    f"this_{period_label}": content_count_1,
+                    f"previous_{period_label}": content_count_2,
                     "growth_percent": content_count_growth
+                },
+                "content_format": {
+                    f"this_{period_label}": format_mix_1,
+                    f"previous_{period_label}": format_mix_2
                 }
             }
         }
@@ -334,7 +336,7 @@ class YouTubeCompetitorAnalyzer:
         
         return round(posts_per_week, 2)
 
-    def calculate_format_mix(self, videos: List[Dict[str, Any]]) -> Dict[str, float]:
+    def calculate_format_mix(self, videos: List[Dict[str, Any]]) -> Dict[str, int]:
         format_counts = {"video": 0, "short": 0, "live": 0, "long_form": 0}
         
         for video in videos:
@@ -344,8 +346,7 @@ class YouTubeCompetitorAnalyzer:
             else:
                 format_counts["video"] += 1
         
-        total = sum(format_counts.values()) or 1
-        return {k: round((v / total) * 100, 1) for k, v in format_counts.items()}
+        return format_counts
 
     def get_empty_metrics(self) -> Dict[str, Any]:
         return {
@@ -434,8 +435,10 @@ class YouTubeCompetitorAnalyzer:
             
             if not request.competitors or len(request.competitors) < 1 or len(request.competitors) > 5:
                 return {"success": False, "error": "Provide between 1 and 5 competitor channel names"}
-            
             logger.info(f"Fetching data for your channel: {request.channel_id}")
+            
+            duration = getattr(request, "duration", 14)
+            self.duration = duration if duration in [14, 60] else 14
             try:
                 your_channel_data = self.fetch_comprehensive_channel_data(request.channel_id)
             except RuntimeError as e:
@@ -523,6 +526,28 @@ class YouTubeCompetitorAnalyzer:
                     (0.3 * growth), 2
                 )
 
+            def get_period_content_format(metrics):
+                default_format = {"video": 0, "short": 0, "live": 0, "long_form": 0}
+                if not isinstance(metrics, dict):
+                    return default_format
+                growth = metrics.get("growth", {})
+                if not isinstance(growth, dict):
+                    return metrics.get("content_format_mix_percent", default_format)
+                content_format = growth.get("content_format", {})
+                if not isinstance(content_format, dict):
+                    return default_format
+                if self.duration == 14:
+                    result = content_format.get("this_week", {})
+                else:
+                    result = content_format.get("this_month", {})
+
+                if not result:
+                    return default_format
+
+                for k in default_format:
+                    result.setdefault(k, 0)
+                return result
+
             leaderboard_unsorted = []
             for c in [your_channel_data] + successful_competitors:
                 engagement_rate = float(c.get("engagement_rate", 0))
@@ -533,13 +558,14 @@ class YouTubeCompetitorAnalyzer:
                     growth_val = extract_growth_percent(
                         c.get("growth", {}) if isinstance(c.get("growth", {}), dict) else {}
                     )
+                content_format = get_period_content_format(c)
                 leaderboard_score = calc_leaderboard_score(engagement_rate, posting_frequency, growth_val)
                 leaderboard_unsorted.append({
                     "channel_id": c.get("channel_id"),
                     "channel_name": c.get("channel_name"),
                     "engagement_rate": round(engagement_rate, 2),
                     "posting_frequency_per_week": posting_frequency,
-                    "content_format": c.get("content_format_mix_percent", {}),
+                    "content_format": content_format,
                     "leaderboard_score": leaderboard_score,
                     "growth": growth_val
                 })

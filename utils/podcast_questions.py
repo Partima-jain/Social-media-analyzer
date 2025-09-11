@@ -231,34 +231,41 @@ def clean_guest_topic(topic: str) -> str:
     
     return topic.strip()
 
-def get_suggested_questions(guest_name: str, niche: str) -> list:
-        suggested_questions = []
-        try:
-            from openai import OpenAI
-            import os
-            api_key = os.getenv("OPENAI_API_KEY")
-            if api_key and niche:
-                client = OpenAI(api_key=api_key)
+def get_suggested_questions(guest_name: str, niche: Optional[str] = None) -> list:
+    suggested_questions = []
+    try:
+        from openai import OpenAI
+        import os
+        api_key = os.getenv("OPENAI_API_KEY")
+        client = None
+        if api_key:
+            client = OpenAI(api_key=api_key)
+            if niche:
                 prompt = (
                     f"Suggest 5 insightful podcast questions for a guest in the '{niche}' niche. "
                     f"Base the questions on their trending topics and recent podcast appearances. "
                     f"Guest Name: {guest_name}\n"
                     f"Reply with a clean list of questions."
                 )
-                response = client.chat.completions.create(
-                    model="gpt-4o-mini",
-                    messages=[{"role": "user", "content": prompt}],
-                    temperature=0.4,
-                        max_tokens=256
-                    )
-                content = response.choices[0].message.content.strip()
-                for line in content.splitlines():
-                    line = line.strip()
-                    if not line:
-                        continue
-                    suggested_questions.append(line)
-            return suggested_questions
-        except Exception:
-            return []
-        
-        
+            else:
+                prompt = (
+                    f"Suggest 5 insightful podcast questions for the guest '{guest_name}'. "
+                    f"Base the questions on their expertise and recent podcast appearances. "
+                    f"Reply with a clean list of questions."
+                )
+            response = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.4,
+                max_tokens=256
+            )
+            content = response.choices[0].message.content.strip()
+            for line in content.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                suggested_questions.append(line)
+        return suggested_questions
+    except Exception:
+        return []
+
