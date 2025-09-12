@@ -1822,3 +1822,22 @@ def get_competitor_data_endpoint(channel_id: str):
     if not result:
         raise HTTPException(status_code=404, detail="Competitor data not found")
     return result
+
+@app.delete("/disconnect-youtube")
+async def disconnect_youtube(current_user: int = Depends(get_current_user)):
+    try:
+        token_data = YouTubeDatabase.get_oauth_tokens(current_user)
+        channel_id = token_data.get("channel_id") if token_data else None
+        cred_result = YouTubeDatabase.delete_oauth_tokens(current_user)
+        if channel_id:
+            data_result = YouTubeDatabase.delete_channel_data(channel_id)
+        else:
+            data_result = {"success": False, "error": "No channel_id found for user"}
+        return {
+            "success": cred_result.get("success", False) and data_result.get("success", False),
+            "message": "YouTube credentials and channel data deleted" if cred_result.get("success", False) and data_result.get("success", False) else f"Error: {cred_result.get('error', '')} {data_result.get('error', '')}",
+            "channel_id": channel_id
+        }
+    except Exception as e:
+        log.error(f"Error deleting YouTube credentials/data: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error")
