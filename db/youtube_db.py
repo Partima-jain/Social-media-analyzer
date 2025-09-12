@@ -450,3 +450,40 @@ class YouTubeDatabase:
         finally:
             db.close()
 
+    @staticmethod
+    def delete_oauth_tokens(user_id):
+        db = SessionLocal()
+        try:
+            result = db.query(YouTubeCredentials).filter(YouTubeCredentials.user_id == user_id).delete()
+            db.commit()
+            log.info(f"Deleted OAuth tokens for user {user_id}")
+            return {"success": True}
+        except Exception as e:
+            db.rollback()
+            log.error(f"Error deleting OAuth tokens for user {user_id}: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            db.close()
+
+    @staticmethod
+    def delete_channel_data(channel_id):
+        db = SessionLocal()
+        try:
+            video_table_name = YouTubeDatabase.get_video_table_name(channel_id)
+            
+            # Delete from video table
+            db.execute(text(f"DELETE FROM {video_table_name}"))
+            
+            # Delete from YouTubeData
+            result = db.query(YouTubeData).filter(YouTubeData.channel_id == channel_id).delete()
+            
+            db.commit()
+            log.info(f"Deleted channel data for channel {channel_id}")
+            return {"success": True}
+        except Exception as e:
+            db.rollback()
+            log.error(f"Error deleting channel data for channel {channel_id}: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            db.close()
+
