@@ -366,7 +366,7 @@ class YouTubeCompetitorAnalyzer:
 
             prompt = self.create_recommendation_prompt(your_data, competitor_data)
             response = openai.chat.completions.create(
-                model="gpt-4",
+                model="gpt-3.5-turbo",
                 messages=[
                     {"role": "system", "content": "You are a YouTube growth expert and competitive intelligence analyst. Provide specific, actionable strategies."},
                     {"role": "user", "content": prompt}
