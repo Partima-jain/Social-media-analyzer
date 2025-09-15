@@ -598,7 +598,7 @@ def get_growth_suggestions(channel_id: str):
     
     try:
         response = client.chat.completions.create(
-            model="gpt-4",
+            model="gpt-3.5-turbo",
             messages=[
                 {"role": "system", "content": "You are a smart, sharp, growth-focused content strategist."},
                 {"role": "user", "content": prompt},

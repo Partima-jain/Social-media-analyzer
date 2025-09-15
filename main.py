@@ -39,6 +39,7 @@ from utils.podcast import calculate_guest_performance,list_podcast_playlists,lis
 from utils.instagram_virality import get_instagram_trends,get_instagram_hashtag_recommendations,get_instagram_virality_suggestions,suggest_instagram_content
 from utils.podcast_questions import fetch_guest_questions,get_suggested_questions
 import xml.etree.ElementTree as ET
+from utils.podcast import get_guest_niche
 import re
 from sqlalchemy.orm import Session
 from db.competitors import upsert_competitor_data, get_competitor_data
@@ -1700,16 +1701,17 @@ def guest_performance(payload: dict):
                 topics = extractor.extract_topics(description)
                 trending_topics.extend(topics)
 
-        if niche:
-            suggested_questions = get_suggested_questions(guest_name, niche)
-        else:
-            suggested_questions = get_suggested_questions(guest_name, None)
+        if not niche:
+            niche = get_guest_niche(guest_name=guest_name)
+
+        suggested_questions = get_suggested_questions(guest_name, niche)
 
         return {
             "success": True,
             "guest": guest_name,
             "performance": performance,
-            "suggested_questions": suggested_questions
+            "suggested_questions": suggested_questions,
+            "niche": niche
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Guest performance analysis failed: {e}")
