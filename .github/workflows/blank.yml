@@ -5,8 +5,8 @@ on:
     branches: [ main ]
 
 env:
-  AWS_REGION: us-east-1
-  ECR_REPOSITORY: buildos-ai
+  REGISTRY_URL: docker.perimattic.dev
+  REPOSITORY: buildos-ai
   APP_PORT: 8000
 
 jobs:
@@ -16,13 +16,6 @@ jobs:
     steps:
     - name: Checkout code
       uses: actions/checkout@v3
-
-    - name: Configure AWS credentials
-      uses: aws-actions/configure-aws-credentials@v2
-      with:
-        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-        aws-region: ${{ env.AWS_REGION }}
 
     - name: Create .env file
       run: |
@@ -49,28 +42,23 @@ jobs:
         echo "FACEBOOK_REDIRECT_URI=${{ secrets.FACEBOOK_REDIRECT_URI }}" >> .env
         echo "INSTAGRAM_VERIFY_TOKEN=${{ secrets.INSTAGRAM_VERIFY_TOKEN }}" >> .env
 
-    - name: Login to Amazon ECR
-      run: |
-        aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin 438578632526.dkr.ecr.us-east-1.amazonaws.com
-
     - name: Set image tag with date and time
       id: set-tag
       run: |
         echo "IMAGE_TAG=buildos-ai-$(TZ=Asia/Kolkata date +'%Y-%m-%d-%H.%M.%S')" >> $GITHUB_ENV
 
-    - name: Login to Amazon ECR
-      id: login-ecr
-      uses: aws-actions/amazon-ecr-login@v1
-
-    - name: Build, tag, and push image to Amazon ECR
-      id: build-image
-      env:
-        ECR_REGISTRY: 438578632526.dkr.ecr.us-east-1.amazonaws.com
+    - name: Login to self-hosted registry
       run: |
-        docker build -t $ECR_REPOSITORY:$IMAGE_TAG .
-        docker tag $ECR_REPOSITORY:$IMAGE_TAG $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
-        docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
-        echo "image_uri=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
+        echo "${{ secrets.REGISTRY_PASSWORD }}" | docker login ${{ env.REGISTRY_URL }} \
+          --username ${{ secrets.REGISTRY_USERNAME }} --password-stdin
+
+    - name: Build, tag, and push image to self-hosted registry
+      id: build-image
+      run: |
+        IMAGE_URI=${{ env.REGISTRY_URL }}/${{ env.REPOSITORY }}:${IMAGE_TAG}
+        docker build -t $IMAGE_URI .
+        docker push $IMAGE_URI
+        echo "image_uri=$IMAGE_URI" >> $GITHUB_OUTPUT
 
     - name: Deploy via SSH with rollback logic
       uses: appleboy/ssh-action@v0.1.10
@@ -83,16 +71,14 @@ jobs:
         script: |
           set -e
 
-          export AWS_ACCESS_KEY_ID="${{ secrets.AWS_ACCESS_KEY_ID }}"
-          export AWS_SECRET_ACCESS_KEY="${{ secrets.AWS_SECRET_ACCESS_KEY }}"
-          export AWS_REGION="us-east-1"
-
           CONTAINER_NAME="buildos-ai"
-          AWS_REGION=us-east-1
+          REGISTRY_URL="${{ env.REGISTRY_URL }}"
           IMAGE_URL="${{ steps.build-image.outputs.image_uri }}"
           WAIT_TIME=90
 
-          aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin 438578632526.dkr.ecr.us-east-1.amazonaws.com
+          echo "${{ secrets.REGISTRY_PASSWORD }}" | docker login $REGISTRY_URL \
+            --username ${{ secrets.REGISTRY_USERNAME }} --password-stdin
+            
           echo "Pulling new image..."
           docker pull "$IMAGE_URL"
 
