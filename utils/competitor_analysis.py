@@ -93,15 +93,15 @@ class YouTubeCompetitorAnalyzer:
             logger.error(f"Exception in fetch_channel_basic_info for {channel_id}: {str(e)}")
             return None
 
-    def fetch_comprehensive_channel_data(self, channel_id: str) -> Optional[Dict[str, Any]]:
+    def fetch_comprehensive_channel_data(self, channel_id: str, month: int = None, year: int = None) -> Optional[Dict[str, Any]]:
         try:
             channel_data = self.fetch_channel_basic_info(channel_id)
             if not channel_data:
                 return None
 
-            videos = self.fetch_recent_videos(channel_id, max_results=100)
+            videos = self.fetch_recent_videos(channel_id, max_results=100, month=month, year=year)
 
-            metrics = self.calculate_channel_metrics(videos, channel_data)
+            metrics = self.calculate_channel_metrics(videos, channel_data, month=month, year=year)
             
             channel_data.update(metrics)
             logger.info(f"Successfully fetched data for channel: {channel_data.get('channel_name')}")
@@ -114,28 +114,54 @@ class YouTubeCompetitorAnalyzer:
             logger.error(f"Error fetching channel data for {channel_id}: {str(e)}")
             return None
 
-    def fetch_recent_videos(self, channel_id: str, max_results: int = 30) -> List[Dict[str, Any]]:
-        video_ids = self.get_video_ids(channel_id, max_results)
-        
+    def fetch_recent_videos(self, channel_id: str, max_results: int = 30, month: int = None, year: int = None) -> List[Dict[str, Any]]:
+        video_ids = self.get_video_ids(channel_id, max_results,month, year)
         if not video_ids:
             return []
-        
         videos = []
         batch_size = 30
-        
         for i in range(0, len(video_ids), batch_size):
             batch_ids = video_ids[i:i + batch_size]
             batch_videos = self.fetch_video_batch_details(batch_ids)
             videos.extend(batch_videos)
-        
+        if month and year:
+            filtered = []
+            for v in videos:
+                print(v)
+                pub = v.get("published_at")
+                if pub:
+                    try:
+                        dt = datetime.fromisoformat(pub.replace("Z", "+00:00"))
+                        print(dt)
+                        print(dt.month, month, dt.year, year)
+                        if dt.month == month and dt.year == year:
+                            filtered.append(v)
+                            print(f"Included video published on {filtered} for filter {month}/{year}")
+                    except Exception:
+                        continue
+            return filtered
         return videos
 
-    def get_video_ids(self, channel_id: str, max_results: int) -> List[str]:
+    def get_video_ids(self, channel_id: str, max_results: int, month: int = None, year: int = None) -> List[str]:
         video_ids = []
         next_page_token = ""
         results_per_page = min(50, max_results)
 
-        published_after = (datetime.utcnow() - timedelta(days=self.duration)).isoformat("T") + "Z"
+        if month and year:
+            start_date = datetime(year, month, 1)
+            if month == 12:
+                end_date = datetime(year + 1, 1, 1)
+            else:
+                end_date = datetime(year, month + 1, 1)
+
+            published_after = start_date.isoformat("T") + "Z"
+            print(published_after)
+            published_before = end_date.isoformat("T") + "Z"
+            print(published_before)
+        else:
+            published_after = (datetime.utcnow() - timedelta(days=self.duration)).isoformat("T") + "Z"
+            published_before = None
+
         while len(video_ids) < max_results:
             search_url = (
                 f"https://www.googleapis.com/youtube/v3/search"
@@ -143,11 +169,16 @@ class YouTubeCompetitorAnalyzer:
                 f"&order=date&type=video&key={self.api_key}"
                 f"&publishedAfter={published_after}"
             )
+            if published_before:
+                search_url += f"&publishedBefore={published_before}"
             if next_page_token:
                 search_url += f"&pageToken={next_page_token}"
+
             response = requests.get(search_url, timeout=10)
+            print(response.status_code, response.text)
             data = response.json()
             logger.debug(f"Search API raw response: {data}")
+
             items = data.get("items", [])
             for item in items:
                 vid = item.get("id", {}).get("videoId")
@@ -155,9 +186,11 @@ class YouTubeCompetitorAnalyzer:
                     video_ids.append(vid)
                 else:
                     logger.warning(f"Unexpected item format: {item}")
+
             next_page_token = data.get("nextPageToken")
             if not next_page_token or len(video_ids) >= max_results:
                 break
+
         logger.info(f"Fetched {len(video_ids)} video IDs for channel {channel_id}")
         return video_ids[:max_results]
 
@@ -225,35 +258,65 @@ class YouTubeCompetitorAnalyzer:
         
         return "video"
 
-    def calculate_channel_metrics(self, videos: List[Dict[str, Any]], channel_data: Dict[str, Any]) -> Dict[str, Any]:
+    def calculate_channel_metrics(self, videos: List[Dict[str, Any]], channel_data: Dict[str, Any], month: int = None, year: int = None) -> Dict[str, Any]:
         if not videos:
             return self.get_empty_metrics()
         now = datetime.now(timezone.utc)
         d = self.duration
-        # For weeks: 0-7 days, 7-14 days; For months: 0-30 days, 30-60 days
-        if d == 14:
-            period_1 = (0, 7)
-            period_2 = (7, 14)
-            period_label = "week"
+
+        if month and year:
+            from calendar import monthrange
+            start_month = datetime(year, month, 1, tzinfo=timezone.utc)
+            end_month = datetime(year, month, monthrange(year, month)[1], 23, 59, 59, tzinfo=timezone.utc)
+            days_in_month = (end_month - start_month).days + 1
+            mid_day = days_in_month // 2
+
+            start_first = start_month
+            end_first = start_month + timedelta(days=mid_day - 1, hours=23, minutes=59, seconds=59)
+            start_second = end_first + timedelta(seconds=1)
+            end_second = end_month
+
+            period_label = "halfmonth"
+            videos_1 = []
+            videos_2 = []
+            for v in videos:
+                published_at = v.get("published_at")
+                if not published_at:
+                    continue
+                try:
+                    dt = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+                except Exception:
+                    continue
+                if start_first <= dt <= end_first:
+                    videos_1.append(v)
+                elif start_second <= dt <= end_second:
+                    videos_2.append(v)
         else:
-            period_1 = (0, 30)
-            period_2 = (30, 60)
-            period_label = "month"
-        videos_1 = []
-        videos_2 = []
-        for v in videos:
-            published_at = v.get("published_at")
-            if not published_at:
-                continue
-            try:
-                dt = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
-            except Exception:
-                continue
-            delta_days = (now - dt).days
-            if period_1[0] <= delta_days < period_1[1]:
-                videos_1.append(v)
-            elif period_2[0] <= delta_days < period_2[1]:
-                videos_2.append(v)
+            # For weeks: 0-7 days, 7-14 days; For months: 0-30 days, 30-60 days
+            if d == 14:
+                period_1 = (0, 7)
+                period_2 = (7, 14)
+                period_label = "week"
+            else:
+                period_1 = (0, 30)
+                period_2 = (30, 60)
+                period_label = "month"
+            videos_1 = []
+            videos_2 = []
+            for v in videos:
+                published_at = v.get("published_at")
+                if not published_at:
+                    continue
+                try:
+                    dt = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+                except Exception:
+                    continue
+                delta_days = (now - dt).days
+                if period_1[0] <= delta_days < period_1[1]:
+                    videos_1.append(v)
+                elif period_2[0] <= delta_days < period_2[1]:
+                    videos_2.append(v)
+
         engagement_rate_all = self.calculate_engagement_rate(videos)
         posting_freq_all = self.calculate_posting_frequency([v for v in videos if v.get("published_at")])
         format_mix_all = self.calculate_format_mix(videos)
@@ -265,36 +328,54 @@ class YouTubeCompetitorAnalyzer:
         content_count_2 = len(videos_2)
         format_mix_1 = self.calculate_format_mix(videos_1)
         format_mix_2 = self.calculate_format_mix(videos_2)
+
         def calc_growth(current, previous):
-            if previous == 0:
-                return 100.0 if current > 0 else 0.0
-            return round(((current - previous) / previous) * 100, 2)
-        engagement_rate_growth = calc_growth(engagement_rate_1, engagement_rate_2)
-        posting_freq_growth = calc_growth(posting_freq_1, posting_freq_2)
-        content_count_growth = calc_growth(content_count_1, content_count_2)
+            if previous == 0 and current == 0:
+                return 0.0
+            if previous == 0 and current > 0:
+                return 100.0
+            if current == 0:
+                return 0.0
+            percent = ((current - previous) / previous) * 100
+            if percent <= 0:
+                return 0.0
+            elif percent >= 100:
+                return 100.0
+            else:
+                return round(percent, 2)
+
+        if content_count_1 == 0 and content_count_2 == 0:
+            engagement_rate_growth = 0.0
+            posting_freq_growth = 0.0
+            content_count_growth = 0.0
+        else:
+            engagement_rate_growth = calc_growth(engagement_rate_2, engagement_rate_1)
+            posting_freq_growth = calc_growth(posting_freq_2, posting_freq_1)
+            content_count_growth = calc_growth(content_count_2, content_count_1)
+
         metrics = {
             "engagement_rate": engagement_rate_all,
             "posting_frequency_per_week": posting_freq_all,
             "content_format_mix_percent": format_mix_all,
             "growth": {
                 "engagement_rate": {
-                    f"this_{period_label}": engagement_rate_1,
-                    f"previous_{period_label}": engagement_rate_2,
+                    "first_half": engagement_rate_1,
+                    "second_half": engagement_rate_2,
                     "growth_percent": engagement_rate_growth
                 },
                 "posting_frequency": {
-                    f"this_{period_label}": posting_freq_1,
-                    f"previous_{period_label}": posting_freq_2,
+                    "first_half": posting_freq_1,
+                    "second_half": posting_freq_2,
                     "growth_percent": posting_freq_growth
                 },
                 "content_count": {
-                    f"this_{period_label}": content_count_1,
-                    f"previous_{period_label}": content_count_2,
+                    "first_half": content_count_1,
+                    "second_half": content_count_2,
                     "growth_percent": content_count_growth
                 },
                 "content_format": {
-                    f"this_{period_label}": format_mix_1,
-                    f"previous_{period_label}": format_mix_2
+                    "first_half": format_mix_1,
+                    "second_half": format_mix_2
                 }
             }
         }
@@ -324,12 +405,11 @@ class YouTubeCompetitorAnalyzer:
                 try:
                     date = datetime.fromisoformat(video["published_at"].replace("Z", "+00:00"))
                     dates.append(date)
-                except:
+                except Exception:
                     continue
         
         if len(dates) < 2:
-            return len(dates)
-        
+            return float(len(dates))
         dates.sort()
         days_span = (dates[-1] - dates[0]).days or 1
         posts_per_week = (len(dates) / days_span) * 7
@@ -353,6 +433,13 @@ class YouTubeCompetitorAnalyzer:
             "engagement_rate": 0.0,
             "posting_frequency_per_week": 0.0,
             "content_format_mix_percent": {"video": 0, "short": 0, "live": 0, "long_form": 0},
+            "growth": {
+                "engagement_rate": {"this_month": 0.0, "previous_month": 0.0, "growth_percent": 0.0},
+                "posting_frequency": {"this_month": 0.0, "previous_month": 0.0, "growth_percent": 0.0},
+                "content_count": {"this_month": 0, "previous_month": 0, "growth_percent": 0.0},
+                "content_format": {"this_month": {"video": 0, "short": 0, "live": 0, "long_form": 0},
+                                   "previous_month": {"video": 0, "short": 0, "live": 0, "long_form": 0}}
+            },
             "top_post_breakdowns": []
         }
 
@@ -436,11 +523,22 @@ class YouTubeCompetitorAnalyzer:
             if not request.competitors or len(request.competitors) < 1 or len(request.competitors) > 5:
                 return {"success": False, "error": "Provide between 1 and 5 competitor channel names"}
             logger.info(f"Fetching data for your channel: {request.channel_id}")
-            
-            duration = getattr(request, "duration", 14)
-            self.duration = duration if duration in [14, 60] else 14
+
+            month = request.month
+            year = request.year
+            if month is not None and year is not None:
+                try:
+                    month = int(month)
+                    year = int(year)
+                    if not (1 <= month <= 12):
+                        month = None
+                        year = None
+                except Exception:
+                    month = None
+                    year = None
+            duration = request.duration if request.duration in [14, 60] else 14
             try:
-                your_channel_data = self.fetch_comprehensive_channel_data(request.channel_id)
+                your_channel_data = self.fetch_comprehensive_channel_data(request.channel_id, month=month, year=year)
             except RuntimeError as e:
                 return {"success": False, "error": str(e)}
             
@@ -460,7 +558,7 @@ class YouTubeCompetitorAnalyzer:
                         "success": False
                     })
                     continue
-                competitor_data = self.fetch_comprehensive_channel_data(competitor_channel_id)
+                competitor_data = self.fetch_comprehensive_channel_data(competitor_channel_id, month=month, year=year)
                 if not competitor_data:
                     competitor_analyses.append({
                         "channel_name": competitor_name,
@@ -536,14 +634,14 @@ class YouTubeCompetitorAnalyzer:
                 content_format = growth.get("content_format", {})
                 if not isinstance(content_format, dict):
                     return default_format
-                if self.duration == 14:
+                if "second_half" in content_format:
+                    result = content_format.get("second_half", {})
+                elif self.duration == 14:
                     result = content_format.get("this_week", {})
                 else:
                     result = content_format.get("this_month", {})
-
                 if not result:
                     return default_format
-
                 for k in default_format:
                     result.setdefault(k, 0)
                 return result
@@ -574,7 +672,7 @@ class YouTubeCompetitorAnalyzer:
             for idx, entry in enumerate(leaderboard_sorted, 1):
                 entry["ranking"] = idx
 
-            return {
+            result = {
                 "success": True,
                 "your_channel": your_channel_data,
                 "competitor_analyses": competitor_analyses,
@@ -587,9 +685,14 @@ class YouTubeCompetitorAnalyzer:
                 "growth": your_growth,
                 "message": "Competitor analysis completed successfully"
             }
+            if month and year:
+                result["analysis_period"] = {"month": month, "year": year}
+            return result
         except Exception as e:
             logger.error(f"Error in competitor analysis: {str(e)}")
             return {
                 "success": False,
                 "error": f"Analysis failed: {str(e)}"
             }
+
+
