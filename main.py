@@ -1,5 +1,4 @@
 from typing import Optional,List
-import db
 from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response,File, Form,Body
 from fastapi.responses import PlainTextResponse,RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,6 +10,8 @@ import urllib.parse
 from fastapi.responses import RedirectResponse
 from decimal import Decimal
 import secrets
+from collections import defaultdict
+import uuid
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from models.models import (BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,PeakTimeInstagram,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,CompetitorAnalysisRequest, InstagramDataRequest,CompetitorDataIn)
@@ -41,9 +42,12 @@ from utils.podcast_questions import fetch_guest_questions,get_suggested_question
 import xml.etree.ElementTree as ET
 from utils.podcast import get_guest_niche
 import re
-from sqlalchemy.orm import Session
 from db.competitors import upsert_competitor_data, get_competitor_data
-from db.models import CompetitorData
+from db.short_links import insert_short_link,get_short_link,insert_link_click,get_link_clicks
+from sqlalchemy import text
+from db import engine
+from user_agents import parse as parse_user_agent
+from urllib.parse import urlparse
 
 
 
@@ -1843,3 +1847,173 @@ async def disconnect_youtube(current_user: int = Depends(get_current_user)):
     except Exception as e:
         log.error(f"Error deleting YouTube credentials/data: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@app.post("/shorten-link")
+async def shorten_link_api(payload: dict, current_user: int = Depends(get_current_user)):
+    
+    url = payload.get("url")
+    if not url or not isinstance(url, str) or not url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="Invalid URL")
+    link_id = uuid.uuid4().hex[:8]
+    short_url = f"{os.getenv('SHORT_BASE_URL', 'http://localhost:8000')}/link/{link_id}"
+    insert_short_link(current_user, url, link_id)
+    return {"short_url": short_url, "link_id": link_id}
+
+@app.get("/link/{link_id}")
+async def redirect_short_link(link_id: str, request: Request):
+    try:
+        from utils.app_opener import get_city_country
+        link = get_short_link(link_id)
+        if not link:
+            raise HTTPException(status_code=404, detail="Short link not found")
+        user_agent_str = request.headers.get("user-agent", "")
+        x_forwarded_for = request.headers.get("x-forwarded-for")
+        if x_forwarded_for:
+            ip = x_forwarded_for.split(",")[0].strip()
+        else:
+            ip = request.client.host if request.client else ""
+        ua = parse_user_agent(user_agent_str)
+        if ua.is_bot:
+            device_type = "bot"
+        elif ua.is_mobile:
+            device_type = "mobile"
+        elif ua.is_tablet:
+            device_type = "tablet"
+        elif ua.is_pc:
+            device_type = "desktop"
+        else:
+            device_type = "unknown"
+       
+        location = get_city_country(ip)
+        referer = request.headers.get("referer", None)
+
+        qs = dict(request.query_params)
+        utm = {k: qs.get(k) for k in qs if k.startswith("utm_")}
+        platform_ids = {k: qs.get(k) for k in ["fbclid", "gclid", "mc_cid"] if k in qs}
+
+        ref_host = None
+        if referer:
+            try:
+                ref_host = urlparse(referer).netloc
+            except Exception:
+                ref_host = referer
+        print(ref_host)
+        insert_link_click(
+            link_id,
+            ip,
+            ref_host,
+            device_type,
+            location
+        )
+        return RedirectResponse(url=link["original_url"])
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
+
+@app.get("/short-link/analytics/{link_id}")
+async def short_link_analytics(link_id: str, current_user: int = Depends(get_current_user)):
+    from utils.app_opener import get_country_from_ip, get_traffic_source
+    from datetime import datetime, timedelta, timezone
+    import pytz
+
+    IST = pytz.timezone("Asia/Kolkata")
+
+    link = get_short_link(link_id)
+    if not link:
+        raise HTTPException(status_code=404, detail="Short link not found")
+    if link.get("user_id") != current_user:
+        raise HTTPException(status_code=403, detail="Not authorized to view this link's analytics")
+    clicks = get_link_clicks(link_id)
+    total_clicks = len(clicks)
+    device_counts = defaultdict(int)
+    locations = defaultdict(int)
+    country_counts = defaultdict(int)
+    source_counts = defaultdict(int)
+
+    now_ist = datetime.now(IST)
+    hour_buckets = [(now_ist - timedelta(hours=i)).replace(minute=0, second=0, microsecond=0) for i in range(11, -1, -1)]
+    hour_labels = [dt.strftime("%Y-%m-%d %H:00") for dt in hour_buckets]
+    hour_clicks = {label: 0 for label in hour_labels}
+
+    for click in clicks:
+        device_counts[click.get("device_type", "unknown")] += 1
+        loc = click.get("location", "unknown")
+        locations[loc] += 1
+        country = get_country_from_ip(loc)
+        if country:
+            country_counts[country] += 1
+        else:
+            country_counts["Unknown"] += 1
+        click["country"] = country or "Unknown"
+        referer = click.get("referer", None)
+        user_agent = click.get("user_agent", "")
+        source = get_traffic_source(user_agent, referer)
+        click["traffic_source"] = source
+        source_counts[source] += 1
+
+        ts = click.get("timestamp")
+        if ts:
+            try:
+                if isinstance(ts, str):
+                    if "T" in ts:
+                        click_time_utc = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc)
+                    else:
+                        click_time_utc = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                else:
+                    click_time_utc = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+                click_time_ist = click_time_utc.astimezone(IST)
+                click_time_ist = click_time_ist.replace(minute=0, second=0, microsecond=0)
+                label = click_time_ist.strftime("%Y-%m-%d %H:00")
+                if label in hour_clicks:
+                    hour_clicks[label] += 1
+            except Exception:
+                pass
+
+    return {
+        "link_id": link_id,
+        "original_url": link["original_url"],
+        "total_clicks": total_clicks,
+        "device_type_counts": dict(device_counts),
+        "locations": dict(locations),
+        "country_counts": dict(country_counts),
+        "traffic_sources": dict(source_counts),
+        "hourly_clicks_last_12h": hour_clicks
+    }
+
+@app.get("/short-link/user-stats")
+async def short_link_user_stats(
+    current_user: int = Depends(get_current_user)
+):
+    
+    with engine.connect() as conn:
+        links_result = conn.execute(
+            text("SELECT id, original_url, short_code, created_at FROM short_links WHERE user_id = :user_id"),
+            {"user_id": current_user}
+        )
+        links = links_result.mappings().all()
+
+        link_stats = []
+        total_clicks = 0
+        for link in links:
+            clicks_result = conn.execute(
+                text("SELECT COUNT(*) as click_count, MAX(timestamp) as last_click FROM short_link_clicks WHERE short_code = :short_code"),
+                {"short_code": link["short_code"]}
+            ).mappings().first()
+            click_count = clicks_result["click_count"] or 0
+            last_click = clicks_result["last_click"]
+            total_clicks += click_count
+            link_stats.append({
+                "short_link": f"{os.getenv('SHORT_BASE_URL', 'http://localhost:8000')}/link/{link['short_code']}",
+                "original_link": link["original_url"],
+                "clicks": click_count,
+                "created_at": link["created_at"],
+                "last_click": last_click
+            })
+
+    return {
+        "total_links": len(links),
+        "total_clicks": total_clicks,
+        "links": link_stats
+    }
+
+
