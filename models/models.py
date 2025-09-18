@@ -191,6 +191,8 @@ class CompetitorAnalysisRequest(BaseModel):
     channel_id: str
     competitors: List[str]
     duration: Optional[int] = 14
+    month: Optional[int] = None
+    year: Optional[int] = None
     
 class CompetitorDataIn(BaseModel):
     channel_id: str
