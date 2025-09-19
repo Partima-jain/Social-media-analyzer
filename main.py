@@ -1,5 +1,5 @@
 from typing import Optional,List
-from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response,File, Form,Body
+from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response,File, Form,Body, Cookie
 from fastapi.responses import PlainTextResponse,RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
@@ -102,9 +102,19 @@ uploads_dir.mkdir(exist_ok=True)
 
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
+token_blacklist = set()
 
-async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
-    token = credentials.credentials
+async def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    session_token: Optional[str] = Cookie(None)
+):
+    token = session_token or (credentials.credentials if credentials else None)
+
+    if token in token_blacklist:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Token has been invalidated"
+        )
     user_id = verify_token(token)
     if user_id is None:
         raise HTTPException(
@@ -202,7 +212,7 @@ async def signup(user_data: UserSignup):
         raise HTTPException(status_code=500, detail=f"Error creating user: {e}")
 
 @app.post("/users/login", response_model=UserResponse)
-async def login(user_data: UserLogin):
+async def login(user_data: UserLogin, response: Response):
     try:
         if not validate_email(user_data.email):
             raise HTTPException(status_code=400, detail="Invalid email format")
@@ -216,17 +226,20 @@ async def login(user_data: UserLogin):
         
         if not users:
             raise HTTPException(status_code=401, detail="Invalid email")
-
         user = users[0]
-        
         if not user['is_verified']:
             raise HTTPException(status_code=403, detail="User not verified or Exist , Please Signup")
-        
         if not verify_password(user_data.password, user['password']):
             raise HTTPException(status_code=401, detail="Invalid password for the provided email")
-
         token = create_access_token(data={"userId": user['id']})
         
+        response.set_cookie(
+            key="session_token",
+            value=token,
+            httponly=True,
+            max_age=60 * 60 * 24 * 7,
+            samesite="lax"
+        )
         return UserResponse(
             message="Login successful",
             status=True,
@@ -242,14 +255,33 @@ async def login(user_data: UserLogin):
         )
 
 @app.post("/users/logout", response_model=UserResponse)
-async def logout():
+async def logout(
+    response: Response,
+    email_data: ForgotPassword,
+    current_user: int = Depends(get_current_user),
+    session_token: Optional[str] = Cookie(None),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)
+):
     try:
-        token = ''
+        users = execute_query(
+            "SELECT * FROM users WHERE email = :email",
+            {"email": email_data.email}
+        )
+        if not users:
+            raise HTTPException(status_code=404, detail="User not found")
+        user = users[0]
+        if user['id'] != current_user:
+            raise HTTPException(status_code=403, detail="You can only logout your own session")
+
+        token = session_token or (credentials.credentials if credentials else None)
+        if token:
+            token_blacklist.add(token)
+        response.delete_cookie("session_token")
         users = []
         return UserResponse(
             message="Logout successful",
             status=True,
-            token=token,
+            token='',
             users=users
         )
     except Exception as e:
@@ -1875,8 +1907,8 @@ async def redirect_short_link(link_id: str, request: Request):
             ip = request.client.host if request.client else ""
         ua = parse_user_agent(user_agent_str)
         if ua.is_bot:
-            device_type = "bot"
-        elif ua.is_mobile:
+            return RedirectResponse(url=link["original_url"])
+        if ua.is_mobile:
             device_type = "mobile"
         elif ua.is_tablet:
             device_type = "tablet"
@@ -1884,13 +1916,9 @@ async def redirect_short_link(link_id: str, request: Request):
             device_type = "desktop"
         else:
             device_type = "unknown"
-       
+
         location = get_city_country(ip)
         referer = request.headers.get("referer", None)
-
-        qs = dict(request.query_params)
-        utm = {k: qs.get(k) for k in qs if k.startswith("utm_")}
-        platform_ids = {k: qs.get(k) for k in ["fbclid", "gclid", "mc_cid"] if k in qs}
 
         ref_host = None
         if referer:
@@ -1902,9 +1930,10 @@ async def redirect_short_link(link_id: str, request: Request):
         insert_link_click(
             link_id,
             ip,
-            ref_host,
+            user_agent_str,
             device_type,
-            location
+            location,
+            ref_host
         )
         return RedirectResponse(url=link["original_url"])
     except Exception as e:
@@ -1912,7 +1941,6 @@ async def redirect_short_link(link_id: str, request: Request):
 
 @app.get("/short-link/analytics/{link_id}")
 async def short_link_analytics(link_id: str, current_user: int = Depends(get_current_user)):
-    from utils.app_opener import get_country_from_ip, get_traffic_source
     from datetime import datetime, timedelta, timezone
     import pytz
 
@@ -1927,29 +1955,67 @@ async def short_link_analytics(link_id: str, current_user: int = Depends(get_cur
     total_clicks = len(clicks)
     device_counts = defaultdict(int)
     locations = defaultdict(int)
-    country_counts = defaultdict(int)
-    source_counts = defaultdict(int)
+    referrers = defaultdict(int)
 
     now_ist = datetime.now(IST)
     hour_buckets = [(now_ist - timedelta(hours=i)).replace(minute=0, second=0, microsecond=0) for i in range(11, -1, -1)]
     hour_labels = [dt.strftime("%Y-%m-%d %H:00") for dt in hour_buckets]
     hour_clicks = {label: 0 for label in hour_labels}
 
+    day_buckets = [(now_ist - timedelta(days=i)).replace(hour=0, minute=0, second=0, microsecond=0) for i in range(9, -1, -1)]
+    day_labels = [dt.strftime("%Y-%m-%d") for dt in day_buckets]
+    day_clicks = {label: 0 for label in day_labels}
+
     for click in clicks:
-        device_counts[click.get("device_type", "unknown")] += 1
-        loc = click.get("location", "unknown")
-        locations[loc] += 1
-        country = get_country_from_ip(loc)
-        if country:
-            country_counts[country] += 1
+        device_type = click.get("device_type", "unknown")
+        device_type_norm = device_type.lower()
+        if device_type_norm in ["desktop", "pc"]:
+            device_counts["Desktop"] += 1
+        elif device_type_norm in ["mobile", "phone"]:
+            device_counts["Mobile"] += 1
+        elif device_type_norm in ["tablet"]:
+            device_counts["Tablet"] += 1
+        elif device_type_norm in ["e-reader", "ereader", "ereader"]:
+            device_counts["E-Reader"] += 1
         else:
-            country_counts["Unknown"] += 1
-        click["country"] = country or "Unknown"
+            device_counts["Unknown"] += 1
+        location_full = click.get("location", "unknown")
+        if location_full and location_full != "unknown":
+            if "," in location_full:
+                country = location_full.split(",")[-1].strip()
+            else:
+                country = location_full.strip()
+        else:
+            country = "Unknown"
+        locations[country] += 1
         referer = click.get("referer", None)
         user_agent = click.get("user_agent", "")
-        source = get_traffic_source(user_agent, referer)
-        click["traffic_source"] = source
-        source_counts[source] += 1
+
+        app_name = None
+        if user_agent:
+            ua_lower = user_agent.lower()
+            if "instagram" in ua_lower:
+                app_name = "Instagram"
+            elif "linkedin" in ua_lower:
+                app_name = "LinkedIn"
+            elif "facebook" in ua_lower:
+                app_name = "Facebook"
+            elif "twitter" in ua_lower:
+                app_name = "Twitter"
+            elif "reddit" in ua_lower:
+                app_name = "Reddit"
+            elif "telegram" in ua_lower:
+                app_name = "Telegram"
+            elif "mail" in ua_lower:
+                app_name = "Email"
+            elif "safari" in ua_lower or "chrome" in ua_lower or "firefox" in ua_lower or "edge" in ua_lower:
+                app_name = "Direct"
+            else:
+                app_name = "Other"
+        else:
+            app_name = "Other"
+
+        referrers[app_name] += 1
 
         ts = click.get("timestamp")
         if ts:
@@ -1966,24 +2032,41 @@ async def short_link_analytics(link_id: str, current_user: int = Depends(get_cur
                 label = click_time_ist.strftime("%Y-%m-%d %H:00")
                 if label in hour_clicks:
                     hour_clicks[label] += 1
+
+                day_label = click_time_ist.strftime("%Y-%m-%d")
+                if day_label in day_clicks:
+                    day_clicks[day_label] += 1
             except Exception:
                 pass
+
+    all_device_types = ["Desktop", "E-Reader", "Tablet", "Mobile", "Unknown"]
+    device_type_counts = {dt: device_counts.get(dt, 0) for dt in all_device_types}
+
+    daily_clicks_last_10d = [{"date": label, "clicks": day_clicks[label]} for label in day_labels]
+
+    standard_referrers = [
+        "Direct", "Instagram", "LinkedIn", "Facebook", "Twitter",
+        "Reddit", "Telegram", "Email", "Other"
+    ]
+    referrers_out = {k: referrers.get(k, 0) for k in standard_referrers}
 
     return {
         "link_id": link_id,
         "original_url": link["original_url"],
         "total_clicks": total_clicks,
-        "device_type_counts": dict(device_counts),
+        "device_type_counts": device_type_counts,
         "locations": dict(locations),
-        "country_counts": dict(country_counts),
-        "traffic_sources": dict(source_counts),
-        "hourly_clicks_last_12h": hour_clicks
+        "referrers": referrers_out,
+        "hourly_clicks_last_12h": hour_clicks,
+        "daily_clicks_ten_days": daily_clicks_last_10d
     }
+    
+@app.get("/analytics/all")
+async def short_link_analytics_all(current_user: int = Depends(get_current_user)):
+    from datetime import datetime, timedelta, timezone
+    import pytz
 
-@app.get("/short-link/user-stats")
-async def short_link_user_stats(
-    current_user: int = Depends(get_current_user)
-):
+    IST = pytz.timezone("Asia/Kolkata")
     
     with engine.connect() as conn:
         links_result = conn.execute(
@@ -1992,28 +2075,153 @@ async def short_link_user_stats(
         )
         links = links_result.mappings().all()
 
-        link_stats = []
-        total_clicks = 0
-        for link in links:
-            clicks_result = conn.execute(
-                text("SELECT COUNT(*) as click_count, MAX(timestamp) as last_click FROM short_link_clicks WHERE short_code = :short_code"),
-                {"short_code": link["short_code"]}
-            ).mappings().first()
-            click_count = clicks_result["click_count"] or 0
-            last_click = clicks_result["last_click"]
-            total_clicks += click_count
-            link_stats.append({
-                "short_link": f"{os.getenv('SHORT_BASE_URL', 'http://localhost:8000')}/link/{link['short_code']}",
-                "original_link": link["original_url"],
-                "clicks": click_count,
-                "created_at": link["created_at"],
-                "last_click": last_click
-            })
+    if not links:
+        return {"links": [], "summary": {}}
 
-    return {
-        "total_links": len(links),
+    total_clicks = 0
+    device_types = ["Desktop", "E-Reader", "Tablet", "Mobile", "Unknown"]
+    ref_keys = [
+        "Direct", "Instagram", "LinkedIn", "Facebook", "Twitter",
+        "Reddit", "Telegram", "Email", "Other"
+    ]
+    device_type_counts = {dt: 0 for dt in device_types}
+    locations = defaultdict(int)
+    referrers = {k: 0 for k in ref_keys}
+
+    now_ist = datetime.now(IST)
+    hour_buckets = [(now_ist - timedelta(hours=i)).replace(minute=0, second=0, microsecond=0) for i in range(11, -1, -1)]
+    hour_labels = [dt.strftime("%Y-%m-%d %H:00") for dt in hour_buckets]
+    hour_clicks = {label: 0 for label in hour_labels}
+
+    day_buckets = [(now_ist - timedelta(days=i)).replace(hour=0, minute=0, second=0, microsecond=0) for i in range(9, -1, -1)]
+    day_labels = [dt.strftime("%Y-%m-%d") for dt in day_buckets]
+    day_clicks = {label: 0 for label in day_labels}
+
+    analytics_list = []
+    for link in links:
+        link_id = link["short_code"]
+        original_url = link["original_url"]
+        clicks = get_link_clicks(link_id)
+        link_total_clicks = len(clicks)
+        link_device_counts = defaultdict(int)
+        link_locations = defaultdict(int)
+        link_referrers = defaultdict(int)
+
+        link_hour_clicks = {label: 0 for label in hour_labels}
+        link_day_clicks = {label: 0 for label in day_labels}
+
+        for click in clicks:
+            device_type = click.get("device_type", "unknown")
+            device_type_norm = device_type.lower()
+            if device_type_norm in ["desktop", "pc"]:
+                link_device_counts["Desktop"] += 1
+                device_type_counts["Desktop"] += 1
+            elif device_type_norm in ["mobile", "phone"]:
+                link_device_counts["Mobile"] += 1
+                device_type_counts["Mobile"] += 1
+            elif device_type_norm in ["tablet"]:
+                link_device_counts["Tablet"] += 1
+                device_type_counts["Tablet"] += 1
+            elif device_type_norm in ["e-reader", "ereader", "ereader"]:
+                link_device_counts["E-Reader"] += 1
+                device_type_counts["E-Reader"] += 1
+            else:
+                link_device_counts["Unknown"] += 1
+                device_type_counts["Unknown"] += 1
+
+            location_full = click.get("location", "unknown")
+            if location_full and location_full != "unknown":
+                if "," in location_full:
+                    country = location_full.split(",")[-1].strip()
+                else:
+                    country = location_full.strip()
+            else:
+                country = "Unknown"
+            link_locations[country] += 1
+            locations[country] += 1
+
+            user_agent = click.get("user_agent", "")
+            app_name = None
+            if user_agent:
+                ua_lower = user_agent.lower()
+                if "instagram" in ua_lower:
+                    app_name = "Instagram"
+                elif "linkedin" in ua_lower:
+                    app_name = "LinkedIn"
+                elif "facebook" in ua_lower:
+                    app_name = "Facebook"
+                elif "twitter" in ua_lower:
+                    app_name = "Twitter"
+                elif "reddit" in ua_lower:
+                    app_name = "Reddit"
+                elif "telegram" in ua_lower:
+                    app_name = "Telegram"
+                elif "mail" in ua_lower:
+                    app_name = "Email"
+                elif "safari" in ua_lower or "chrome" in ua_lower or "firefox" in ua_lower or "edge" in ua_lower:
+                    app_name = "Direct"
+                else:
+                    app_name = "Other"
+            else:
+                app_name = "Other"
+            link_referrers[app_name] += 1
+            if app_name in referrers:
+                referrers[app_name] += 1
+            else:
+                referrers["Other"] += 1
+
+            ts = click.get("timestamp")
+            if ts:
+                try:
+                    if isinstance(ts, str):
+                        if "T" in ts:
+                            click_time_utc = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc)
+                        else:
+                            click_time_utc = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                    else:
+                        click_time_utc = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+                    click_time_ist = click_time_utc.astimezone(IST)
+                    click_time_ist = click_time_ist.replace(minute=0, second=0, microsecond=0)
+                    label = click_time_ist.strftime("%Y-%m-%d %H:00")
+                    if label in hour_clicks:
+                        hour_clicks[label] += 1
+                        link_hour_clicks[label] += 1
+
+                    day_label = click_time_ist.strftime("%Y-%m-%d")
+                    if day_label in day_clicks:
+                        day_clicks[day_label] += 1
+                        link_day_clicks[day_label] += 1
+                except Exception:
+                    pass
+
+        total_clicks += link_total_clicks
+
+        link_device_type_counts = {dt: link_device_counts.get(dt, 0) for dt in device_types}
+        link_daily_clicks_last_10d = [{"date": label, "clicks": link_day_clicks[label]} for label in day_labels]
+        link_referrers_out = {k: link_referrers.get(k, 0) for k in ref_keys}
+
+        analytics_list.append({
+            "link_id": link_id,
+            "original_url": original_url,
+            "total_clicks": link_total_clicks,
+            "device_type_counts": link_device_type_counts,
+            "locations": dict(link_locations),
+            "referrers": link_referrers_out,
+            "hourly_clicks_last_12h": link_hour_clicks,
+            "daily_clicks_ten_days": link_daily_clicks_last_10d
+        })
+
+    daily_clicks_last_10d = [{"date": label, "clicks": day_clicks[label]} for label in day_labels]
+    summary = {
         "total_clicks": total_clicks,
-        "links": link_stats
+        "device_type_counts": device_type_counts,
+        "locations": dict(locations),
+        "referrers": referrers,
+        "hourly_clicks_last_12h": hour_clicks,
+        "daily_clicks_ten_days": daily_clicks_last_10d
     }
+
+    return {"status": True, "summary": summary}
+    
 
 
