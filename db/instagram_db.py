@@ -7,27 +7,10 @@ import logging
 import requests
 import os
 from db import engine
-from cryptography.fernet import Fernet
-import base64
 
 log = logging.getLogger(__name__)
 
 SessionLocal = sessionmaker(bind=engine)
-
-def get_encryption_key():
-    secret = os.getenv("INSTAGRAM_TOKEN_SECRET", "default_secret_32_bytes")
-    key = base64.urlsafe_b64encode(secret.encode("utf-8"))
-    return key[:32]
-
-def encrypt_token(token: str) -> str:
-    key = get_encryption_key()
-    f = Fernet(key)
-    return f.encrypt(token.encode("utf-8")).decode("utf-8")
-
-def decrypt_token(encrypted_token: str) -> str:
-    key = get_encryption_key()
-    f = Fernet(key)
-    return f.decrypt(encrypted_token.encode("utf-8")).decode("utf-8")
 
 class InstagramDatabase:
     
@@ -65,14 +48,13 @@ class InstagramDatabase:
     def store_instagram_credentials(user_id: int, instagram_id: str, username: str, access_token: str, token_expires_at: datetime):
         db = SessionLocal()
         try:
-            encrypted_token = encrypt_token(access_token)
             existing_cred = db.query(InstagramCredentials).filter(
                 InstagramCredentials.user_id == user_id
             ).first()
             if existing_cred:
                 existing_cred.instagram_id = instagram_id
                 existing_cred.username = username
-                existing_cred.access_token = encrypted_token
+                existing_cred.access_token = access_token
                 existing_cred.token_expires_at = token_expires_at
                 existing_cred.is_connected = True
                 existing_cred.connected_at = datetime.utcnow()
@@ -81,7 +63,7 @@ class InstagramDatabase:
                     user_id=user_id,
                     instagram_id=instagram_id,
                     username=username,
-                    access_token=encrypted_token,
+                    access_token=access_token,
                     token_expires_at=token_expires_at,
                     is_connected=True,
                     connected_at=datetime.utcnow(),
@@ -119,10 +101,7 @@ class InstagramDatabase:
     
     @staticmethod
     def get_instagram_credentials(user_id: int) -> dict:
-        """
-        Fetch Instagram credentials for a user.
-        Returns a dict with instagram_id, access_token, username, etc.
-        """
+        
         db = SessionLocal()
         try:
             cred = db.query(InstagramCredentials).filter(
@@ -130,16 +109,9 @@ class InstagramDatabase:
             ).first()
             if not cred:
                 return None
-            decrypted_token = None
-            if cred.access_token:
-                try:
-                    decrypted_token = decrypt_token(cred.access_token)
-                except Exception as e:
-                    log.error(f"Error decrypting Instagram access token: {e}")
-                    decrypted_token = None
             return {
                 "instagram_id": cred.instagram_id,
-                "access_token": decrypted_token,
+                "access_token": cred.access_token,
                 "username": cred.username,
                 "token_expires_at": cred.token_expires_at,
                 "profile_picture_url": cred.profile_picture_url,
@@ -152,10 +124,7 @@ class InstagramDatabase:
 
     @staticmethod
     def get_instagram_credentials_by_username(username: str) -> dict:
-        """
-        Fetch Instagram credentials for a user by username.
-        Returns a dict with user_id, instagram_id, access_token, etc.
-        """
+        
         db = SessionLocal()
         try:
             cred = db.query(InstagramCredentials).filter(
@@ -163,17 +132,10 @@ class InstagramDatabase:
             ).first()
             if not cred:
                 return None
-            decrypted_token = None
-            if cred.access_token:
-                try:
-                    decrypted_token = decrypt_token(cred.access_token)
-                except Exception as e:
-                    log.error(f"Error decrypting Instagram access token: {e}")
-                    decrypted_token = None
             return {
                 "user_id": cred.user_id,
                 "instagram_id": cred.instagram_id,
-                "access_token": decrypted_token,
+                "access_token": cred.access_token,
                 "username": cred.username,
                 "token_expires_at": cred.token_expires_at,
                 "profile_picture_url": cred.profile_picture_url,
@@ -186,10 +148,7 @@ class InstagramDatabase:
 
     @staticmethod
     def insert_instagram_data(user_id: int, instagram_id: str, profile_data: dict, media_data: list, fetched_at: datetime):
-        """
-        Store Instagram profile and media data for a user.
-        You should create a table (e.g. instagram_data) for storing this if not already present.
-        """
+       
         db = SessionLocal()
         try:
             from sqlalchemy import Table, MetaData, insert
@@ -234,14 +193,10 @@ class InstagramDatabase:
 
     @staticmethod
     def get_instagram_data(user_id: int, instagram_id: str) -> dict:
-        """
-        Fetch the latest stored Instagram profile and media data for a user/instagram_id.
-        Returns a dict with profile_data and media_data, or None if not found.
-        """
+        
         db = SessionLocal()
         try:
             from sqlalchemy import text
-            # Assuming table name is 'instagram_data'
             result = db.execute(
                 text(
                     "SELECT profile_data, media_data, fetched_at FROM instagram_data "
@@ -268,12 +223,9 @@ class InstagramDatabase:
 
     @staticmethod
     def upsert_instagram_profile_and_media(user_id: int, instagram_id: str, username: str, profile_data: dict, media_data: list, fetched_at: datetime, replace_media: bool = False):
-        """
-        Append a new row to instagram_data (history), and replace all media in instagram_{username} table if replace_media=True.
-        """
+        
         db = SessionLocal()
         try:
-            # Always insert a new InstagramData row (history)
             db.add(InstagramData(
                 user_id=user_id,
                 instagram_id=instagram_id,
@@ -283,20 +235,17 @@ class InstagramDatabase:
             ))
             db.commit()
 
-            # Store media details in per-user table
             table_name = create_instagram_media_table(username, engine)
             from sqlalchemy import Table, MetaData, insert
             metadata = MetaData()
             media_table = Table(table_name, metadata, autoload_with=engine)
 
             if replace_media:
-                # Remove all old media for this user/instagram_id
                 db.execute(media_table.delete().where(
                     (media_table.c.user_id == user_id) &
                     (media_table.c.instagram_id == instagram_id)
                 ))
 
-            # Insert all new media (replace or append)
             for media in media_data:
                 db.execute(insert(media_table).values(
                     media_id=media.get("id"),
@@ -316,9 +265,7 @@ class InstagramDatabase:
 
     @staticmethod
     def get_instagram_profile_and_media(user_id: int):
-        """
-        Fetch Instagram profile and media data for a user.
-        """
+        
         db = SessionLocal()
         try:
             profile = db.query(InstagramData).filter(
@@ -355,9 +302,7 @@ class InstagramDatabase:
 
     @staticmethod
     def get_posts_by_username(username: str):
-        """
-        Returns a list of dicts with keys: post_id, caption, url, published_at, like_count, comment_count
-        """
+        
         db = SessionLocal()
         try:
             posts = []
@@ -392,18 +337,12 @@ class InstagramDatabase:
 
     @staticmethod
     def get_instagram_credentials_by_ig_id(ig_user_id: str):
+       
         from db.users_db import execute_query
         result = execute_query(
             "SELECT user_id, access_token FROM instagram_credentials WHERE instagram_id = :ig_user_id",
             {"ig_user_id": ig_user_id}
         )
         if result and len(result) > 0:
-            # Decrypt token before returning
-            decrypted_token = None
-            try:
-                decrypted_token = decrypt_token(result[0]["access_token"])
-            except Exception as e:
-                log.error(f"Error decrypting Instagram access token: {e}")
-            result[0]["access_token"] = decrypted_token
             return result[0]
         return None
