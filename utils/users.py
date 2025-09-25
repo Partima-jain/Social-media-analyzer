@@ -22,9 +22,9 @@ pwd_context = CryptContext(
     bcrypt__rounds=10
 )
 
-SECRET_KEY = os.getenv("JWT_SECRET", "build_os@project")
+SECRET_KEY = os.getenv("JWT_SECRET")
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_HOURS = 1
+ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 3
 
 def hash_password(password: str) -> str:
     return pwd_context.hash(password)
@@ -34,24 +34,23 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     to_encode = data.copy()
-    if expires_delta:
-        expire = datetime.utcnow() + expires_delta
-    else:
-        expire = datetime.utcnow() + timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS)
-    
-    to_encode.update({"exp": expire})
+    expire = datetime.utcnow() + (expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
+    to_encode.update({"exp": expire, "type": "access"})
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
 
 def verify_token(token: str):
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        if payload.get("type") != "access":
+            return None
         user_id: int = payload.get("userId")
         if user_id is None:
             return None
         return user_id
     except JWTError:
         return None
+
 
 def generate_otp() -> str:
     return str(random.randint(100000, 999999))
@@ -80,10 +79,3 @@ def send_email_otp(email: str, otp: str) -> bool:
         print(f"Error sending email: {e}")
         return False
 
-def create_response(message: str, status: bool, **kwargs):
-    response = {
-        "message": message,
-        "status": status
-    }
-    response.update(kwargs)
-    return response

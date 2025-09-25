@@ -18,7 +18,10 @@ from models.models import (BrandScoreRequest, YouTubeRequest, YouTubeURLRequest,
 from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_growth_suggestions,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics, fetch_and_store_instagram_data
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
-from utils.users import hash_password, verify_password, create_access_token, verify_token,generate_otp, validate_email, send_email_otp, create_response
+from utils.users import (
+    hash_password, verify_password, create_access_token, verify_token, generate_otp,
+    validate_email, send_email_otp
+)
 from db.users_db import execute_query
 from utils.websub import subscribe_to_channel
 from utils.comment_analysis import analyze_channel
@@ -102,19 +105,11 @@ uploads_dir.mkdir(exist_ok=True)
 
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
-token_blacklist = set()
-
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     session_token: Optional[str] = Cookie(None)
 ):
     token = session_token or (credentials.credentials if credentials else None)
-
-    if token in token_blacklist:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Token has been invalidated"
-        )
     user_id = verify_token(token)
     if user_id is None:
         raise HTTPException(
@@ -240,6 +235,7 @@ async def login(user_data: UserLogin, response: Response):
             max_age=60 * 60 * 24 * 7,
             samesite="lax"
         )
+        
         return UserResponse(
             message="Login successful",
             status=True,
@@ -273,9 +269,6 @@ async def logout(
         if user['id'] != current_user:
             raise HTTPException(status_code=403, detail="You can only logout your own session")
 
-        token = session_token or (credentials.credentials if credentials else None)
-        if token:
-            token_blacklist.add(token)
         response.delete_cookie("session_token")
         users = []
         return UserResponse(
@@ -695,7 +688,6 @@ async def analyze_brand(data: BrandScoreRequest):
             "tier": tier
         }
 
-        # Defensive: Only call get_brand_score if has_youtube and channel_id is not empty
         previous_score = []
         if has_youtube:
             try:
@@ -717,7 +709,6 @@ async def analyze_brand(data: BrandScoreRequest):
         }
 
     except Exception as e:
-        # Add more context to the error for debugging
         import traceback
         log.error(f"Brand-score error: {e}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -841,7 +832,6 @@ def get_channel_id(request: YouTubeURLRequest):
         channel_name = None
         profile_picture = None
 
-        # Fetch channel name and profile picture using YouTube Data API if channel_id is found
         if channel_id:
             YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
             if not YOUTUBE_API_KEY:
@@ -1940,7 +1930,11 @@ async def redirect_short_link(link_id: str, request: Request):
         raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
 
 @app.get("/short-link/analytics/{link_id}")
-async def short_link_analytics(link_id: str, current_user: int = Depends(get_current_user)):
+async def short_link_analytics(
+    link_id: str,
+    current_user: int = Depends(get_current_user),
+    date: Optional[str] = None
+):
     from datetime import datetime, timedelta, timezone
     import pytz
 
@@ -1953,20 +1947,60 @@ async def short_link_analytics(link_id: str, current_user: int = Depends(get_cur
         raise HTTPException(status_code=403, detail="Not authorized to view this link's analytics")
     clicks = get_link_clicks(link_id)
     total_clicks = len(clicks)
-    device_counts = defaultdict(int)
-    locations = defaultdict(int)
-    referrers = defaultdict(int)
+
+    filter_date = None
+    if date:
+        try:
+            filter_date = datetime.strptime(date, "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
 
     now_ist = datetime.now(IST)
-    hour_buckets = [(now_ist - timedelta(hours=i)).replace(minute=0, second=0, microsecond=0) for i in range(11, -1, -1)]
-    hour_labels = [dt.strftime("%Y-%m-%d %H:00") for dt in hour_buckets]
-    hour_clicks = {label: 0 for label in hour_labels}
-
     day_buckets = [(now_ist - timedelta(days=i)).replace(hour=0, minute=0, second=0, microsecond=0) for i in range(9, -1, -1)]
     day_labels = [dt.strftime("%Y-%m-%d") for dt in day_buckets]
     day_clicks = {label: 0 for label in day_labels}
 
+    if filter_date:
+        day_start = IST.localize(datetime.combine(filter_date, datetime.min.time()))
+        hour_labels = [(day_start + timedelta(hours=i)).strftime("%Y-%m-%d %H:00") for i in range(24)]
+        hour_clicks = {label: 0 for label in hour_labels}
+    else:
+        hour_buckets = [(now_ist - timedelta(hours=i)).replace(minute=0, second=0, microsecond=0) for i in range(23, -1, -1)]
+        hour_labels = [dt.strftime("%Y-%m-%d %H:00") for dt in hour_buckets]
+        hour_clicks = {label: 0 for label in hour_labels}
+
+    device_counts = defaultdict(int)
+    locations = defaultdict(int)
+    referrers = defaultdict(int)
+
+    filtered_clicks = []
     for click in clicks:
+        ts = click.get("timestamp")
+        click_time_ist = None
+        if ts:
+            try:
+                if isinstance(ts, str):
+                    if "T" in ts:
+                        click_time_utc = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc)
+                    else:
+                        click_time_utc = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                else:
+                    click_time_utc = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+                click_time_ist = click_time_utc.astimezone(IST)
+            except Exception:
+                continue
+
+        if click_time_ist:
+            day_label = click_time_ist.strftime("%Y-%m-%d")
+            if day_label in day_clicks:
+                day_clicks[day_label] += 1
+
+        if filter_date:
+            if not click_time_ist or click_time_ist.date() != filter_date:
+                continue
+        filtered_clicks.append((click, click_time_ist))
+
+    for click, click_time_ist in filtered_clicks:
         device_type = click.get("device_type", "unknown")
         device_type_norm = device_type.lower()
         if device_type_norm in ["desktop", "pc"]:
@@ -1988,7 +2022,6 @@ async def short_link_analytics(link_id: str, current_user: int = Depends(get_cur
         else:
             country = "Unknown"
         locations[country] += 1
-        referer = click.get("referer", None)
         user_agent = click.get("user_agent", "")
 
         app_name = None
@@ -2017,27 +2050,10 @@ async def short_link_analytics(link_id: str, current_user: int = Depends(get_cur
 
         referrers[app_name] += 1
 
-        ts = click.get("timestamp")
-        if ts:
-            try:
-                if isinstance(ts, str):
-                    if "T" in ts:
-                        click_time_utc = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc)
-                    else:
-                        click_time_utc = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
-                else:
-                    click_time_utc = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
-                click_time_ist = click_time_utc.astimezone(IST)
-                click_time_ist = click_time_ist.replace(minute=0, second=0, microsecond=0)
-                label = click_time_ist.strftime("%Y-%m-%d %H:00")
-                if label in hour_clicks:
-                    hour_clicks[label] += 1
-
-                day_label = click_time_ist.strftime("%Y-%m-%d")
-                if day_label in day_clicks:
-                    day_clicks[day_label] += 1
-            except Exception:
-                pass
+        if click_time_ist:
+            hour_label = click_time_ist.replace(minute=0, second=0, microsecond=0).strftime("%Y-%m-%d %H:00")
+            if hour_label in hour_clicks:
+                hour_clicks[hour_label] += 1
 
     all_device_types = ["Desktop", "E-Reader", "Tablet", "Mobile", "Unknown"]
     device_type_counts = {dt: device_counts.get(dt, 0) for dt in all_device_types}
@@ -2057,12 +2073,17 @@ async def short_link_analytics(link_id: str, current_user: int = Depends(get_cur
         "device_type_counts": device_type_counts,
         "locations": dict(locations),
         "referrers": referrers_out,
-        "hourly_clicks_last_12h": hour_clicks,
-        "daily_clicks_ten_days": daily_clicks_last_10d
+        "hourly_clicks": hour_clicks,
+        "daily_clicks_ten_days": daily_clicks_last_10d,
+        "date": filter_date.strftime("%Y-%m-%d") if filter_date else None
     }
+      
     
 @app.get("/analytics/all")
-async def short_link_analytics_all(current_user: int = Depends(get_current_user)):
+async def short_link_analytics_all(
+    current_user: int = Depends(get_current_user),
+    date: Optional[str] = None
+):
     from datetime import datetime, timedelta, timezone
     import pytz
 
@@ -2078,7 +2099,6 @@ async def short_link_analytics_all(current_user: int = Depends(get_current_user)
     if not links:
         return {"links": [], "summary": {}}
 
-    total_clicks = 0
     device_types = ["Desktop", "E-Reader", "Tablet", "Mobile", "Unknown"]
     ref_keys = [
         "Direct", "Instagram", "LinkedIn", "Facebook", "Twitter",
@@ -2087,12 +2107,28 @@ async def short_link_analytics_all(current_user: int = Depends(get_current_user)
     device_type_counts = {dt: 0 for dt in device_types}
     locations = defaultdict(int)
     referrers = {k: 0 for k in ref_keys}
+    hour_clicks = {}
+
+    total_clicks = 0
+
+    filter_date = None
+    if date:
+        try:
+            filter_date = datetime.strptime(date, "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
+
+    if filter_date:
+        day_start = IST.localize(datetime.combine(filter_date, datetime.min.time()))
+        hour_labels = [(day_start + timedelta(hours=i)).strftime("%Y-%m-%d %H:00") for i in range(24)]
+        hour_clicks = {label: 0 for label in hour_labels}
+    else:
+        now_ist = datetime.now(IST)
+        hour_buckets = [(now_ist - timedelta(hours=i)).replace(minute=0, second=0, microsecond=0) for i in range(23, -1, -1)]
+        hour_labels = [dt.strftime("%Y-%m-%d %H:00") for dt in hour_buckets]
+        hour_clicks = {label: 0 for label in hour_labels}
 
     now_ist = datetime.now(IST)
-    hour_buckets = [(now_ist - timedelta(hours=i)).replace(minute=0, second=0, microsecond=0) for i in range(11, -1, -1)]
-    hour_labels = [dt.strftime("%Y-%m-%d %H:00") for dt in hour_buckets]
-    hour_clicks = {label: 0 for label in hour_labels}
-
     day_buckets = [(now_ist - timedelta(days=i)).replace(hour=0, minute=0, second=0, microsecond=0) for i in range(9, -1, -1)]
     day_labels = [dt.strftime("%Y-%m-%d") for dt in day_buckets]
     day_clicks = {label: 0 for label in day_labels}
@@ -2102,32 +2138,63 @@ async def short_link_analytics_all(current_user: int = Depends(get_current_user)
         link_id = link["short_code"]
         original_url = link["original_url"]
         clicks = get_link_clicks(link_id)
-        link_total_clicks = len(clicks)
+        total_clicks += len(clicks)
+        link_total_clicks = 0
         link_device_counts = defaultdict(int)
         link_locations = defaultdict(int)
         link_referrers = defaultdict(int)
-
-        link_hour_clicks = {label: 0 for label in hour_labels}
+        link_hour_clicks = {label: 0 for label in hour_clicks}
         link_day_clicks = {label: 0 for label in day_labels}
 
         for click in clicks:
+            ts = click.get("timestamp")
+            click_time_ist = None
+            if ts:
+                try:
+                    if isinstance(ts, str):
+                        if "T" in ts:
+                            click_time_utc = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc)
+                        else:
+                            click_time_utc = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                    else:
+                        click_time_utc = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+                    click_time_ist = click_time_utc.astimezone(IST)
+                except Exception:
+                    continue
+
+            if click_time_ist:
+                day_label = click_time_ist.strftime("%Y-%m-%d")
+                if day_label in day_clicks:
+                    day_clicks[day_label] += 1
+                    link_day_clicks[day_label] += 1
+
+            if filter_date:
+                if not click_time_ist or click_time_ist.date() != filter_date:
+                    continue
+            link_total_clicks += 1
+
             device_type = click.get("device_type", "unknown")
             device_type_norm = device_type.lower()
             if device_type_norm in ["desktop", "pc"]:
                 link_device_counts["Desktop"] += 1
-                device_type_counts["Desktop"] += 1
+                if filter_date:
+                    device_type_counts["Desktop"] += 1
             elif device_type_norm in ["mobile", "phone"]:
                 link_device_counts["Mobile"] += 1
-                device_type_counts["Mobile"] += 1
+                if filter_date:
+                    device_type_counts["Mobile"] += 1
             elif device_type_norm in ["tablet"]:
                 link_device_counts["Tablet"] += 1
-                device_type_counts["Tablet"] += 1
+                if filter_date:
+                    device_type_counts["Tablet"] += 1
             elif device_type_norm in ["e-reader", "ereader", "ereader"]:
                 link_device_counts["E-Reader"] += 1
-                device_type_counts["E-Reader"] += 1
+                if filter_date:
+                    device_type_counts["E-Reader"] += 1
             else:
                 link_device_counts["Unknown"] += 1
-                device_type_counts["Unknown"] += 1
+                if filter_date:
+                    device_type_counts["Unknown"] += 1
 
             location_full = click.get("location", "unknown")
             if location_full and location_full != "unknown":
@@ -2138,7 +2205,8 @@ async def short_link_analytics_all(current_user: int = Depends(get_current_user)
             else:
                 country = "Unknown"
             link_locations[country] += 1
-            locations[country] += 1
+            if filter_date:
+                locations[country] += 1
 
             user_agent = click.get("user_agent", "")
             app_name = None
@@ -2165,39 +2233,19 @@ async def short_link_analytics_all(current_user: int = Depends(get_current_user)
             else:
                 app_name = "Other"
             link_referrers[app_name] += 1
-            if app_name in referrers:
-                referrers[app_name] += 1
-            else:
-                referrers["Other"] += 1
+            if filter_date:
+                if app_name in referrers:
+                    referrers[app_name] += 1
+                else:
+                    referrers["Other"] += 1
 
-            ts = click.get("timestamp")
-            if ts:
-                try:
-                    if isinstance(ts, str):
-                        if "T" in ts:
-                            click_time_utc = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc)
-                        else:
-                            click_time_utc = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
-                    else:
-                        click_time_utc = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
-                    click_time_ist = click_time_utc.astimezone(IST)
-                    click_time_ist = click_time_ist.replace(minute=0, second=0, microsecond=0)
-                    label = click_time_ist.strftime("%Y-%m-%d %H:00")
-                    if label in hour_clicks:
-                        hour_clicks[label] += 1
-                        link_hour_clicks[label] += 1
-
-                    day_label = click_time_ist.strftime("%Y-%m-%d")
-                    if day_label in day_clicks:
-                        day_clicks[day_label] += 1
-                        link_day_clicks[day_label] += 1
-                except Exception:
-                    pass
-
-        total_clicks += link_total_clicks
+            if click_time_ist:
+                hour_label = click_time_ist.replace(minute=0, second=0, microsecond=0).strftime("%Y-%m-%d %H:00")
+                if hour_label in hour_clicks:
+                    hour_clicks[hour_label] += 1
+                    link_hour_clicks[hour_label] += 1
 
         link_device_type_counts = {dt: link_device_counts.get(dt, 0) for dt in device_types}
-        link_daily_clicks_last_10d = [{"date": label, "clicks": link_day_clicks[label]} for label in day_labels]
         link_referrers_out = {k: link_referrers.get(k, 0) for k in ref_keys}
 
         analytics_list.append({
@@ -2207,21 +2255,85 @@ async def short_link_analytics_all(current_user: int = Depends(get_current_user)
             "device_type_counts": link_device_type_counts,
             "locations": dict(link_locations),
             "referrers": link_referrers_out,
-            "hourly_clicks_last_12h": link_hour_clicks,
-            "daily_clicks_ten_days": link_daily_clicks_last_10d
+            "hourly_clicks": link_hour_clicks,
+            "daily_clicks_ten_days": link_day_clicks
         })
 
     daily_clicks_last_10d = [{"date": label, "clicks": day_clicks[label]} for label in day_labels]
+
+    if filter_date:
+        summary_device_type_counts = device_type_counts
+        summary_locations = dict(locations)
+        summary_referrers = referrers
+    else:
+        summary_device_type_counts = {dt: 0 for dt in device_types}
+        summary_locations = defaultdict(int)
+        summary_referrers = {k: 0 for k in ref_keys}
+        for link in links:
+            clicks = get_link_clicks(link["short_code"])
+            for click in clicks:
+                device_type = click.get("device_type", "unknown")
+                device_type_norm = device_type.lower()
+                if device_type_norm in ["desktop", "pc"]:
+                    summary_device_type_counts["Desktop"] += 1
+                elif device_type_norm in ["mobile", "phone"]:
+                    summary_device_type_counts["Mobile"] += 1
+                elif device_type_norm in ["tablet"]:
+                    summary_device_type_counts["Tablet"] += 1
+                elif device_type_norm in ["e-reader", "ereader", "ereader"]:
+                    summary_device_type_counts["E-Reader"] += 1
+                else:
+                    summary_device_type_counts["Unknown"] += 1
+                location_full = click.get("location", "unknown")
+                if location_full and location_full != "unknown":
+                    if "," in location_full:
+                        country = location_full.split(",")[-1].strip()
+                    else:
+                        country = location_full.strip()
+                else:
+                    country = "Unknown"
+                summary_locations[country] += 1
+                user_agent = click.get("user_agent", "")
+                app_name = None
+                if user_agent:
+                    ua_lower = user_agent.lower()
+                    if "instagram" in ua_lower:
+                        app_name = "Instagram"
+                    elif "linkedin" in ua_lower:
+                        app_name = "LinkedIn"
+                    elif "facebook" in ua_lower:
+                        app_name = "Facebook"
+                    elif "twitter" in ua_lower:
+                        app_name = "Twitter"
+                    elif "reddit" in ua_lower:
+                        app_name = "Reddit"
+                    elif "telegram" in ua_lower:
+                        app_name = "Telegram"
+                    elif "mail" in ua_lower:
+                        app_name = "Email"
+                    elif "safari" in ua_lower or "chrome" in ua_lower or "firefox" in ua_lower or "edge" in ua_lower:
+                        app_name = "Direct"
+                    else:
+                        app_name = "Other"
+                else:
+                    app_name = "Other"
+                if app_name in summary_referrers:
+                    summary_referrers[app_name] += 1
+                else:
+                    summary_referrers["Other"] += 1
+        summary_locations = dict(summary_locations)
+
     summary = {
         "total_clicks": total_clicks,
-        "device_type_counts": device_type_counts,
-        "locations": dict(locations),
-        "referrers": referrers,
-        "hourly_clicks_last_12h": hour_clicks,
-        "daily_clicks_ten_days": daily_clicks_last_10d
+        "device_type_counts": summary_device_type_counts,
+        "locations": summary_locations,
+        "referrers": summary_referrers,
+        "hourly_clicks": hour_clicks,
+        "daily_clicks_ten_days": daily_clicks_last_10d,
+        "date": filter_date.strftime("%Y-%m-%d") if filter_date else None
     }
 
     return {"status": True, "summary": summary}
-    
+
 
 
