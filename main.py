@@ -1868,6 +1868,7 @@ async def disconnect_youtube(current_user: int = Depends(get_current_user)):
         }
     except Exception as e:
         log.error(f"Error deleting YouTube credentials/data: {e}")
+
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2335,5 +2336,48 @@ async def short_link_analytics_all(
 
     return {"status": True, "summary": summary}
 
+
+@app.get("/short-link/user-stats")
+async def short_link_user_stats(
+    current_user: int = Depends(get_current_user),
+    sort: Optional[str] = "recent"
+):
+    with engine.connect() as conn:
+        links_result = conn.execute(
+            text("SELECT id, original_url, short_code, created_at FROM short_links WHERE user_id = :user_id"),
+            {"user_id": current_user}
+        )
+        links = links_result.mappings().all()
+
+        link_stats = []
+        total_clicks = 0
+        for link in links:
+            clicks_result = conn.execute(
+                text("SELECT COUNT(*) as click_count, MAX(timestamp) as last_click FROM short_link_clicks WHERE short_code = :short_code"),
+                {"short_code": link["short_code"]}
+            ).mappings().first()
+            click_count = clicks_result["click_count"] or 0
+            last_click = clicks_result["last_click"]
+            total_clicks += click_count
+            link_stats.append({
+                "short_link": f"{os.getenv('SHORT_BASE_URL', 'http://localhost:8000')}/link/{link['short_code']}",
+                "original_link": link["original_url"],
+                "clicks": click_count,
+                "created_at": link["created_at"],
+                "last_click": last_click
+            })
+
+    if sort == "recent":
+        link_stats.sort(key=lambda x: x["created_at"], reverse=True)
+    elif sort == "oldest":
+        link_stats.sort(key=lambda x: x["created_at"])
+    elif sort == "most_clicked":
+        link_stats.sort(key=lambda x: x["clicks"], reverse=True)
+
+    return {
+        "total_links": len(links),
+        "total_clicks": total_clicks,
+        "links": link_stats
+    }
 
 
