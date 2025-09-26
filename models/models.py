@@ -8,6 +8,8 @@ class UserSignup(BaseModel):
     email: EmailStr
     password: str
     otp: str
+    phone_number: Optional[str] = None
+    profile_photo: Optional[str] = None
 
 class UserLogin(BaseModel):
     email: EmailStr
@@ -197,4 +199,7 @@ class CompetitorAnalysisRequest(BaseModel):
 class CompetitorDataIn(BaseModel):
     channel_id: str
     competitors: Any
+
+class UpdatePhoneNumber(BaseModel):
+    phone_number: str
 
