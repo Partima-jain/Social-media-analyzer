@@ -5,71 +5,230 @@ This module calculates and tracks a user's Personal Brand Score based on social 
 
 ## Setup Instructions
 
-###  Clone the repo
+### Clone the repo
 git clone https://github.com/Perimattic/BuildOS-AI.git
 cd BuildOS-AI/brand_score
 
-###Create virtual environment:
+### Create virtual environment:
 python3 -m venv venv
 source venv/bin/activate
 
-###Install dependencies:
+### Install dependencies:
 pip install -r requirements.txt
 
-###Initialize the database
-python init_db.py
-
-###Running the App
+### Running the App
 uvicorn main:app --reload
 
-###Run Snapshot Job (optional):
-python cron/snapshot_job.py
+---
 
-0 */12 * * * cd /Users/partimajain/BuildOS-AI && /path/to/your/python -m cron.snapshot_job >> /Users/partimajain/BuildOS-AI/cron/snapshot.log 2>&1 (Replace /path/to/your/python with the full path to your Python interpreter)
+## Required Environment Variables
 
+Set these environment variables in your `.env` file or your environment before running the app:
 
-#About Brand Score
+```
 
-Engagement Rate: How much people interact with posts
-Formula: (likes + comments) ÷ followers × 100
-Higher = people really like their content
+DB_NAME
+DB_HOST
+DB_PORT
+DB_USERNAME
+DB_PASSWORD
 
-Posting Consistency: How often they post
-Formula: number of posts ÷ 2
-More posts = more consistent
-
-Content Velocity: How active they are overall
-Formula: (Instagram posts + YouTube videos) ÷ 4
-Higher = very active creator
-
-Platform Diversity: How many platforms they use
-Just counts how many different social media platforms
-More platforms = better reach
-
-Weekly Progress: How much they've grown recently
-Compares current followers to 1 week ago
-Positive = growing, negative = losing followers
+SENDGRID_API_KEY
+SENDGRID_EMAIL
+GOOGLE_CSE_CX
+JWT_SECRET
 
 
-Save a Snapshot
-Saves all their current numbers in database
-This helps track their growth over time
+# Google OAuth for YouTube
+GOOGLE_CLIENT_ID=your-google-client-id
+GOOGLE_CLIENT_SECRET=your-google-client-secret
+GOOGLE_REDIRECT_URI=https://your-app-url/oauth2callback
 
-Calculate Final Brand Score 
-Takes all the small scores and combines them into one big score
-Uses a special formula to make a number between 0-1000
-Higher score = better brand/more influential
+# Facebook/Instagram OAuth
+FACEBOOK_CLIENT_ID=your-facebook-client-id
+FACEBOOK_CLIENT_SECRET=your-facebook-client-secret
+FACEBOOK_REDIRECT_URI=https://your-app-url/oauth2callback/instagram
 
-What the numbers mean:
-Score 0-200: Small influencer
-Score 200-500: Medium influencer
-Score 500-800: Big influencer
-Score 800-1000: Mega celebrity level
+# Instagram Webhook Verification
+INSTAGRAM_VERIFY_TOKEN=your-instagram-webhook-token
 
-**POST** `/youtube-data`
+# YouTube Data API
+YOUTUBE_API_KEY=your-youtube-api-key
 
-## Request Body
+# Short Link Base URL
+SHORT_BASE_URL=https://your-app-url
 
+# Any other secrets required by your deployment
+```
+
+---
+
+## Brand Analytics API Endpoints
+
+### Authentication & User Management
+
+#### POST `/users/request-otp`
+Request OTP for email verification or password reset.
+```json
+{
+  "email": "user@example.com"
+}
+```
+Response: `{ "message": "OTP sent successfully", "status": true }`
+
+#### POST `/users/signup`
+Sign up a new user (requires OTP).
+```json
+{
+  "name": "John Doe",
+  "email": "user@example.com",
+  "password": "password123",
+  "otp": "123456"
+}
+```
+Response: `{ "message": "User created successfully", ... }`
+
+#### POST `/users/login`
+Login with email and password.
+```json
+{
+  "email": "user@example.com",
+  "password": "password123"
+}
+```
+Response: `{ "message": "Login successful", ... }`
+
+#### POST `/users/logout`
+Logout the current user.
+```json
+{
+  "email": "user@example.com"
+}
+```
+Response: `{ "message": "Logout successful", ... }`
+
+#### POST `/users/forgotpassword`
+Request OTP for password reset.
+```json
+{
+  "email": "user@example.com"
+}
+```
+Response: `{ "message": "OTP sent successfully you can check your email", ... }`
+
+#### POST `/users/verify-otp`
+Verify OTP for email.
+```json
+{
+  "email": "user@example.com",
+  "otp": "123456"
+}
+```
+Response: `{ "message": "OTP verified successfully", ... }`
+
+#### POST `/users/change-password`
+Change password using email.
+```json
+{
+  "email": "user@example.com",
+  "password": "newpassword"
+}
+```
+Response: `{ "message": "Password changed successfully", ... }`
+
+#### POST `/users/social-login`
+Login via social provider (Google/Facebook).
+```json
+{
+  "email": "user@example.com"
+}
+```
+Response: `{ "message": "Social login successful", ... }`
+
+---
+
+### Profile Management
+
+#### PUT `/users/profile-picture`
+Upload a profile picture.
+Form-data: `file` (image file)
+Response: `{ "success": true, "message": "Profile picture uploaded successfully" }`
+
+#### GET `/users/profile-picture`
+Get profile picture (base64).
+Response:
+```json
+{
+  "success": true,
+  "has_photo": true,
+  "photo_base64": "<base64 string>",
+  "photo_mime_type": "image/png"
+}
+```
+
+#### DELETE `/users/profile-picture`
+Delete profile picture.
+Response: `{ "success": true, "message": "Profile picture deleted successfully" }`
+
+#### PUT `/users/phone-number`
+Update phone number.
+```json
+{
+  "phone_number": "+1234567890"
+}
+```
+Response: `{ "success": true, "message": "Phone number updated successfully", ... }`
+
+#### GET `/users/phone-number`
+Get phone number.
+Response: `{ "success": true, "phone_number": "+1234567890", "has_phone": true }`
+
+#### DELETE `/users/phone-number`
+Remove phone number.
+Response: `{ "success": true, "message": "Phone number removed successfully" }`
+
+#### GET `/users/me`
+Get all user details, including connected Instagram/YouTube.
+Response:
+```json
+{
+  "success": true,
+  "user": { ... },
+  "youtube": { ... },
+  "instagram": { ... }
+}
+```
+
+---
+
+### File Upload
+
+#### POST `/users/upload`
+Upload a file (image/pdf/txt).
+Form-data: `file`
+Response: `{ "message": "File uploaded successfully", "filename": "...", "path": "/uploads/..." }`
+
+---
+
+### YouTube Integration
+
+#### GET `/connect-youtube`
+Get OAuth URL for YouTube connection.
+Response: `{ "auth_url": "...", "success": true }`
+
+#### GET `/oauth2callback`
+OAuth callback for YouTube.
+
+#### GET `/youtube-status`
+Check if YouTube is connected.
+Response: `{ "connected": true, "channel_id": "...", "connected_at": "..." }`
+
+#### DELETE `/disconnect-youtube`
+Disconnect YouTube and remove channel data.
+Response: `{ "success": true, "message": "...", "channel_id": "..." }`
+
+#### POST `/youtube-data`
+Fetch YouTube channel and video analytics.
 ```json
 {
   "youtube_channel_id": "UCBJycsmduvYEL83R_U4JriQ",
@@ -77,9 +236,269 @@ Score 800-1000: Mega celebrity level
   "include_playlists": true
 }
 ```
+Response: `{ "success": true, ... }`
 
-### Parameters
+#### POST `/youtube-channel-id`
+Extract channel ID from YouTube URL.
+```json
+{
+  "youtube_url": "https://www.youtube.com/channel/UCBJycsmduvYEL83R_U4JriQ"
+}
+```
+Response: `{ "success": true, "channel_id": "...", ... }`
 
-- **youtube_channel_id** (required): The YouTube channel ID to fetch data for
-- **video_limit** (optional, default: 50): Number of recent videos to analyze (1-200)
-- **include_playlists** (optional, default: true): Whether to include playlist data
+#### GET `/youtube-analytics/{channel_id}`
+Get stored analytics for a channel.
+Response: `{ "success": true, "channel_id": "...", "data": { ... } }`
+
+#### GET `/youtube-channels`
+List all connected YouTube channels.
+Response: `{ "success": true, "channel_count": 2, "channels": [ ... ] }`
+
+---
+
+### Instagram Integration
+
+#### GET `/connect-instagram`
+Get OAuth URL for Instagram business connection.
+Response: `{ "auth_url": "...", "success": true }`
+
+#### GET `/oauth2callback/instagram`
+OAuth callback for Instagram.
+
+#### DELETE `/disconnect-instagram`
+Disconnect Instagram.
+Response: `{ "success": true, "message": "Instagram credentials deleted" }`
+
+#### POST `/instagram-data`
+Fetch and store Instagram profile/media data.
+```json
+{
+  "user_id": 1
+}
+```
+Response: `{ "success": true, "profile_data": { ... }, "media_data": [ ... ] }`
+
+---
+
+### Brand Score & Analytics
+
+#### POST `/brand-score`
+Calculate brand score from Instagram/Youtube.
+```json
+{
+  "instagram_username": "username",
+  "youtube_channel_id": "UCBJycsmduvYEL83R_U4JriQ",
+  "days": 30
+}
+```
+Response: `{ "details": { ... }, "score": ..., "tier": ..., ... }`
+
+#### POST `/comment-analyze`
+Analyze YouTube channel comments.
+```json
+{
+  "channel_id": "UCBJycsmduvYEL83R_U4JriQ"
+}
+```
+Response: `{ "success": true, "analysis": { ... } }`
+
+#### POST `/peak-time`
+Get best posting times for YouTube.
+```json
+{
+  "channel_id": "UCBJycsmduvYEL83R_U4JriQ"
+}
+```
+Response: `{ "success": true, "analysis": { ... } }`
+
+#### POST `/growth-suggestions`
+Get growth suggestions for YouTube.
+```json
+{
+  "channel_id": "UCBJycsmduvYEL83R_U4JriQ"
+}
+```
+Response: `{ "success": true, "analysis": { ... } }`
+
+#### POST `/youtube-carousel`
+Get YouTube content carousel.
+```json
+{
+  "channel_id": "UCBJycsmduvYEL83R_U4JriQ"
+}
+```
+Response: `{ "success": true, "carousel": [ ... ], "summary": { ... } }`
+
+#### POST `/instagram-carousel`
+Get Instagram content carousel.
+```json
+{
+  "username": "username"
+}
+```
+Response: `{ "success": true, "carousel": [ ... ], "summary": { ... } }`
+
+#### POST `/youtube-videos`
+Get paginated YouTube videos.
+```json
+{
+  "channel_id": "UCBJycsmduvYEL83R_U4JriQ",
+  "Page_Number": 1,
+  "Page_Size": 10
+}
+```
+Response: `{ "success": true, "Videos": [ ... ] }`
+
+#### POST `/instagram-videos`
+Get paginated Instagram posts.
+```json
+{
+  "username": "username",
+  "Page_Number": 1,
+  "Page_Size": 10
+}
+```
+Response: `{ "success": true, "Videos": { ... } }`
+
+#### POST `/hook-analyze`
+Analyze content for hooks.
+```json
+{
+  "content": "Your content here",
+  "platform": "youtube"
+}
+```
+Response: `{ ... }`
+
+#### POST `/hook-appeal`
+Analyze content appeal.
+```json
+{
+  "content": "Your content here"
+}
+```
+Response: `{ ... }`
+
+#### POST `/modify-hook`
+Modify content tone.
+```json
+{
+  "content": "Your content here",
+  "tone": "friendly"
+}
+```
+Response: `{ "content": "Modified content..." }`
+
+#### POST `/virality-predictor`
+Predict content virality.
+```json
+{
+  "content": "Your content here",
+  "channel_id": "...",
+  "username": "...",
+  "followers": 1000,
+  "category": "Education",
+  "hashtags": ["#tag1", "#tag2"]
+}
+```
+Response: `{ ... }`
+
+#### POST `/image-analysis`
+Analyze image virality.
+Form-data: `image` (file), plus other fields.
+Response: `{ ... }`
+
+#### POST `/video-virality`
+Analyze video virality.
+Form-data: `video` (file), plus other fields.
+Response: `{ ... }`
+
+#### POST `/collaboration-suggestions`
+Get collaboration suggestions for a category.
+```json
+{
+  "channel_id": "UCBJycsmduvYEL83R_U4JriQ"
+}
+```
+Response: `[ ... ]`
+
+#### POST `/youtube/competitor-analysis`
+Analyze YouTube competitors.
+```json
+{
+  "channel_id": "UCBJycsmduvYEL83R_U4JriQ",
+  "competitors": [ ... ]
+}
+```
+Response: `{ ... }`
+
+#### POST `/competitor-data`
+Upsert competitor data.
+```json
+{
+  "channel_id": "...",
+  "competitors": [ ... ]
+}
+```
+Response: `{ ... }`
+
+#### GET `/competitor-data/{channel_id}`
+Get competitor data for a channel.
+Response: `{ ... }`
+
+---
+
+### Podcast Analytics
+
+#### POST `/podcast-results`
+Get podcast playlists and episodes.
+```json
+{
+  "channel_id": "UCBJycsmduvYEL83R_U4JriQ"
+}
+```
+Response: `{ "success": true, "data": { ... } }`
+
+#### POST `/guest-performance`
+Get guest performance analytics.
+```json
+{
+  "guest_name": "Guest Name"
+}
+```
+Response: `{ "success": true, "guest": "...", "performance": { ... } }`
+
+---
+
+### Short Link Management
+
+#### POST `/shorten-link`
+Create a short link.
+```json
+{
+  "url": "https://example.com"
+}
+```
+Response: `{ "short_url": "...", "link_id": "..." }`
+
+#### GET `/link/{link_id}`
+Redirect to original URL.
+
+#### GET `/short-link/analytics/{link_id}`
+Get analytics for a short link.
+Response: `{ ... }`
+
+#### GET `/analytics/all`
+Get analytics for all short links for the user.
+Response: `{ ... }`
+
+#### GET `/short-link/user-stats`
+Get user stats for short links.
+Response: `{ ... }`
+
+#### DELETE `/delete-link/{link_id}`
+Delete a short link.
+Response: `{ "success": true, "message": "Short link deleted successfully", ... }`
+
+---
