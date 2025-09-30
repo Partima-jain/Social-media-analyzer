@@ -501,4 +501,21 @@ Response: `{ ... }`
 Delete a short link.
 Response: `{ "success": true, "message": "Short link deleted successfully", ... }`
 
----
+
+#### POST `/bugs/report`
+Submit a bug report.
+
+Request body:
+```json
+{
+  "title": "Bug title",
+  "description": "Detailed bug description"
+}
+```
+Response:
+```json
+{
+  "success": true,
+  "message": "Bug report submitted"
+}
+```

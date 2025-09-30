@@ -14,7 +14,7 @@ from collections import defaultdict
 import uuid
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import (BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,PeakTimeInstagram,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,CompetitorAnalysisRequest, InstagramDataRequest,CompetitorDataIn,UpdatePhoneNumber)
+from models.models import (BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,PeakTimeInstagram,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,CompetitorAnalysisRequest, InstagramDataRequest,CompetitorDataIn,UpdatePhoneNumber,BugReport,ChangePasswordAuthRequest)
 from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_growth_suggestions,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics, fetch_and_store_instagram_data
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
@@ -2576,6 +2576,65 @@ async def remove_phone_number(current_user: int = Depends(get_current_user)):
             "message": "Phone number removed successfully"
         }
         
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
+
+@app.post("/bugs/report")
+async def report_bug(bug: BugReport, current_user: int = Depends(get_current_user)):
+
+    try:
+        if not bug.title or not bug.description:
+            raise HTTPException(status_code=400, detail="Title and description are required")
+        execute_query(
+            "INSERT INTO bugs (user_id, title, description, created_at) VALUES (:user_id, :title, :description, NOW())",
+            {"user_id": current_user, "title": bug.title, "description": bug.description}
+        )
+        return {"success": True, "message": "Bug report submitted"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error submitting bug: {e}")
+
+@app.get("/bugs/list")
+async def list_user_bugs(current_user: int = Depends(get_current_user)):
+    try:
+        bugs = execute_query(
+            "SELECT id, title, description, bug_status, created_at FROM bugs WHERE user_id = :user_id ORDER BY created_at DESC",
+
+            {"user_id": current_user}
+        )
+        return {
+            "success": True,
+            "bugs": bugs
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching bugs: {e}")
+
+
+@app.post("/users/change-password-auth")
+async def change_password_auth(
+    payload: ChangePasswordAuthRequest,
+    current_user: int = Depends(get_current_user)
+):
+    try:
+        if not payload.current_password or not payload.new_password:
+            raise HTTPException(status_code=400, detail="Current and new password are required")
+        users = execute_query(
+            "SELECT id, password FROM users WHERE id = :user_id",
+            {"user_id": current_user}
+        )
+        if not users:
+            raise HTTPException(status_code=404, detail="User not found")
+        user = users[0]
+        if not verify_password(payload.current_password, user["password"]):
+            raise HTTPException(status_code=401, detail="Current password is incorrect")
+        hashed_new_password = hash_password(payload.new_password)
+        execute_query(
+            "UPDATE users SET password = :password WHERE id = :user_id",
+            {"password": hashed_new_password, "user_id": current_user}
+        )
+        return {
+            "success": True,
+            "message": "Password changed successfully"
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
 
