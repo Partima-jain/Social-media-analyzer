@@ -501,4 +501,69 @@ Response: `{ ... }`
 Delete a short link.
 Response: `{ "success": true, "message": "Short link deleted successfully", ... }`
 
+
+#### POST `/bugs/report`
+Submit a bug report.
+
+Request body:
+```json
+{
+  "title": "Bug title",
+  "description": "Detailed bug description"
+}
+```
+Response:
+```json
+{
+  "success": true,
+  "message": "Bug report submitted"
+}
+```
+
+#### GET `/bugs/list`
+Returns a list of bug reports submitted by the logged-in user.
+
+**Request:**  
+- Method: GET  
+- Auth: Required (session or token)
+
+**Response:**
+```json
+{
+  "success": true,
+  "bugs": [
+    {
+      "id": 1,
+      "title": "Bug title",
+      "description": "Bug description",
+      "bug_status": "open",
+      "created_at": "2024-06-01T12:34:56"
+    }
+    // ...more bugs...
+  ]
+}
+```
+
 ---
+
+### POST `/users/change-password-auth`
+Change password for the currently logged-in user.
+
+**Request:**  
+- Method: POST  
+- Auth: Required  
+- Body:
+```json
+{
+  "current_password": "old_password",
+  "new_password": "new_password"
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "Password changed successfully"
+}
+```

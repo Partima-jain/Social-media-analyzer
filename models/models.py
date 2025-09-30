@@ -203,3 +203,10 @@ class CompetitorDataIn(BaseModel):
 class UpdatePhoneNumber(BaseModel):
     phone_number: str
 
+class BugReport(BaseModel):
+    title: str
+    description: str
+
+class ChangePasswordAuthRequest(BaseModel):
+    current_password: str
+    new_password: str
