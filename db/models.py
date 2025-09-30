@@ -274,3 +274,13 @@ class CompetitorData(Base):
     competitors = Column(MYSQL_JSON, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+class Bug(Base):
+    __tablename__ = "bugs"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    title = Column(String(255), nullable=False)
+    description = Column(Text, nullable=False)
+    bug_status = Column(String(50), default="open")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    image_paths = Column(MYSQL_JSON, nullable=True)  # Store image paths as JSON array

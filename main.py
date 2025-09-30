@@ -51,6 +51,8 @@ from sqlalchemy import text
 from db import engine
 from user_agents import parse as parse_user_agent
 from urllib.parse import urlparse
+import json
+import base64
 
 
 
@@ -2220,7 +2222,7 @@ async def short_link_analytics_all(
                         if "T" in ts:
                             click_time_utc = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc)
                         else:
-                            click_time_utc = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                            click_time_utc = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
                     else:
                         click_time_utc = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
                     click_time_ist = click_time_utc.astimezone(IST)
@@ -2580,27 +2582,65 @@ async def remove_phone_number(current_user: int = Depends(get_current_user)):
         raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
 
 @app.post("/bugs/report")
-async def report_bug(bug: BugReport, current_user: int = Depends(get_current_user)):
-
+async def report_bug(
+    title: str = Form(...),
+    description: str = Form(...),
+    images: List[UploadFile] = File([]),
+    current_user: int = Depends(get_current_user)
+):
     try:
-        if not bug.title or not bug.description:
+        if not title or not description:
             raise HTTPException(status_code=400, detail="Title and description are required")
+        
+        image_data_list = []
+        for image in images:
+            if image.filename:
+                image_bytes = await image.read()
+                encoded_str = base64.b64encode(image_bytes).decode("utf-8")
+                image_data_list.append({
+                    "filename": image.filename,
+                    "content_type": image.content_type,
+                    "data": encoded_str
+                })
+
         execute_query(
-            "INSERT INTO bugs (user_id, title, description, created_at) VALUES (:user_id, :title, :description, NOW())",
-            {"user_id": current_user, "title": bug.title, "description": bug.description}
+            "INSERT INTO bugs (user_id, title, description, created_at, image_paths) VALUES (:user_id, :title, :description, NOW(), :image_paths)",
+            {
+                "user_id": current_user,
+                "title": title,
+                "description": description,
+                "image_paths": json.dumps(image_data_list)
+            }
         )
-        return {"success": True, "message": "Bug report submitted"}
+        return {
+            "success": True,
+            "message": "Bug report submitted",
+            "images": image_data_list
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error submitting bug: {e}")
 
 @app.get("/bugs/list")
-async def list_user_bugs(current_user: int = Depends(get_current_user)):
+async def list_user_bugs(
+    current_user: int = Depends(get_current_user),
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None
+):
     try:
-        bugs = execute_query(
-            "SELECT id, title, description, bug_status, created_at FROM bugs WHERE user_id = :user_id ORDER BY created_at DESC",
-
-            {"user_id": current_user}
-        )
+        query = "SELECT id, title, description, bug_status, image_paths, created_at FROM bugs WHERE user_id = :user_id"
+        params = {"user_id": current_user}
+        if start_date and end_date:
+            try:
+                start_dt = datetime.strptime(start_date, "%Y-%m-%d")
+                end_dt = datetime.strptime(end_date, "%Y-%m-%d")
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
+            # Use full day for end_date
+            query += " AND created_at >= :start_date AND created_at <= :end_date"
+            params["start_date"] = start_date
+            params["end_date"] = end_date + " 23:59:59"
+        query += " LIMIT 100"
+        bugs = execute_query(query, params)
         return {
             "success": True,
             "bugs": bugs
