@@ -2612,21 +2612,23 @@ async def list_user_bugs(current_user: int = Depends(get_current_user)):
 @app.post("/users/change-password-auth")
 async def change_password_auth(
     payload: ChangePasswordAuthRequest,
+    
     current_user: int = Depends(get_current_user)
 ):
     try:
-        if not payload.current_password or not payload.new_password:
-            raise HTTPException(status_code=400, detail="Current and new password are required")
+        new_password = getattr(payload, "new_password", None)
+        confirm_password = getattr(payload, "confirm_password", None)
+        if not new_password or not confirm_password:
+            raise HTTPException(status_code=400, detail="Both new_password and confirm_password are required")
+        if new_password != confirm_password:
+            raise HTTPException(status_code=400, detail="Passwords do not match")
         users = execute_query(
-            "SELECT id, password FROM users WHERE id = :user_id",
+            "SELECT id FROM users WHERE id = :user_id",
             {"user_id": current_user}
         )
         if not users:
             raise HTTPException(status_code=404, detail="User not found")
-        user = users[0]
-        if not verify_password(payload.current_password, user["password"]):
-            raise HTTPException(status_code=401, detail="Current password is incorrect")
-        hashed_new_password = hash_password(payload.new_password)
+        hashed_new_password = hash_password(new_password)
         execute_query(
             "UPDATE users SET password = :password WHERE id = :user_id",
             {"password": hashed_new_password, "user_id": current_user}

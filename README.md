@@ -555,7 +555,7 @@ Change password for the currently logged-in user.
 - Body:
 ```json
 {
-  "current_password": "old_password",
+  "confirm_password": "confirm_password",
   "new_password": "new_password"
 }
 ```
