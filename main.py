@@ -51,6 +51,8 @@ from sqlalchemy import text
 from db import engine
 from user_agents import parse as parse_user_agent
 from urllib.parse import urlparse
+import json
+import base64
 
 
 
@@ -725,56 +727,58 @@ def fetch_youtube_data(request: YouTubeRequest):
         
         existing_data = YouTubeDatabase.channel_data(request.youtube_channel_id)
         
-        data_timestamp = datetime.fromisoformat(existing_data.get('timestamp', ''))
-        time_difference = datetime.utcnow() - data_timestamp
-        if existing_data and time_difference.total_seconds() < 3600:
+        # Only proceed if existing_data is not None and has a timestamp
+        if existing_data and existing_data.get('timestamp', ''):
             try:
-                channel_data = {
-                    'channel_name': existing_data.get('channel_name', ''),
-                    'subscriber_count': existing_data.get('subscriber_count', 0),
-                    'total_video_count': existing_data.get('total_video_count', 0),
-                    'total_view_count': existing_data.get('total_view_count', 0),
-                    'description': existing_data.get('description', ''),
-                    'country': existing_data.get('country', ''),
-                    'profile_picture_url': existing_data.get('profile_picture_url', ''),
-                    'banner_url': existing_data.get('banner_url', ''),
-                    'creation_date': existing_data.get('creation_date', '')
-                }
-                    
-                video_data = existing_data.get('videos', [])
+                data_timestamp = datetime.fromisoformat(existing_data.get('timestamp', ''))
+                time_difference = datetime.utcnow() - data_timestamp
+                if time_difference.total_seconds() < 3600:
+                    channel_data = {
+                        'channel_name': existing_data.get('channel_name', ''),
+                        'subscriber_count': existing_data.get('subscriber_count', 0),
+                        'total_video_count': existing_data.get('total_video_count', 0),
+                        'total_view_count': existing_data.get('total_view_count', 0),
+                        'description': existing_data.get('description', ''),
+                        'country': existing_data.get('country', ''),
+                        'profile_picture_url': existing_data.get('profile_picture_url', ''),
+                        'banner_url': existing_data.get('banner_url', ''),
+                        'creation_date': existing_data.get('creation_date', '')
+                    }
+                        
+                    video_data = existing_data.get('videos', [])
 
-                video_analytics = compute_video_analytics(video_data)
-            
-                return {
-                    "success": True,
-                    "channel_id": request.youtube_channel_id,
-                    "summary": {
-                        "channel_name": channel_data.get('channel_name', 'N/A'),
-                        "total_subscribers": channel_data.get('subscriber_count', 0),
-                        "total_videos": channel_data.get('total_video_count', 0),
-                        "videos_analyzed": len(video_data),
-                        "playlists_found": existing_data.get('playlists_found', 0)
-                    },
-                    "video_analytics": video_analytics,
-                    "channel_data": channel_data,
-                    "video_data": video_data[:video_limit],
-                    "playlist_data": [],
-                    "metadata": {
-                        "fetched_at": existing_data.get('timestamp', ''),
-                        "video_limit_used": len(video_data),
-                        "playlists_included": request.include_playlists,
-                        "data_source": "database_cache",
-                        "cache_age_days": time_difference.days,
+                    video_analytics = compute_video_analytics(video_data)
+                
+                    return {
+                        "success": True,
+                        "channel_id": request.youtube_channel_id,
+                        "summary": {
+                            "channel_name": channel_data.get('channel_name', 'N/A'),
+                            "total_subscribers": channel_data.get('subscriber_count', 0),
+                            "total_videos": channel_data.get('total_video_count', 0),
+                            "videos_analyzed": len(video_data),
+                            "playlists_found": existing_data.get('playlists_found', 0)
+                        },
+                        "video_analytics": video_analytics,
+                        "channel_data": channel_data,
+                        "video_data": video_data[:video_limit],
+                        "playlist_data": [],
+                        "metadata": {
+                            "fetched_at": existing_data.get('timestamp', ''),
+                            "video_limit_used": len(video_data),
+                            "playlists_included": request.include_playlists,
+                            "data_source": "database_cache",
+                            "cache_age_days": time_difference.days,
                             "api_quota_used": "data from Database"
                         },
-                    "database_storage": {
-                        "success": True,
-                        "analytics_id": existing_data.get('id'),
-                        "videos_stored": len(video_data),
-                        "video_table": existing_data.get('video_table', ''),
-                        "message": f"Using Data data from Database fetched : {time_difference.seconds} days ago"
+                        "database_storage": {
+                            "success": True,
+                            "analytics_id": existing_data.get('id'),
+                            "videos_stored": len(video_data),
+                            "video_table": existing_data.get('video_table', ''),
+                            "message": f"Using Data data from Database fetched : {time_difference.seconds} days ago"
+                        }
                     }
-                }
             except Exception:
                 pass
             
@@ -1906,11 +1910,18 @@ async def redirect_short_link(link_id: str, request: Request):
         elif ua.is_pc:
             device_type = "desktop"
         else:
-            device_type = "unknown"
+            ua_str = user_agent_str.lower()
+            if any(tv_kw in ua_str for tv_kw in ["smart-tv", "smarttv", "smart tv", "whaletv", "appletv", "googletv", "hbbtv", "netcast", "viera", "aquos", "dtv", "roku", "firetv", "androidtv", "tizen", "webos", "tv", "television"]):
+                device_type = "tv"
+            else:
+                device_type = "unknown"
 
-        location = get_city_country(ip)
+        if device_type in ["mobile", "tablet"]:
+            location = get_city_country(ip)
+        else:
+            location = "Unknown"
+
         referer = request.headers.get("referer", None)
-
         ref_host = None
         if referer:
             try:
@@ -1997,6 +2008,9 @@ async def short_link_analytics(
     device_counts = defaultdict(int)
     locations = defaultdict(int)
     referrers = defaultdict(int)
+    city_counts = defaultdict(int)
+    state_counts = defaultdict(int)
+    country_counts = defaultdict(int)
 
     total_clicks = 0
     
@@ -2045,20 +2059,27 @@ async def short_link_analytics(
             device_counts["Mobile"] += 1
         elif device_type_norm in ["tablet"]:
             device_counts["Tablet"] += 1
-        elif device_type_norm in ["e-reader", "ereader", "ereader"]:
-            device_counts["E-Reader"] += 1
+        elif device_type_norm in ["tv", "whaletv", "smart tv", "smart-tv", "smarttv", "appletv", "googletv", "hbbtv", "netcast", "viera", "aquos", "dtv", "roku", "firetv", "androidtv", "tizen", "webos", "television"]:
+            device_counts["TV"] += 1
         else:
             device_counts["Unknown"] += 1
 
         location_full = click.get("location", "unknown")
+        city = state = country = None
         if location_full and location_full != "unknown":
-            if "," in location_full:
-                country = location_full.split(",")[-1].strip()
-            else:
-                country = location_full.strip()
-        else:
-            country = "Unknown"
-        locations[country] += 1
+            parts = [p.strip() for p in location_full.split(",") if p.strip()]
+            if len(parts) == 3:
+                city, state, country = parts
+            elif len(parts) == 2:
+                city, country = parts
+            elif len(parts) == 1:
+                country = parts[0]
+        if city:
+            city_counts[city] += 1
+        if state:
+            state_counts[state] += 1
+        if country:
+            country_counts[country] += 1
 
         user_agent = click.get("user_agent", "")
         app_name = None
@@ -2087,7 +2108,7 @@ async def short_link_analytics(
 
         referrers[app_name] += 1
 
-    all_device_types = ["Desktop", "E-Reader", "Tablet", "Mobile", "Unknown"]
+    all_device_types = ["Desktop", "TV", "Tablet", "Mobile", "Unknown"]
     device_type_counts = {dt: device_counts.get(dt, 0) for dt in all_device_types}
 
     daily_clicks_response = [{"date": label, "clicks": day_clicks[label]} for label in day_labels]
@@ -2103,7 +2124,9 @@ async def short_link_analytics(
         "original_url": link["original_url"],
         "total_clicks": total_clicks,
         "device_type_counts": device_type_counts,
-        "locations": dict(locations),
+        "city_counts": dict(city_counts),
+        "state_counts": dict(state_counts),
+        "country_counts": dict(country_counts),
         "referrers": referrers_out,
         "hourly_clicks": hour_clicks,
         "daily_clicks_ten_days": daily_clicks_response
@@ -2143,7 +2166,7 @@ async def short_link_analytics_all(
     if not links:
         return {"links": [], "summary": {}}
 
-    device_types = ["Desktop", "E-Reader", "Tablet", "Mobile", "Unknown"]
+    device_types = ["Desktop", "TV", "Tablet", "Mobile", "Unknown"]
     ref_keys = [
         "Direct", "Instagram", "LinkedIn", "Facebook", "Twitter",
         "Reddit", "Telegram", "Email", "Other"
@@ -2151,6 +2174,9 @@ async def short_link_analytics_all(
     device_type_counts = {dt: 0 for dt in device_types}
     locations = defaultdict(int)
     referrers = {k: 0 for k in ref_keys}
+    city_counts = defaultdict(int)
+    state_counts = defaultdict(int)
+    country_counts = defaultdict(int)
     hour_clicks = {}
 
     total_clicks = 0
@@ -2220,7 +2246,7 @@ async def short_link_analytics_all(
                         if "T" in ts:
                             click_time_utc = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc)
                         else:
-                            click_time_utc = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                            click_time_utc = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
                     else:
                         click_time_utc = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
                     click_time_ist = click_time_utc.astimezone(IST)
@@ -2262,23 +2288,29 @@ async def short_link_analytics_all(
             elif device_type_norm in ["tablet"]:
                 link_device_counts["Tablet"] += 1
                 device_type_counts["Tablet"] += 1
-            elif device_type_norm in ["e-reader", "ereader", "ereader"]:
-                link_device_counts["E-Reader"] += 1
-                device_type_counts["E-Reader"] += 1
+            elif device_type_norm in ["tv", "whaletv", "smart tv", "smart-tv", "smarttv", "appletv", "googletv", "hbbtv", "netcast", "viera", "aquos", "dtv", "roku", "firetv", "androidtv", "tizen", "webos", "television"]:
+                link_device_counts["TV"] += 1
+                device_type_counts["TV"] += 1
             else:
                 link_device_counts["Unknown"] += 1
                 device_type_counts["Unknown"] += 1
 
             location_full = click.get("location", "unknown")
+            city = state = country = None
             if location_full and location_full != "unknown":
-                if "," in location_full:
-                    country = location_full.split(",")[-1].strip()
-                else:
-                    country = location_full.strip()
-            else:
-                country = "Unknown"
-            link_locations[country] += 1
-            locations[country] += 1
+                parts = [p.strip() for p in location_full.split(",") if p.strip()]
+                if len(parts) == 3:
+                    city, state, country = parts
+                elif len(parts) == 2:
+                    city, country = parts
+                elif len(parts) == 1:
+                    country = parts[0]
+            if city:
+                city_counts[city] += 1
+            if state:
+                state_counts[state] += 1
+            if country:
+                country_counts[country] += 1
 
             user_agent = click.get("user_agent", "")
             app_name = None
@@ -2330,7 +2362,9 @@ async def short_link_analytics_all(
     summary = {
         "total_clicks": total_clicks,
         "device_type_counts": device_type_counts,
-        "locations": dict(locations),
+        "city_counts": dict(city_counts),
+        "state_counts": dict(state_counts),
+        "country_counts": dict(country_counts),
         "referrers": referrers,
         "hourly_clicks": hour_clicks,
         "daily_clicks_ten_days": daily_clicks_last_10d
@@ -2580,27 +2614,65 @@ async def remove_phone_number(current_user: int = Depends(get_current_user)):
         raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
 
 @app.post("/bugs/report")
-async def report_bug(bug: BugReport, current_user: int = Depends(get_current_user)):
-
+async def report_bug(
+    title: str = Form(...),
+    description: str = Form(...),
+    images: List[UploadFile] = File([]),
+    current_user: int = Depends(get_current_user)
+):
     try:
-        if not bug.title or not bug.description:
+        if not title or not description:
             raise HTTPException(status_code=400, detail="Title and description are required")
+        
+        image_data_list = []
+        for image in images:
+            if image.filename:
+                image_bytes = await image.read()
+                encoded_str = base64.b64encode(image_bytes).decode("utf-8")
+                image_data_list.append({
+                    "filename": image.filename,
+                    "content_type": image.content_type,
+                    "data": encoded_str
+                })
+
         execute_query(
-            "INSERT INTO bugs (user_id, title, description, created_at) VALUES (:user_id, :title, :description, NOW())",
-            {"user_id": current_user, "title": bug.title, "description": bug.description}
+            "INSERT INTO bugs (user_id, title, description, created_at, image_paths) VALUES (:user_id, :title, :description, NOW(), :image_paths)",
+            {
+                "user_id": current_user,
+                "title": title,
+                "description": description,
+                "image_paths": json.dumps(image_data_list)
+            }
         )
-        return {"success": True, "message": "Bug report submitted"}
+        return {
+            "success": True,
+            "message": "Bug report submitted",
+            "images": image_data_list
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error submitting bug: {e}")
 
 @app.get("/bugs/list")
-async def list_user_bugs(current_user: int = Depends(get_current_user)):
+async def list_user_bugs(
+    current_user: int = Depends(get_current_user),
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None
+):
     try:
-        bugs = execute_query(
-            "SELECT id, title, description, bug_status, created_at FROM bugs WHERE user_id = :user_id ORDER BY created_at DESC",
-
-            {"user_id": current_user}
-        )
+        query = "SELECT id, title, description, bug_status, image_paths, created_at FROM bugs WHERE user_id = :user_id"
+        params = {"user_id": current_user}
+        if start_date and end_date:
+            try:
+                start_dt = datetime.strptime(start_date, "%Y-%m-%d")
+                end_dt = datetime.strptime(end_date, "%Y-%m-%d")
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
+            # Use full day for end_date
+            query += " AND created_at >= :start_date AND created_at <= :end_date"
+            params["start_date"] = start_date
+            params["end_date"] = end_date + " 23:59:59"
+        query += " LIMIT 100"
+        bugs = execute_query(query, params)
         return {
             "success": True,
             "bugs": bugs

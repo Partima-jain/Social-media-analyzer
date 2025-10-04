@@ -505,13 +505,19 @@ Response: `{ "success": true, "message": "Short link deleted successfully", ... 
 #### POST `/bugs/report`
 Submit a bug report.
 
-Request body:
-```json
-{
-  "title": "Bug title",
-  "description": "Detailed bug description"
-}
+Request body (multipart/form-data):
+- `title`: Bug title (string)
+- `description`: Detailed bug description (string)
+- `images`: (optional) One or more image files (field name: `images[]`)
+
+Example using form-data:
 ```
+title: "Bug title"
+description: "Detailed bug description"
+images[]: <file1.png>
+images[]: <file2.jpg>
+```
+
 Response:
 ```json
 {
