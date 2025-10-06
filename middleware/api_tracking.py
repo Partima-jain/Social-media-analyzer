@@ -1,6 +1,6 @@
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
-from db.api_tracking import log_api_call, enhanced_log_api_call
+from db.api_tracking import log_api_call
 import time
 import json
 import asyncio
@@ -124,3 +124,33 @@ class APITrackingMiddleware(BaseHTTPMiddleware):
             print(f"Failed to log API call asynchronously: {e}")
             import traceback
             print(f"Full async error trace: {traceback.format_exc()}")
+    
+    async def dispatch(self, request, call_next):
+        if not self.should_track(request.url.path):
+            return await call_next(request)
+
+        start_time = time.time()
+        response = await call_next(request)
+        end_time = time.time()
+        response_time = end_time - start_time
+
+        try:
+            user_id = await self.extract_user_id(request)
+            endpoint = request.url.path
+            method = request.method
+            status_code = response.status_code
+            screen = self.get_screen_from_endpoint(endpoint)
+            asyncio.create_task(
+                self._log_api_call_async(
+                    user_id=user_id,
+                    endpoint=endpoint,
+                    method=method,
+                    status_code=status_code,
+                    response_time=response_time,
+                    screen=screen
+                )
+            )
+        except Exception as e:
+            print(f"APITrackingMiddleware logging error: {e}")
+
+        return response

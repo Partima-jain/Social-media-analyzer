@@ -9,8 +9,9 @@ from utils.admin_auth import (
     log_admin_session, create_admin_table
 )
 from db.api_tracking import (
-    get_user_analytics_admin, get_screen_usage_stats
+    get_user_analytics_admin, get_screen_usage_stats, get_user_api_usage
 )
+from db.users_db import execute_query
 
 class AdminLoginRequest(BaseModel):
     username: str
@@ -163,3 +164,58 @@ async def get_screen_usage(
         
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to get screen analytics: {str(e)}")
+
+@router.get("/users/all")
+async def get_all_users(admin: Dict = Depends(get_current_admin)):
+    
+    try:
+        users = execute_query(
+            "SELECT id, name, email, phone_number, created_at, is_verified FROM users ORDER BY created_at DESC"
+        )
+        return {
+            "success": True,
+            "count": len(users),
+            "users": users
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch users: {str(e)}")
+
+@router.get("/users-details/{user_id}")
+async def get_user_details_and_api_usage(
+    user_id: int,
+    days: int = 30,
+    admin: Dict = Depends(get_current_admin)
+):
+    try:
+        user_result = execute_query(
+            "SELECT id, name, email, phone_number, created_at, is_verified FROM users WHERE id = :user_id",
+            {"user_id": user_id}
+        )
+        if not user_result:
+            raise HTTPException(status_code=404, detail="User not found")
+
+        user = user_result[0]
+
+        api_usage = get_user_api_usage(user_id, days=days)
+        if not api_usage.get("success"):
+            raise HTTPException(status_code=500, detail=api_usage.get("error", "Failed to fetch API usage"))
+
+        screen_usage = {}
+        for entry in api_usage["data"]:
+            endpoint = entry.get("endpoint", "")
+            if endpoint.startswith("/admin/"):
+                continue
+            screen = entry.get("screen") or "Unknown"
+            count = entry.get("call_count", 0)
+            screen_usage[screen] = screen_usage.get(screen, 0) + count
+
+        return {
+            "success": True,
+            "user": user,
+            "api_usage_screen_counts": screen_usage,
+            "period_days": days
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch user details or API usage: {str(e)}")

@@ -76,6 +76,7 @@ def log_api_call(
 
 def get_user_api_usage(user_id: int, days: int = 30) -> Dict:
     stats_sql = """
+    
     SELECT 
         endpoint,
         method,
@@ -86,6 +87,7 @@ def get_user_api_usage(user_id: int, days: int = 30) -> Dict:
         MAX(created_at) as last_called
     FROM api_usage 
     WHERE status_code = 200 
+    AND user_id = :user_id
     AND created_at >= DATE_SUB(NOW(), INTERVAL :days DAY)
     GROUP BY endpoint, method, screen
     ORDER BY call_count DESC
