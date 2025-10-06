@@ -37,6 +37,10 @@ def sentence_embed(texts):
     return out
        
 def get_viral_samples(channel_id=None):
+    if not channel_id:
+        print("[ERROR] get_viral_samples called with None channel_id")
+        return [], []
+        
     like_ratio=0.05
     videos = YouTubeDatabase.get_videos_by_channel_id(channel_id)
 
@@ -261,4 +265,15 @@ Respond ONLY with the rewritten content — no extra text, no explanation, no qu
         temperature=0.3
     )
     return response.choices[0].message.content.strip()
-    
+
+# To address the warning about the HuggingFace pipeline device, add this utility:
+def get_hf_pipeline(task, model_name):
+    try:
+        from transformers import pipeline
+        import torch
+        device = 0 if torch.cuda.is_available() else -1
+        return pipeline(task, model=model_name, device=device)
+    except Exception as e:
+        print(f"[WARN] Could not initialize pipeline with device: {e}")
+        return None
+

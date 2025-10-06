@@ -89,6 +89,24 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+try:
+    from middleware.api_tracking import APITrackingMiddleware
+    app.add_middleware(APITrackingMiddleware)
+    print("API tracking middleware loaded successfully")
+except ImportError as e:
+    print(f"Warning: Could not load API tracking middleware: {e}")
+except Exception as e:
+    print(f"Error loading API tracking middleware: {e}")
+
+try:
+    from routes.admin import router as admin_router
+    app.include_router(admin_router)
+    print("Admin routes loaded successfully")
+except ImportError as e:
+    print(f"Warning: Could not load admin routes: {e}")
+except Exception as e:
+    print(f"Error loading admin routes: {e}")
+
 security = HTTPBearer()
 
 CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
@@ -107,6 +125,9 @@ uploads_dir.mkdir(exist_ok=True)
 
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
+# Add import for log_user_api_activity
+from db.api_tracking import log_user_api_activity
+
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     session_token: Optional[str] = Cookie(None)
@@ -119,6 +140,26 @@ async def get_current_user(
             detail="Invalid token"
         )
     return user_id
+
+
+async def log_api_usage(
+    request: Request,
+    current_user: int = Depends(get_current_user)
+):
+    try:
+        endpoint = request.url.path
+        method = request.method
+        status_code = 200
+        response_time = 0.0
+        log_user_api_activity(
+            user_id=current_user,
+            endpoint=endpoint,
+            method=method,
+            status_code=status_code,
+            response_time=response_time
+        )
+    except Exception as e:
+        log.error(f"API usage logging failed: {e}")
 
 
 @app.post("/users/request-otp", response_model=UserResponse)
@@ -424,7 +465,8 @@ async def change_password(password_data: ChangePassword):
 @app.post("/users/upload")
 async def upload_file(
     file: UploadFile = File(...),
-    current_user: int = Depends(get_current_user)
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)
 ):
     try:
         if not file.filename:
@@ -584,7 +626,11 @@ async def get_youtube_status(user_id: int = Depends(get_current_user)):
         )
 
 @app.post("/brand-score")
-async def analyze_brand(data: BrandScoreRequest):
+async def analyze_brand(
+    data: BrandScoreRequest,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)
+):
     try:
         if not data.instagram_username and not data.youtube_channel_id:
             raise HTTPException(status_code=400, detail="At least one of instagram_username or youtube_channel_id must be provided")
@@ -716,7 +762,11 @@ async def analyze_brand(data: BrandScoreRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/youtube-data")
-def fetch_youtube_data(request: YouTubeRequest):
+def fetch_youtube_data(
+    request: YouTubeRequest,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)
+):
     try:
         if not request.youtube_channel_id or not request.youtube_channel_id.strip():
             raise HTTPException(status_code=400, detail="YouTube channel ID is required")
@@ -727,7 +777,6 @@ def fetch_youtube_data(request: YouTubeRequest):
         
         existing_data = YouTubeDatabase.channel_data(request.youtube_channel_id)
         
-        # Only proceed if existing_data is not None and has a timestamp
         if existing_data and existing_data.get('timestamp', ''):
             try:
                 data_timestamp = datetime.fromisoformat(existing_data.get('timestamp', ''))
@@ -824,7 +873,9 @@ def fetch_youtube_data(request: YouTubeRequest):
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 @app.post("/youtube-channel-id")
-def get_channel_id(request: YouTubeURLRequest):
+def get_channel_id(request: YouTubeURLRequest,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     try:
         if not request.youtube_url or not request.youtube_url.strip():
             raise HTTPException(
@@ -866,7 +917,9 @@ def get_channel_id(request: YouTubeURLRequest):
         raise HTTPException(status_code=500,detail=f"Internal server error: {str(e)}")
 
 @app.get("/youtube-analytics/{channel_id}")
-def get_channel_data(channel_id: str):
+def get_channel_data(channel_id: str,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     try:
         if not channel_id or not channel_id.strip():
             raise HTTPException(status_code=400, detail="Channel ID is required")
@@ -896,7 +949,9 @@ def get_channels():
         raise HTTPException(status_code=500, detail=f"Error retrieving all channels: {e}")
     
 @app.post("/comment-analyze")
-def analyze_comments(request: CommentAnalysisRequest):
+def analyze_comments(request: CommentAnalysisRequest,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     try:
         if not request.channel_id or not request.channel_id.strip():
             raise HTTPException(status_code=400, detail="Channel ID is required")
@@ -921,7 +976,9 @@ def analyze_comments(request: CommentAnalysisRequest):
         raise HTTPException(status_code=500, detail=f"Error during analysis: {e}")
 
 @app.post("/peak-time")
-def peak_time(request: PeakTime):
+def peak_time(request: PeakTime,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     try:
         if not request.channel_id or not request.channel_id.strip():
             raise HTTPException(status_code=400, detail="Channel ID is required")
@@ -936,7 +993,9 @@ def peak_time(request: PeakTime):
         raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
 
 @app.post("/growth-suggestions")
-def growth_suggestion(request: GrowthSuggestion):
+def growth_suggestion(request: GrowthSuggestion,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     try:
         if not request.channel_id or not request.channel_id.strip():
             raise HTTPException(status_code=400, detail="Channel ID is required")
@@ -951,7 +1010,9 @@ def growth_suggestion(request: GrowthSuggestion):
         raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
 
 @app.post("/youtube-carousel")
-def youtube_content_carousel(request: GrowthSuggestion, video_limit: int = 350):
+def youtube_content_carousel(request: GrowthSuggestion, video_limit: int = 350,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     
     try:
         if not request.channel_id or not request.channel_id.strip():
@@ -986,7 +1047,9 @@ def instagram_content_carousel(request: PeakTimeInstagram, post_limit: int = 100
         raise HTTPException(status_code=500, detail=f"Error generating Instagram carousel: {e}")
 
 @app.post("/youtube-videos")
-def get_youtube_videos(request:YoutubeVideoRequest):
+def get_youtube_videos(request:YoutubeVideoRequest,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     try:
         if not request.channel_id or not request.channel_id.strip():
             raise HTTPException(status_code=400, detail="Channel ID is required")
@@ -1069,7 +1132,9 @@ async def video_uploaded(request: Request):
     return Response(status_code=204)
 
 @app.post("/hook-analyze")
-async def analyze_content(payload: ContentInput):
+async def analyze_content(payload: ContentInput,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     try:
         if not payload.content or not payload.platform:
             raise HTTPException(status_code=400, detail="Content and platform are required fields")
@@ -1084,7 +1149,9 @@ async def analyze_content(payload: ContentInput):
         raise HTTPException(status_code=500, detail=f"Error analyzing content: {str(e)}")
 
 @app.post("/hook-appeal")
-async def analyze_content_appeal(request: ContentAppeal):   
+async def analyze_content_appeal(request: ContentAppeal,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):   
     try:
         if not request.content:
             raise HTTPException(status_code=400, detail="Content is required for appeal analysis")
@@ -1098,7 +1165,9 @@ async def analyze_content_appeal(request: ContentAppeal):
         raise HTTPException(status_code=500, detail=f"Error analyzing content appeal: {str(e)}")    
     
 @app.post("/modify-hook")
-async def modify_content(request: ModifyContent):
+async def modify_content(request: ModifyContent,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     try:
         if not request.content or not request.tone:
             raise HTTPException(status_code=400, detail="Content and tone are required fields")
@@ -1115,7 +1184,9 @@ async def modify_content(request: ModifyContent):
         raise HTTPException(status_code=500, detail=f"Error modifying content: {str(e)}")
 
 @app.post("/virality-predictor")
-def virality_predictor(request: ContentVirality):
+def virality_predictor(request: ContentVirality,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     try:
         content = request.content
         channel_id = request.channel_id
@@ -1196,6 +1267,8 @@ def virality_predictor(request: ContentVirality):
 async def image_analysis(
     request: ImageAnalysisRequest = Depends(ImageAnalysisRequest.as_form),
     image: UploadFile = File(...),
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)
 ):
     try:
         content = request.content
@@ -1461,7 +1534,9 @@ async def disconnect_instagram(current_user: int = Depends(get_current_user)):
 @app.post("/video-virality")
 async def video_virality_analysis(
     req: VideoViralityRequest = Depends(VideoViralityRequest.as_form),
-    video: UploadFile = File(...)
+    video: UploadFile = File(...),
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)
 ):
     try:
         content = req.content
@@ -1581,7 +1656,9 @@ async def video_virality_analysis(
 
 
 @app.post("/collaboration-suggestions")
-def collab_api(payload: dict):
+def collab_api(payload: dict,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     try:
         channel_id = payload.get("channel_id")
         category_name = ""
@@ -1630,7 +1707,9 @@ async def get_instagram_data(request: InstagramDataRequest, current_user: int = 
         raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
     
 @app.post("/podcast-results")
-def get_podcast_results(payload: dict):
+def get_podcast_results(payload: dict,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     try:
         channel_id = payload.get("channel_id")
         if not channel_id:
@@ -1702,7 +1781,9 @@ def get_podcast_results(payload: dict):
     
 
 @app.post("/guest-performance")
-def guest_performance(payload: dict):
+def guest_performance(payload: dict,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     try:
         guest_name = payload.get("guest_name")
         niche = payload.get("niche", None)
@@ -1747,7 +1828,9 @@ def guest_performance(payload: dict):
         raise HTTPException(status_code=500, detail=f"Guest performance analysis failed: {e}")
         
 @app.post("/peak-time-instagram")
-def peak_time_instagram(request: PeakTimeInstagram):
+def peak_time_instagram(request: PeakTimeInstagram,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     try:
         if not request.username or not request.username.strip():
             raise HTTPException(status_code=400, detail="Instagram username is required")
@@ -1761,7 +1844,9 @@ def peak_time_instagram(request: PeakTimeInstagram):
         raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
 
 @app.post("/instagram-videos")
-def instagram_videos_with_follower_gain(request: PeakTimeInstagram):
+def instagram_videos_with_follower_gain(request: PeakTimeInstagram,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     try:
         if not request.username or not request.username.strip():
             raise HTTPException(status_code=400, detail="Instagram username is required")
@@ -1833,7 +1918,9 @@ def subscribe_page_to_instagram(page_id: str, page_access_token: str):
         return {"error": "invalid_response", "text": resp.text}
 
 @app.post("/youtube/competitor-analysis")
-async def youtube_competitor_analysis(request: CompetitorAnalysisRequest):
+async def youtube_competitor_analysis(request: CompetitorAnalysisRequest,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     try:
         from utils.competitor_analysis import YouTubeCompetitorAnalyzer
 
@@ -1844,12 +1931,16 @@ async def youtube_competitor_analysis(request: CompetitorAnalysisRequest):
         return {"status": "error", "message": str(e)}
 
 @app.post("/competitor-data")
-def upsert_competitor_data_endpoint(data: CompetitorDataIn):
+def upsert_competitor_data_endpoint(data: CompetitorDataIn,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     result = upsert_competitor_data(data.channel_id, data.competitors)
     return result
 
 @app.get("/competitor-data/{channel_id}")
-def get_competitor_data_endpoint(channel_id: str):
+def get_competitor_data_endpoint(channel_id: str,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     result = get_competitor_data(channel_id)
     if not result:
         raise HTTPException(status_code=404, detail="Competitor data not found")
@@ -1877,7 +1968,8 @@ async def disconnect_youtube(current_user: int = Depends(get_current_user)):
 
 
 @app.post("/shorten-link")
-async def shorten_link_api(payload: dict, current_user: int = Depends(get_current_user)):
+async def shorten_link_api(payload: dict, current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     
     url = payload.get("url")
     if not url or not isinstance(url, str) or not url.startswith(("http://", "https://")):
@@ -1947,7 +2039,8 @@ async def short_link_analytics(
     current_user: int = Depends(get_current_user),
     date: Optional[str] = None,
     start_date: Optional[str] = None,
-    end_date: Optional[str] = None
+    end_date: Optional[str] = None,
+    log: None = Depends(log_api_usage)
 ):
     from datetime import datetime, timedelta, timezone
     import pytz
@@ -2059,7 +2152,7 @@ async def short_link_analytics(
             device_counts["Mobile"] += 1
         elif device_type_norm in ["tablet"]:
             device_counts["Tablet"] += 1
-        elif device_type_norm in ["tv", "whaletv", "smart tv", "smart-tv", "smarttv", "appletv", "googletv", "hbbtv", "netcast", "viera", "aquos", "dtv", "roku", "firetv", "androidtv", "tizen", "webos", "television"]:
+        elif device_type_norm in ["tv", "whaletv", "smart tv", "smart-tv", "smarttv", "appletv", "googletv", "hbbtv", "netcast", "viera", "aquos", "dtv", "roku", "firetv", "androidtv", "tizen", "webos", "tv", "television"]:
             device_counts["TV"] += 1
         else:
             device_counts["Unknown"] += 1
@@ -2147,6 +2240,7 @@ async def short_link_analytics(
 @app.get("/analytics/all")
 async def short_link_analytics_all(
     current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage),
     date: Optional[str] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None
@@ -2485,7 +2579,8 @@ async def short_link_user_stats(
 @app.delete("/delete-link/{link_id}")
 async def delete_short_link(
     link_id: str,
-    current_user: int = Depends(get_current_user)
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)
 ):
     try:
         with engine.connect() as conn:
@@ -2530,7 +2625,8 @@ async def delete_short_link(
 @app.put("/users/phone-number")
 async def update_phone_number(
     phone_data: UpdatePhoneNumber,
-    current_user: int = Depends(get_current_user)
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)
 ):
     try:
         phone_number = phone_data.phone_number.strip()
@@ -2567,7 +2663,8 @@ async def update_phone_number(
         raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
 
 @app.get("/users/phone-number")
-async def get_phone_number(current_user: int = Depends(get_current_user)):
+async def get_phone_number(current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     try:
         users = execute_query(
             "SELECT phone_number FROM users WHERE id = :user_id",
@@ -2590,7 +2687,8 @@ async def get_phone_number(current_user: int = Depends(get_current_user)):
         raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
 
 @app.delete("/users/phone-number")
-async def remove_phone_number(current_user: int = Depends(get_current_user)):
+async def remove_phone_number(current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)):
     try:
         users = execute_query(
             "SELECT id FROM users WHERE id = :user_id",
@@ -2618,7 +2716,8 @@ async def report_bug(
     title: str = Form(...),
     description: str = Form(...),
     images: List[UploadFile] = File([]),
-    current_user: int = Depends(get_current_user)
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)
 ):
     try:
         if not title or not description:
@@ -2655,6 +2754,7 @@ async def report_bug(
 @app.get("/bugs/list")
 async def list_user_bugs(
     current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage),
     start_date: Optional[str] = None,
     end_date: Optional[str] = None
 ):
@@ -2667,7 +2767,7 @@ async def list_user_bugs(
                 end_dt = datetime.strptime(end_date, "%Y-%m-%d")
             except ValueError:
                 raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
-            # Use full day for end_date
+            
             query += " AND created_at >= :start_date AND created_at <= :end_date"
             params["start_date"] = start_date
             params["end_date"] = end_date + " 23:59:59"
@@ -2684,8 +2784,9 @@ async def list_user_bugs(
 @app.post("/users/change-password-auth")
 async def change_password_auth(
     payload: ChangePasswordAuthRequest,
-    
-    current_user: int = Depends(get_current_user)
+
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)
 ):
     try:
         new_password = getattr(payload, "new_password", None)
