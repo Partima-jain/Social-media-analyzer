@@ -3,8 +3,8 @@ from db import engine
 from datetime import datetime
 from typing import Optional, Dict, List
 import json
+from db.users_db import execute_query
 
-# Endpoint to screen mapping
 ENDPOINT_SCREEN_MAP = {
     "Dashboard": ["/brand-score", "/youtube-data", "/instagram-data"],
     "Hook & Content Analyzer": ["/hook-analyze", "/hook-appeal", "/modify-hook"],
@@ -33,7 +33,6 @@ def log_api_call(
     
     print("DEBUG: Ensuring api_usage table exists...")
     
-    # Ensure screen is set
     if not screen:
         screen = get_screen_for_endpoint(endpoint)
     insert_sql = """
@@ -74,9 +73,8 @@ def log_api_call(
         print(f"DEBUG: Full traceback: {traceback.format_exc()}")
         return {"success": False, "error": error_msg}
 
-def get_user_api_usage(user_id: int, days: int = 30) -> Dict:
-    stats_sql = """
-
+def get_user_api_usage(user_id, days=None, start_date=None, end_date=None, limit=None):
+    sql = """
     SELECT 
         endpoint,
         method,
@@ -85,17 +83,31 @@ def get_user_api_usage(user_id: int, days: int = 30) -> Dict:
         AVG(response_time) as avg_response_time,
         COUNT(CASE WHEN status_code >= 400 THEN 1 END) as error_count,
         MAX(created_at) as last_called
-    FROM api_usage 
-    WHERE status_code = 200 
+    FROM api_usage
+    WHERE status_code = 200
     AND user_id = :user_id
-    AND created_at >= DATE_SUB(NOW(), INTERVAL :days DAY)
-    GROUP BY endpoint, method, screen
-    ORDER BY call_count DESC
     """
-    
+    params = {"user_id": user_id}
+
+    if start_date and end_date:
+        sql += " AND created_at BETWEEN :start_date AND :end_date"
+        params["start_date"] = start_date
+        params["end_date"] = end_date
+    elif days:
+        sql += " AND created_at >= DATE_SUB(NOW(), INTERVAL :days DAY)"
+        params["days"] = days
+
+    sql += " GROUP BY endpoint, method, screen"
+    sql += " ORDER BY call_count DESC"
+    if limit:
+        sql += " LIMIT :limit"
+        params["limit"] = limit
+
     try:
+        from sqlalchemy import text
+        from db import engine
         with engine.connect() as conn:
-            result = conn.execute(text(stats_sql), {"user_id": user_id, "days": days})
+            result = conn.execute(text(sql), params)
             stats = result.mappings().all()
         return {"success": True, "data": [dict(row) for row in stats]}
     except Exception as e:

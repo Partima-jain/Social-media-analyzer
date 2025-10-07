@@ -151,12 +151,33 @@ async def get_users_analytics(
         raise HTTPException(status_code=500, detail=f"Failed to fetch user analytics: {str(e)}")
 
 @router.get("/users/all")
-async def get_all_users(admin: Dict = Depends(get_current_admin)):
-    
+async def get_all_users(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    search: Optional[str] = None,
+    admin: Dict = Depends(get_current_admin)
+):
     try:
-        users = execute_query(
-            "SELECT id, name, email, phone_number, created_at, is_verified FROM users ORDER BY created_at DESC"
-        )
+        query = "SELECT id, name, email, phone_number, created_at, is_verified FROM users"
+        params = {}
+
+        where_clauses = []
+        if start_date:
+            where_clauses.append("created_at >= :start_date")
+            params["start_date"] = start_date
+        if end_date:
+            where_clauses.append("created_at <= :end_date")
+            params["end_date"] = end_date
+        if search:
+            where_clauses.append("(LOWER(name) LIKE :search OR LOWER(email) LIKE :search)")
+            params["search"] = f"%{search.lower()}%"
+
+        if where_clauses:
+            query += " WHERE " + " AND ".join(where_clauses)
+
+        query += " ORDER BY created_at DESC"
+
+        users = execute_query(query, params)
         return {
             "success": True,
             "count": len(users),
@@ -168,7 +189,8 @@ async def get_all_users(admin: Dict = Depends(get_current_admin)):
 @router.get("/users-details/{user_id}")
 async def get_user_details_and_api_usage(
     user_id: int,
-    days: int = 30,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
     admin: Dict = Depends(get_current_admin)
 ):
     try:
@@ -196,7 +218,7 @@ async def get_user_details_and_api_usage(
         if youtube_account:
             youtube_account = youtube_account[0]["channel_id"]
 
-        api_usage = get_user_api_usage(user_id, days=days)
+        api_usage = get_user_api_usage(user_id, start_date=start_date, end_date=end_date)
         if not api_usage.get("success"):
             raise HTTPException(status_code=500, detail=api_usage.get("error", "Failed to fetch API usage"))
 
@@ -224,7 +246,8 @@ async def get_user_details_and_api_usage(
             "success": True,
             "user": user,
             "api_usage_screen_counts": screen_usage,
-            "period_days": days,
+            "start_date": start_date,
+            "end_date": end_date,
             "instagram_account": instagram_account,
             "youtube_account": youtube_account
         }
@@ -235,7 +258,8 @@ async def get_user_details_and_api_usage(
 
 @router.get("/analytics/screens")
 async def get_cumulative_screen_usage(
-    days: int = 30,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
     admin: Dict = Depends(get_current_admin)
 ):
     try:
@@ -254,8 +278,15 @@ async def get_cumulative_screen_usage(
         ]
         screen_usage = {screen: 0 for screen in all_screens}
 
+        start_dt = None
+        end_dt = None
+        if start_date:
+            start_dt = datetime.fromisoformat(start_date)
+        if end_date:
+            end_dt = datetime.fromisoformat(end_date)
+
         for user_id in user_ids:
-            api_usage = get_user_api_usage(user_id, days=days)
+            api_usage = get_user_api_usage(user_id, start_date=start_date, end_date=end_date)
             if not api_usage.get("success"):
                 continue
             for entry in api_usage["data"]:
@@ -270,7 +301,8 @@ async def get_cumulative_screen_usage(
         return {
             "success": True,
             "cumulative_screen_counts": screen_usage,
-            "period_days": days
+            "start_date": start_date,
+            "end_date": end_date
         }
     except HTTPException:
         raise
@@ -304,5 +336,123 @@ async def change_user_password(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to change password: {str(e)}")
 
+@router.get("/bugs/all")
+async def get_all_bugs(
+    admin: Dict = Depends(get_current_admin)
+):
+   
+    try:
+        bugs = execute_query(
+            """
+            SELECT 
+                id,
+                user_id,
+                title,
+                description,
+                bug_status,
+                image_paths,
+                created_at
+            FROM bugs
 
+            """
+        )
+        
+        for bug in bugs:
+            user_result = execute_query(
+            "SELECT name, email FROM users WHERE id = :user_id",
+            {"user_id": bug["user_id"]}
+            )
+            if not user_result:
+                print("User not found:", bug["user_id"])
 
+            bug["user"] = user_result[0]
+
+        return {
+            "success": True,
+            "bugs": bugs
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch bugs: {str(e)}")
+
+@router.post("/bugs/update-status/{bug_id}")
+async def update_bug_status(
+    bug_id: int,
+    status: str,
+    admin: Dict = Depends(get_current_admin)
+):
+    try:
+        valid_statuses = ["pending", "resolved"]
+        if status not in valid_statuses:
+            raise HTTPException(status_code=400, detail="Invalid status value")
+        
+        bug_result = execute_query(
+            "SELECT id FROM bugs WHERE id = :bug_id",
+            {"bug_id": bug_id}
+        )
+        if not bug_result:
+            raise HTTPException(status_code=404, detail="Bug not found")
+        
+        execute_query(
+            "UPDATE bugs SET bug_status = :status WHERE id = :bug_id",
+            {"status": status, "bug_id": bug_id}
+        )
+        
+        return {"success": True, "message": "Bug status updated successfully"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to update bug status: {str(e)}")
+
+@router.delete("/bugs/delete/{bug_id}")
+async def delete_bug(
+    bug_id: int,
+    admin: Dict = Depends(get_current_admin)
+):
+    try:
+        bug_result = execute_query(
+            "SELECT id FROM bugs WHERE id = :bug_id",
+            {"bug_id": bug_id}
+        )
+        if not bug_result:
+            raise HTTPException(status_code=404, detail="Bug not found")
+        
+        execute_query(
+            "DELETE FROM bugs WHERE id = :bug_id",
+            {"bug_id": bug_id}
+        )
+        
+        return {"success": True, "message": "Bug deleted successfully"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to delete bug: {str(e)}")
+    
+@router.get("/userdetails/{user_id}")
+async def get_user_details(
+    user_id: int,
+    admin: Dict = Depends(get_current_admin)
+):
+    try:
+        
+        instagram_account = execute_query(
+            "SELECT username FROM instagram_credentials WHERE user_id = :user_id LIMIT 1",
+            {"user_id": user_id}
+        )
+
+        youtube_account = execute_query(
+            "SELECT channel_id FROM youtube_credentials WHERE user_id = :user_id LIMIT 1",
+            {"user_id": user_id}
+        )
+
+        if instagram_account:
+            instagram_account = instagram_account[0]["username"]
+        if youtube_account:
+            youtube_account = youtube_account[0]["channel_id"]
+
+        return {
+            "success": True,
+            "instagram_account": instagram_account,
+            "youtube_account": youtube_account
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch user details: {str(e)}")
+    
+    

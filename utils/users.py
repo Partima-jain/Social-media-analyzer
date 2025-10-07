@@ -14,6 +14,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+warnings.filterwarnings("ignore", category=UserWarning, module="fer.fer")
+
 logging.getLogger('passlib').setLevel(logging.ERROR)
 
 pwd_context = CryptContext(

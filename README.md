@@ -573,3 +573,63 @@ Change password for the currently logged-in user.
   "message": "Password changed successfully"
 }
 ```
+
+# BuildOS-AI API Documentation
+
+## Admin APIs
+
+### Authentication
+- `POST /admin/login`  
+  Admin login. Returns token and admin info.
+
+- `POST /admin/logout`  
+  Admin logout. Deletes admin session cookie.
+
+### Profile
+- `GET /admin/profile`  
+  Get admin profile details.
+
+### User Management
+- `GET /admin/users/all?start_date=&end_date=&search=`  
+  List all users with optional filters:  
+  - `start_date`, `end_date`: Filter by user creation date  
+  - `search`: Filter by name or email (partial match)  
+  Returns paginated user list.
+
+- `POST /admin/users/change-password`  
+  Change password for any user.  
+  Request: `{ user_id, new_password, confirm_password }`
+
+- `GET /admin/users-details/{user_id}?start_date=&end_date=`  
+  Get user details, connected Instagram/YouTube, and API usage analytics for a date range.
+
+### Analytics
+- `GET /admin/analytics/users?days=&limit=`  
+  User-wise API usage analytics.
+
+- `GET /admin/analytics/screens?start_date=&end_date=`  
+  Cumulative screen usage analytics for all users in a date range.
+
+### Bug Management
+- `GET /admin/bugs/all?limit=&offset=&status=&start_date=&end_date=&search=`  
+  List all bugs with pagination and filters.  
+  Returns bug info, user info, and social accounts.
+
+- `POST /admin/bugs/update-status/{bug_id}`  
+  Update bug status (`pending` or `resolved`).
+
+- `DELETE /admin/bugs/delete/{bug_id}`  
+  Delete a bug.
+
+## User APIs
+
+- `POST /users/login`  
+  User login.
+
+- `GET /userdetails/{user_id}`  
+  Get user's connected Instagram and YouTube accounts.
+
+---
+
+**Note:**  
+All admin APIs require authentication via the `Authorization` header with a valid admin token.
