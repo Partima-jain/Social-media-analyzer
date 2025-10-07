@@ -9,9 +9,10 @@ from utils.admin_auth import (
     log_admin_session, create_admin_table
 )
 from db.api_tracking import (
-    get_user_analytics_admin, get_screen_usage_stats, get_user_api_usage
+    get_user_analytics_admin, get_user_api_usage
 )
 from db.users_db import execute_query
+from utils.users import hash_password
 
 class AdminLoginRequest(BaseModel):
     username: str
@@ -26,6 +27,11 @@ class AdminLoginResponse(BaseModel):
 class AnalyticsRequest(BaseModel):
     days: Optional[int] = 30
     limit: Optional[int] = 50
+
+class ChangeUserPasswordRequest(BaseModel):
+    user_id: int
+    new_password: str
+    confirm_password: str
 
 security = HTTPBearer()
 router = APIRouter(prefix="/admin", tags=["Admin"])
@@ -144,27 +150,6 @@ async def get_users_analytics(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch user analytics: {str(e)}")
 
-
-@router.get("/analytics/screens")
-async def get_screen_usage(
-    days: int = 30,
-    admin: Dict = Depends(get_current_admin)
-):
-    try:
-        screen_data = get_screen_usage_stats(days=days)
-        
-        if not screen_data["success"]:
-            raise HTTPException(status_code=500, detail=screen_data["error"])
-        
-        return {
-            "success": True,
-            "message": f"Screen analytics for last {days} days",
-            "data": screen_data["data"]
-        }
-        
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to get screen analytics: {str(e)}")
-
 @router.get("/users/all")
 async def get_all_users(admin: Dict = Depends(get_current_admin)):
     
@@ -196,26 +181,128 @@ async def get_user_details_and_api_usage(
 
         user = user_result[0]
 
+        instagram_account = execute_query(
+            "SELECT username FROM instagram_credentials WHERE user_id = :user_id LIMIT 1",
+            {"user_id": user_id}
+        )
+
+        youtube_account = execute_query(
+            "SELECT channel_id FROM youtube_credentials WHERE user_id = :user_id LIMIT 1",
+            {"user_id": user_id}
+        )
+
+        if instagram_account:
+            instagram_account = instagram_account[0]["username"]
+        if youtube_account:
+            youtube_account = youtube_account[0]["channel_id"]
+
         api_usage = get_user_api_usage(user_id, days=days)
         if not api_usage.get("success"):
             raise HTTPException(status_code=500, detail=api_usage.get("error", "Failed to fetch API usage"))
 
-        screen_usage = {}
+        all_screens = [
+            "Dashboard",
+            "Hook & Content Analyzer",
+            "Virality Predictor",
+            "Engagement Heatmap",
+            "Influence Network Map",
+            "Podcast Analytics",
+            "Competitor Scorecard",
+            "Link Tracker"
+        ]
+        screen_usage = {screen: 0 for screen in all_screens}
         for entry in api_usage["data"]:
             endpoint = entry.get("endpoint", "")
             if endpoint.startswith("/admin/"):
                 continue
             screen = entry.get("screen") or "Unknown"
             count = entry.get("call_count", 0)
-            screen_usage[screen] = screen_usage.get(screen, 0) + count
+            if screen in screen_usage:
+                screen_usage[screen] += count
 
         return {
             "success": True,
             "user": user,
             "api_usage_screen_counts": screen_usage,
-            "period_days": days
+            "period_days": days,
+            "instagram_account": instagram_account,
+            "youtube_account": youtube_account
         }
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch user details or API usage: {str(e)}")
+
+@router.get("/analytics/screens")
+async def get_cumulative_screen_usage(
+    days: int = 30,
+    admin: Dict = Depends(get_current_admin)
+):
+    try:
+        users = execute_query("SELECT id FROM users")
+        user_ids = [u["id"] for u in users]
+
+        all_screens = [
+            "Dashboard",
+            "Hook & Content Analyzer",
+            "Virality Predictor",
+            "Engagement Heatmap",
+            "Influence Network Map",
+            "Podcast Analytics",
+            "Competitor Scorecard",
+            "Link Tracker"
+        ]
+        screen_usage = {screen: 0 for screen in all_screens}
+
+        for user_id in user_ids:
+            api_usage = get_user_api_usage(user_id, days=days)
+            if not api_usage.get("success"):
+                continue
+            for entry in api_usage["data"]:
+                endpoint = entry.get("endpoint", "")
+                if endpoint.startswith("/admin/"):
+                    continue
+                screen = entry.get("screen") or "Unknown"
+                count = entry.get("call_count", 0)
+                if screen in screen_usage:
+                    screen_usage[screen] += count
+
+        return {
+            "success": True,
+            "cumulative_screen_counts": screen_usage,
+            "period_days": days
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch cumulative screen usage: {str(e)}")
+
+@router.post("/users/change-password")
+async def change_user_password(
+    req: ChangeUserPasswordRequest,
+    admin: Dict = Depends(get_current_admin)
+):
+    try:
+        if len(req.new_password) < 6 or len(req.confirm_password) < 6:
+            raise HTTPException(status_code=400, detail="Password must be at least 6 characters long")
+        if req.new_password != req.confirm_password:
+            raise HTTPException(status_code=400, detail="Passwords do not match")
+        
+        user_result = execute_query(
+            "SELECT id FROM users WHERE id = :user_id",
+            {"user_id": req.user_id}
+        )
+        if not user_result:
+            raise HTTPException(status_code=404, detail="User not found")
+        
+        hashed_password = hash_password(req.new_password)
+        execute_query(
+            "UPDATE users SET password = :password WHERE id = :user_id",
+            {"password": hashed_password, "user_id": req.user_id}
+        )
+        return {"success": True, "message": "Password updated successfully"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to change password: {str(e)}")
+
+
+

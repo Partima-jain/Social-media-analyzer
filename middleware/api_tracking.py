@@ -126,6 +126,8 @@ class APITrackingMiddleware(BaseHTTPMiddleware):
             print(f"Full async error trace: {traceback.format_exc()}")
     
     async def dispatch(self, request, call_next):
+        if request.url.path.startswith("/admin/"):
+            return await call_next(request)
         if not self.should_track(request.url.path):
             return await call_next(request)
 
