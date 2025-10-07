@@ -34,7 +34,6 @@ class ChangeUserPasswordRequest(BaseModel):
     confirm_password: str
 
 class AdminChangePasswordRequest(BaseModel):
-    old_password: str
     new_password: str
     confirm_password: str
 
@@ -103,9 +102,6 @@ async def admin_login(request: Request, login_data: AdminLoginRequest):
         )
         
         return response
-        
-    except HTTPException:
-        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Login failed: {str(e)}")
 
@@ -470,22 +466,10 @@ async def change_admin_password(
             raise HTTPException(status_code=400, detail="Password must be at least 6 characters long")
         if req.new_password != req.confirm_password:
             raise HTTPException(status_code=400, detail="Passwords do not match")
-
-        admin_result = execute_query(
-            "SELECT password FROM admins WHERE id = :admin_id",
-            {"admin_id": admin["admin_id"]}
-        )
-        if not admin_result:
-            raise HTTPException(status_code=404, detail="Admin not found")
-        current_hash = admin_result[0]["password"]
-
-        from utils.users import verify_password
-        if not verify_password(req.old_password, current_hash):
-            raise HTTPException(status_code=401, detail="Old password is incorrect")
-
+        
         new_hash = hash_password(req.new_password)
         execute_query(
-            "UPDATE admins SET password = :password WHERE id = :admin_id",
+            "UPDATE admin_users SET password_hash = :password WHERE id = :admin_id",
             {"password": new_hash, "admin_id": admin["admin_id"]}
         )
         return {"success": True, "message": "Admin password updated successfully"}
