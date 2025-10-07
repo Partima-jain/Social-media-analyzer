@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Depends, Request, Cookie
+from fastapi import APIRouter, HTTPException, Depends, Request, Cookie, WebSocket, WebSocketDisconnect
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -39,6 +39,9 @@ class AdminChangePasswordRequest(BaseModel):
 
 security = HTTPBearer()
 router = APIRouter(prefix="/admin", tags=["Admin"])
+
+# Store active websocket connections for admin notifications
+admin_ws_connections = []
 
 def get_current_admin(request: Request, credentials: HTTPAuthorizationCredentials = Depends(security)):
 
@@ -475,4 +478,21 @@ async def change_admin_password(
         return {"success": True, "message": "Admin password updated successfully"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to change admin password: {str(e)}")
+
+@router.websocket("/admin/ws/notifications")
+async def admin_notifications_ws(websocket: WebSocket):
+    await websocket.accept()
+    admin_ws_connections.append(websocket)
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        admin_ws_connections.remove(websocket)
+
+async def broadcast_admin_notification(message: str):
+    for ws in admin_ws_connections:
+        try:
+            await ws.send_text(message)
+        except Exception:
+            pass
 
