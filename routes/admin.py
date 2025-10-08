@@ -346,12 +346,12 @@ async def change_user_password(
 
 @router.get("/bugs/all")
 async def get_all_bugs(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
     admin: Dict = Depends(get_current_admin)
 ):
-   
     try:
-        bugs = execute_query(
-            """
+        query = """
             SELECT 
                 id,
                 user_id,
@@ -361,18 +361,27 @@ async def get_all_bugs(
                 image_paths,
                 created_at
             FROM bugs
+        """
+        params = {}
+        where_clauses = []
+        if start_date:
+            where_clauses.append("created_at >= :start_date")
+            params["start_date"] = start_date
+        if end_date:
+            where_clauses.append("created_at <= :end_date")
+            params["end_date"] = end_date
 
-            """
-        )
-        
+        if where_clauses:
+            query += " WHERE " + " AND ".join(where_clauses)
+
+        bugs = execute_query(query, params)
         for bug in bugs:
             user_result = execute_query(
-            "SELECT name, email FROM users WHERE id = :user_id",
-            {"user_id": bug["user_id"]}
+                "SELECT name, email FROM users WHERE id = :user_id",
+                {"user_id": bug["user_id"]}
             )
             if not user_result:
                 print("User not found:", bug["user_id"])
-
             bug["user"] = user_result[0]
 
         return {
