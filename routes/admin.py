@@ -37,6 +37,10 @@ class AdminChangePasswordRequest(BaseModel):
     new_password: str
     confirm_password: str
 
+class UserStatusUpdateRequest(BaseModel):
+    user_id: int
+    is_active: bool
+
 security = HTTPBearer()
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -495,4 +499,26 @@ async def broadcast_admin_notification(message: str):
             await ws.send_text(message)
         except Exception:
             pass
+
+@router.post("/users/update-status")
+async def update_user_status(
+    req: UserStatusUpdateRequest,
+    admin: Dict = Depends(get_current_admin)
+):
+    try:
+        user_result = execute_query(
+            "SELECT id FROM users WHERE id = :user_id",
+            {"user_id": req.user_id}
+        )
+        if not user_result:
+            raise HTTPException(status_code=404, detail="User not found")
+
+        execute_query(
+            "UPDATE users SET is_active = :is_active WHERE id = :user_id",
+            {"is_active": int(req.is_active), "user_id": req.user_id}
+        )
+        status_str = "activated" if req.is_active else "deactivated"
+        return {"success": True, "message": f"User account {status_str} successfully"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to update user status: {str(e)}")
 

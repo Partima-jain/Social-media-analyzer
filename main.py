@@ -261,10 +261,11 @@ async def login(user_data: UserLogin, response: Response):
             "SELECT * FROM users WHERE email = :email", 
             {"email": user_data.email}
         )
-        
         if not users:
             raise HTTPException(status_code=401, detail="Invalid email")
         user = users[0]
+        if not user.get('is_active', 1):
+            raise HTTPException(status_code=403, detail="Account is deactivated. Please contact support.")
         if not user['is_verified']:
             raise HTTPException(status_code=403, detail="User not verified or Exist , Please Signup")
         if not verify_password(user_data.password, user['password']):
@@ -1866,6 +1867,7 @@ def instagram_videos_with_follower_gain(request: PeakTimeInstagram,
 @app.get("/webhook/instagram")
 async def verify_webhook(request: Request):
     params = request.query_params
+   
     if (
         params.get("hub.mode") == "subscribe"
         and params.get("hub.verify_token") == INSTAGRAM_VERIFY_TOKEN
@@ -2116,7 +2118,7 @@ async def short_link_analytics(
                     if "T" in ts:
                         click_time_utc = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc)
                     else:
-                        click_time_utc = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                        click_time_utc = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
                 else:
                     click_time_utc = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
                 click_time_ist = click_time_utc.astimezone(IST)
