@@ -2118,7 +2118,7 @@ async def short_link_analytics(
                     if "T" in ts:
                         click_time_utc = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc)
                     else:
-                        click_time_utc = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+                        click_time_utc = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
                 else:
                     click_time_utc = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
                 click_time_ist = click_time_utc.astimezone(IST)
