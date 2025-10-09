@@ -446,6 +446,10 @@ async def get_user_details(
     admin: Dict = Depends(get_current_admin)
 ):
     try:
+        user_result = execute_query(
+            "SELECT id, name, email, is_active FROM users WHERE id = :user_id LIMIT 1",
+            {"user_id": user_id}
+        )
         
         instagram_account = execute_query(
             "SELECT username FROM instagram_credentials WHERE user_id = :user_id LIMIT 1",
@@ -462,8 +466,12 @@ async def get_user_details(
         if youtube_account:
             youtube_account = youtube_account[0]["channel_id"]
 
+        user_info = user_result[0] if user_result else None
+
         return {
             "success": True,
+            "user": user_info,
+            "is_active": user_info.get("is_active", 1) if user_info else None,
             "instagram_account": instagram_account,
             "youtube_account": youtube_account
         }
