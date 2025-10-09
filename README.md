@@ -74,7 +74,10 @@ Request OTP for email verification or password reset.
   "email": "user@example.com"
 }
 ```
-Response: `{ "message": "OTP sent successfully", "status": true }`
+**Response:**
+- Success: `{ "message": "OTP sent successfully to your email", "status": true }`
+- User exists: `{ "message": "User already exists and is verified. Please try login instead.", "status": false, "error": "USER_ALREADY_EXISTS" }`
+- Error: `{ "message": "Failed to send OTP: ...", "status": false, "error": "OTP_SEND_FAILED" }`
 
 #### POST `/users/signup`
 Sign up a new user (requires OTP).
@@ -86,7 +89,11 @@ Sign up a new user (requires OTP).
   "otp": "123456"
 }
 ```
-Response: `{ "message": "User created successfully", ... }`
+**Response:**
+- Success: `{ "message": "User created successfully", "status": true, "userId": 1, "token": "..." }`
+- Invalid email: `{ "message": "Invalid email format", "status": false, "error": "INVALID_EMAIL_FORMAT" }`
+- Invalid OTP: `{ "message": "Invalid or expired OTP", "status": false, "error": "INVALID_OTP" }`
+- User exists: `{ "message": "User already exists and is verified. Please try login instead.", "status": false, "error": "USER_ALREADY_EXISTS" }`
 
 #### POST `/users/login`
 Login with email and password.
@@ -96,7 +103,12 @@ Login with email and password.
   "password": "password123"
 }
 ```
-Response: `{ "message": "Login successful", ... }`
+**Response:**
+- Success: `{ "message": "Login successful", "status": true, "userId": 1, "token": "..." }`
+- Invalid email: `{ "message": "Invalid email format", "status": false, "error": "INVALID_EMAIL_FORMAT" }`
+- Invalid credentials: `{ "message": "Invalid email or password", "status": false, "error": "INVALID_CREDENTIALS" }`
+- Account deactivated: `{ "message": "Account is deactivated. Please contact support.", "status": false, "error": "ACCOUNT_DEACTIVATED" }`
+- Not verified: `{ "message": "User not verified. Please signup to verify your account.", "status": false, "error": "USER_NOT_VERIFIED" }`
 
 #### POST `/users/logout`
 Logout the current user.
@@ -589,6 +601,10 @@ Change password for the currently logged-in user.
 - `GET /admin/profile`  
   Get admin profile details.
 
+- `POST /admin/change-password`  
+  Change admin password.  
+  Request: `{ new_password, confirm_password }`
+
 ### User Management
 - `GET /admin/users/all?start_date=&end_date=&search=`  
   List all users with optional filters:  
@@ -600,8 +616,17 @@ Change password for the currently logged-in user.
   Change password for any user.  
   Request: `{ user_id, new_password, confirm_password }`
 
+- `POST /admin/users/update-status`  
+  Activate or deactivate user account.  
+  Request: `{ user_id, is_active }`  
+  Response: `{ "success": true, "message": "User account activated/deactivated successfully" }`
+
 - `GET /admin/users-details/{user_id}?start_date=&end_date=`  
   Get user details, connected Instagram/YouTube, and API usage analytics for a date range.
+
+- `GET /admin/userdetails/{user_id}`  
+  Get user details including account status and connected social accounts.  
+  Response: `{ "success": true, "user": {...}, "is_active": true, "instagram_account": "...", "youtube_account": "..." }`
 
 ### Analytics
 - `GET /admin/analytics/users?days=&limit=`  
@@ -611,15 +636,39 @@ Change password for the currently logged-in user.
   Cumulative screen usage analytics for all users in a date range.
 
 ### Bug Management
-- `GET /admin/bugs/all?limit=&offset=&status=&start_date=&end_date=&search=`  
-  List all bugs with pagination and filters.  
-  Returns bug info, user info, and social accounts.
+- `GET /admin/bugs/all?start_date=&end_date=`  
+  List all bugs with optional date filters.  
+  Returns bug info with user details.
 
 - `POST /admin/bugs/update-status/{bug_id}`  
   Update bug status (`pending` or `resolved`).
 
 - `DELETE /admin/bugs/delete/{bug_id}`  
   Delete a bug.
+
+### Notification Management
+- `GET /admin/notifications?limit=&offset=`  
+  Get all notifications with pagination.  
+  Request: `limit` (default: 50), `offset` (default: 0)  
+  Response: `{ "success": true, "notifications": [...], "limit": 50, "offset": 0 }`
+
+- `POST /admin/notifications`  
+  Create a new notification.  
+  Request: `{ title, description, email }`  
+  Response: `{ "success": true, "message": "Notification created successfully", "notification_id": 1 }`
+
+- `PUT /admin/notifications/{notification_id}/read`  
+  Mark a notification as read.  
+  Response: `{ "success": true, "message": "Notification marked as read" }`
+
+- `DELETE /admin/notifications/{notification_id}`  
+  Delete a notification.  
+  Response: `{ "success": true, "message": "Notification deleted successfully" }`
+
+### Real-time Features
+- `WebSocket /admin/ws/notifications`  
+  WebSocket connection for real-time admin notifications.  
+  Broadcasts messages when users register or perform important actions.
 
 ## User APIs
 
@@ -632,4 +681,7 @@ Change password for the currently logged-in user.
 ---
 
 **Note:**  
-All admin APIs require authentication via the `Authorization` header with a valid admin token.
+- All admin APIs require authentication via the `Authorization` header with a valid admin token.
+- User registration automatically creates a notification for admins.
+- Notifications are stored in the database with fields: title, description, email, is_read, created_at, updated_at.
+- Real-time notifications are sent via WebSocket to connected admin clients.
