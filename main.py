@@ -53,7 +53,7 @@ from user_agents import parse as parse_user_agent
 from urllib.parse import urlparse
 import json
 import base64
-from routes.admin import broadcast_admin_notification
+from db.notifications import insert_notification
 
 
 
@@ -237,7 +237,13 @@ async def signup(user_data: UserSignup):
         )
 
         token = create_access_token(data={"userId": user_id})
-        await broadcast_admin_notification(f"New user registered: {user_data.email}")
+        
+        insert_notification(
+            title="New User Registration",
+            description=f"User {user_data.name} ({user_data.email}) has successfully registered on the platform",
+            email=user_data.email
+        )
+        
         return UserResponse(
             message="User created successfully",
             userId=user_id,

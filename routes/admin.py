@@ -13,6 +13,7 @@ from db.api_tracking import (
 )
 from db.users_db import execute_query
 from utils.users import hash_password
+from db.notifications import insert_notification, get_notifications, mark_notification_as_read, delete_notification
 
 class AdminLoginRequest(BaseModel):
     username: str
@@ -500,22 +501,6 @@ async def change_admin_password(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to change admin password: {str(e)}")
 
-@router.websocket("/admin/ws/notifications")
-async def admin_notifications_ws(websocket: WebSocket):
-    await websocket.accept()
-    admin_ws_connections.append(websocket)
-    try:
-        while True:
-            await websocket.receive_text()
-    except WebSocketDisconnect:
-        admin_ws_connections.remove(websocket)
-
-async def broadcast_admin_notification(message: str):
-    for ws in admin_ws_connections:
-        try:
-            await ws.send_text(message)
-        except Exception:
-            pass
 
 @router.post("/users/update-status")
 async def update_user_status(
@@ -538,4 +523,65 @@ async def update_user_status(
         return {"success": True, "message": f"User account {status_str} successfully"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to update user status: {str(e)}")
+
+@router.get("/notifications")
+async def get_all_notifications(
+    limit: int = 50,
+    offset: int = 0,
+    admin: Dict = Depends(get_current_admin)
+):
+    try:
+        notifications = get_notifications(limit=limit, offset=offset)
+        return {
+            "success": True,
+            "notifications": notifications,
+            "limit": limit,
+            "offset": offset
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch notifications: {str(e)}")
+
+@router.post("/notifications")
+async def create_notification(
+    title: str,
+    description: str,
+    email: str,
+    admin: Dict = Depends(get_current_admin)
+):
+    try:
+        result = insert_notification(title, description, email)
+        if result["success"]:
+            return {"success": True, "message": "Notification created successfully", "notification_id": result["notification_id"]}
+        else:
+            raise HTTPException(status_code=500, detail=result["error"])
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to create notification: {str(e)}")
+
+@router.put("/notifications/read/{notification_id}")
+async def mark_notification_read(
+    notification_id: int,
+    admin: Dict = Depends(get_current_admin)
+):
+    try:
+        result = mark_notification_as_read(notification_id)
+        if result["success"]:
+            return {"success": True, "message": "Notification marked as read"}
+        else:
+            raise HTTPException(status_code=500, detail=result["error"])
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to update notification: {str(e)}")
+
+@router.delete("/notifications/{notification_id}")
+async def delete_notification_endpoint(
+    notification_id: int,
+    admin: Dict = Depends(get_current_admin)
+):
+    try:
+        result = delete_notification(notification_id)
+        if result["success"]:
+            return {"success": True, "message": "Notification deleted successfully"}
+        else:
+            raise HTTPException(status_code=500, detail=result["error"])
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to delete notification: {str(e)}")
 
