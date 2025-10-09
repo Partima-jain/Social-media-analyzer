@@ -64,14 +64,28 @@ def validate_email(email: str) -> bool:
 
 def send_email_otp(email: str, otp: str) -> bool:
     try:
-        
         sg = sendgrid.SendGridAPIClient(api_key=os.getenv('SENDGRID_API_KEY'))
+        
+        plain_content = f"""
+        BuildOS - Email Verification
+        
+        Hello,
+        
+        Thank you for signing up with BuildOS! To complete your registration and secure your account, please verify your email address using the OTP code below:
+        
+        Your OTP Code: {otp}
+        
+        Important: This OTP is valid for 10 minutes only. Please do not share this code with anyone for security reasons.
+        
+        If you didn't request this verification, please ignore this email or contact our support team.
+        
+        """
         
         message = Mail(
             from_email=os.getenv('SENDGRID_EMAIL'),
             to_emails=email,
-            subject='Please use this OTP for verification',
-            plain_text_content=f'Your OTP is {otp}'
+            subject='Verify Your Email - Account Setup',
+            plain_text_content=plain_content,
         )
         
         response = sg.send(message)

@@ -167,6 +167,19 @@ async def request_otp(email_data: ForgotPassword):
     try:
         if not validate_email(email_data.email):
             raise HTTPException(status_code=400, detail="Invalid email format")
+        
+        existing_user = execute_query(
+            "SELECT * FROM users WHERE email = :email",
+            {"email": email_data.email}
+        )
+        
+        if existing_user and existing_user[0]['is_verified'] == 1:
+            return {
+                "message": "User already exists and is verified. Please try login instead.",
+                "status": False,
+                "error": "USER_ALREADY_EXISTS"
+            }
+        
         otp = generate_otp()
         if not otp:
             raise HTTPException(status_code=500, detail="Failed to generate OTP")
@@ -182,23 +195,38 @@ async def request_otp(email_data: ForgotPassword):
         )
 
         send_email_otp(email_data.email, otp)
-        return {"message": "OTP sent successfully", "status": True}
+        return {"message": "OTP sent successfully to your email", "status": True}
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"Error sending OTP: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to send OTP: {e}")
+        return {
+            "message": f"Failed to send OTP: {str(e)}",
+            "status": False,
+            "error": "OTP_SEND_FAILED"
+        }
 
 @app.post("/users/signup", response_model=UserResponse, status_code=201)
 async def signup(user_data: UserSignup):
     try:
         if not validate_email(user_data.email):
-            raise HTTPException(status_code=400, detail="Invalid email format")
+            return UserResponse(
+                message="Invalid email format",
+                status=False,
+                error="INVALID_EMAIL_FORMAT"
+            )
+        
         otp_record = execute_query(
             "SELECT * FROM user_otps WHERE email = :email AND otp = :otp AND expires_at > NOW()",
             {"email": user_data.email, "otp": user_data.otp}
         )
 
         if not otp_record:
-            raise HTTPException(status_code=400, detail="Invalid or expired OTP")
+            return UserResponse(
+                message="Invalid or expired OTP",
+                status=False,
+                error="INVALID_OTP"
+            )
 
         existing_user = execute_query(
             "SELECT * FROM users WHERE email = :email",
@@ -217,7 +245,11 @@ async def signup(user_data: UserSignup):
                 user_id = user['id']
             else:
                 if user['password']:
-                    raise HTTPException(status_code=409, detail="User already signed up")
+                    return UserResponse(
+                        message="User already exists and is verified. Please try login instead.",
+                        status=False,
+                        error="USER_ALREADY_EXISTS"
+                    )
                 else:
                     execute_query(
                         "UPDATE users SET password=:password WHERE email=:email",
@@ -253,29 +285,57 @@ async def signup(user_data: UserSignup):
 
     except Exception as e:
         print(f"Error in signup: {e}")
-        raise HTTPException(status_code=500, detail=f"Error creating user: {e}")
+        return UserResponse(
+            message=f"Error creating user: {str(e)}",
+            status=False,
+            error="SIGNUP_FAILED"
+        )
 
 @app.post("/users/login", response_model=UserResponse)
 async def login(user_data: UserLogin, response: Response):
     try:
         if not validate_email(user_data.email):
-            raise HTTPException(status_code=400, detail="Invalid email format")
+            return UserResponse(
+                message="Invalid email format",
+                status=False,
+                error="INVALID_EMAIL_FORMAT"
+            )
         if not user_data.password:
-            raise HTTPException(status_code=400, detail="Password cannot be empty")
+            return UserResponse(
+                message="Password cannot be empty",
+                status=False,
+                error="EMPTY_PASSWORD"
+            )
         
         users = execute_query(
             "SELECT * FROM users WHERE email = :email", 
             {"email": user_data.email}
         )
         if not users:
-            raise HTTPException(status_code=401, detail="Invalid email")
+            return UserResponse(
+                message="Invalid email or password",
+                status=False,
+                error="INVALID_CREDENTIALS"
+            )
         user = users[0]
         if not user.get('is_active', 1):
-            raise HTTPException(status_code=403, detail="Account is deactivated. Please contact support.")
+            return UserResponse(
+                message="Account is deactivated. Please contact support.",
+                status=False,
+                error="ACCOUNT_DEACTIVATED"
+            )
         if not user['is_verified']:
-            raise HTTPException(status_code=403, detail="User not verified or Exist , Please Signup")
+            return UserResponse(
+                message="User not verified. Please signup to verify your account.",
+                status=False,
+                error="USER_NOT_VERIFIED"
+            )
         if not verify_password(user_data.password, user['password']):
-            raise HTTPException(status_code=401, detail="Invalid password for the provided email")
+            return UserResponse(
+                message="Invalid email or password",
+                status=False,
+                error="INVALID_CREDENTIALS"
+            )
         token = create_access_token(data={"userId": user['id']})
         
         response.set_cookie(
@@ -295,9 +355,10 @@ async def login(user_data: UserLogin, response: Response):
         
     except Exception as e:
         print(f"Error in login: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Internal server error: {e}"
+        return UserResponse(
+            message=f"Login failed: {str(e)}",
+            status=False,
+            error="LOGIN_FAILED"
         )
 
 @app.post("/users/logout", response_model=UserResponse)
@@ -1847,6 +1908,7 @@ def peak_time_instagram(request: PeakTimeInstagram,
             "success": True,
             "analysis": result
         }
+    
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
 
@@ -2124,7 +2186,7 @@ async def short_link_analytics(
                     if "T" in ts:
                         click_time_utc = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc)
                     else:
-                        click_time_utc = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                        click_time_utc = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
                 else:
                     click_time_utc = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
                 click_time_ist = click_time_utc.astimezone(IST)
