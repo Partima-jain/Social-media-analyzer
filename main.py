@@ -2859,3 +2859,28 @@ async def change_password_auth(
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
+
+@app.post("/log-screen")
+async def log_screen_opened(
+    body: dict = Body(...),
+    current_user: int = Depends(get_current_user)
+):
+   
+    from db.api_tracking import log_user_api_activity
+    screen = body.get("screen")
+    if not screen:
+        return {"success": False, "error": "Missing 'screen' in request body"}
+    try:
+        result = log_user_api_activity(
+            user_id=current_user,
+            screen=screen
+        )
+        return {
+            "success": result.get("success", False),
+            "message": result.get("message", "Logged" if result.get("success") else result.get("error", "Failed"))
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e)
+        }

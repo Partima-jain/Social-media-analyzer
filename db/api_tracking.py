@@ -58,7 +58,12 @@ def log_user_api_activity(
     user_id: Optional[int],
     screen: str,
 ):
-    screen_name = get_screen_for_endpoint(screen)
+    
+    valid_screens = list(ENDPOINT_SCREEN_MAP.keys())
+    if screen in valid_screens:
+        screen_name = screen
+    else:
+        screen_name = get_screen_for_endpoint(screen)
     try:
         result = log_api_call(
             user_id=user_id,
@@ -66,7 +71,7 @@ def log_user_api_activity(
             screen=screen_name
         )
         if result.get("success"):
-            print(f"DEBUG: Successfully logged API activity for user {user_id}")
+            print(f"DEBUG: Successfully logged API activity for user {user_id}, screen: {screen_name}")
         else:
             print(f"DEBUG: Failed to log API activity: {result.get('error')}")
         return result
@@ -78,7 +83,6 @@ def log_user_api_activity(
         return {"success": False, "error": error_msg}
 
 def get_user_api_usage(user_id, days=None, start_date=None, end_date=None, limit=None):
-    # Only select screen, count, and created_at
     sql = """
     SELECT 
         screen,
