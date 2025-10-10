@@ -221,7 +221,7 @@ async def get_user_details_and_api_usage(
 ):
     try:
         user_result = execute_query(
-            "SELECT id, name, email, phone_number, created_at, is_verified FROM users WHERE id = :user_id",
+            "SELECT id, name, email, phone_number, created_at, is_verified, is_active FROM users WHERE id = :user_id",
             {"user_id": user_id}
         )
         if not user_result:
@@ -244,7 +244,6 @@ async def get_user_details_and_api_usage(
         if youtube_account:
             youtube_account = youtube_account[0]["channel_id"]
 
-        # Updated API usage query
         api_usage_query = """
             SELECT screen, COUNT(*) as call_count
             FROM api_usage
@@ -259,7 +258,19 @@ async def get_user_details_and_api_usage(
             params["end_date"] = end_date
         api_usage_query += " GROUP BY screen"
         api_usage = execute_query(api_usage_query, params)
-        screen_usage = {entry["screen"]: entry["call_count"] for entry in api_usage}
+        all_screens = [
+            "Dashboard",
+            "Hook & Content Analyzer",
+            "Virality Predictor",
+            "Engagement Heatmap",
+            "Influence Network Map",
+            "Podcast Analytics",
+            "Competitor Scorecard",
+            "Link Tracker"
+        ]
+        screen_usage = {screen: 0 for screen in all_screens}
+        for entry in api_usage:
+            screen_usage[entry["screen"]] = entry["call_count"]
 
         return {
             "success": True,
@@ -296,7 +307,19 @@ async def get_cumulative_screen_usage(
             query += " WHERE " + " AND ".join(where_clauses)
         query += " GROUP BY screen"
         data = execute_query(query, params)
-        screen_usage = {entry["screen"]: entry["call_count"] for entry in data}
+        all_screens = [
+            "Dashboard",
+            "Hook & Content Analyzer",
+            "Virality Predictor",
+            "Engagement Heatmap",
+            "Influence Network Map",
+            "Podcast Analytics",
+            "Competitor Scorecard",
+            "Link Tracker"
+        ]
+        screen_usage = {screen: 0 for screen in all_screens}
+        for entry in data:
+            screen_usage[entry["screen"]] = entry["call_count"]
         return {
             "success": True,
             "cumulative_screen_counts": screen_usage,
@@ -591,4 +614,3 @@ async def delete_notification_endpoint(
             raise HTTPException(status_code=500, detail=result["error"])
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to delete notification: {str(e)}")
-
