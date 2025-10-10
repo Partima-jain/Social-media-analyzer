@@ -613,4 +613,3 @@ async def delete_notification_endpoint(
             raise HTTPException(status_code=500, detail=result["error"])
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to delete notification: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to delete notification: {str(e)}")
