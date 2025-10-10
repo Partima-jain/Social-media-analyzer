@@ -143,19 +143,22 @@ async def get_users_analytics(
     admin: Dict = Depends(get_current_admin)
 ):
     try:
-        user_data = get_user_analytics_admin(days=days, limit=limit)
-        
-        if not user_data["success"]:
-            raise HTTPException(status_code=500, detail=user_data["error"])
-        
+        query = """
+            SELECT user_id, screen, COUNT(*) as call_count
+            FROM api_usage
+            WHERE created_at >= DATE_SUB(NOW(), INTERVAL :days DAY)
+            GROUP BY user_id, screen
+            ORDER BY call_count DESC
+            LIMIT :limit
+        """
+        params = {"days": days, "limit": limit}
+        data = execute_query(query, params)
         return {
             "success": True,
-            "data": user_data["data"],
+            "data": data,
             "period": f"Last {days} days",
             "limit": limit
         }
-    except HTTPException:
-        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch user analytics: {str(e)}")
 
@@ -241,29 +244,22 @@ async def get_user_details_and_api_usage(
         if youtube_account:
             youtube_account = youtube_account[0]["channel_id"]
 
-        api_usage = get_user_api_usage(user_id, start_date=start_date, end_date=end_date)
-        if not api_usage.get("success"):
-            raise HTTPException(status_code=500, detail=api_usage.get("error", "Failed to fetch API usage"))
-
-        all_screens = [
-            "Dashboard",
-            "Hook & Content Analyzer",
-            "Virality Predictor",
-            "Engagement Heatmap",
-            "Influence Network Map",
-            "Podcast Analytics",
-            "Competitor Scorecard",
-            "Link Tracker"
-        ]
-        screen_usage = {screen: 0 for screen in all_screens}
-        for entry in api_usage["data"]:
-            endpoint = entry.get("endpoint", "")
-            if endpoint.startswith("/admin/"):
-                continue
-            screen = entry.get("screen") or "Unknown"
-            count = entry.get("call_count", 0)
-            if screen in screen_usage:
-                screen_usage[screen] += count
+        # Updated API usage query
+        api_usage_query = """
+            SELECT screen, COUNT(*) as call_count
+            FROM api_usage
+            WHERE user_id = :user_id
+        """
+        params = {"user_id": user_id}
+        if start_date:
+            api_usage_query += " AND created_at >= :start_date"
+            params["start_date"] = start_date
+        if end_date:
+            api_usage_query += " AND created_at <= :end_date"
+            params["end_date"] = end_date
+        api_usage_query += " GROUP BY screen"
+        api_usage = execute_query(api_usage_query, params)
+        screen_usage = {entry["screen"]: entry["call_count"] for entry in api_usage}
 
         return {
             "success": True,
@@ -286,41 +282,21 @@ async def get_cumulative_screen_usage(
     admin: Dict = Depends(get_current_admin)
 ):
     try:
-        users = execute_query("SELECT id FROM users")
-        user_ids = [u["id"] for u in users]
-
-        all_screens = [
-            "Dashboard",
-            "Hook & Content Analyzer",
-            "Virality Predictor",
-            "Engagement Heatmap",
-            "Influence Network Map",
-            "Podcast Analytics",
-            "Competitor Scorecard",
-            "Link Tracker"
-        ]
-        screen_usage = {screen: 0 for screen in all_screens}
-
-        start_dt = None
-        end_dt = None
+        # Updated query for cumulative screen usage
+        query = "SELECT screen, COUNT(*) as call_count FROM api_usage"
+        params = {}
+        where_clauses = []
         if start_date:
-            start_dt = datetime.fromisoformat(start_date)
+            where_clauses.append("created_at >= :start_date")
+            params["start_date"] = start_date
         if end_date:
-            end_dt = datetime.fromisoformat(end_date)
-
-        for user_id in user_ids:
-            api_usage = get_user_api_usage(user_id, start_date=start_date, end_date=end_date)
-            if not api_usage.get("success"):
-                continue
-            for entry in api_usage["data"]:
-                endpoint = entry.get("endpoint", "")
-                if endpoint.startswith("/admin/"):
-                    continue
-                screen = entry.get("screen") or "Unknown"
-                count = entry.get("call_count", 0)
-                if screen in screen_usage:
-                    screen_usage[screen] += count
-
+            where_clauses.append("created_at <= :end_date")
+            params["end_date"] = end_date
+        if where_clauses:
+            query += " WHERE " + " AND ".join(where_clauses)
+        query += " GROUP BY screen"
+        data = execute_query(query, params)
+        screen_usage = {entry["screen"]: entry["call_count"] for entry in data}
         return {
             "success": True,
             "cumulative_screen_counts": screen_usage,

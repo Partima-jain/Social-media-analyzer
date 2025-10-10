@@ -139,19 +139,15 @@ class APITrackingMiddleware(BaseHTTPMiddleware):
         try:
             user_id = await self.extract_user_id(request)
             endpoint = request.url.path
-            method = request.method
-            status_code = response.status_code
             screen = self.get_screen_from_endpoint(endpoint)
-            asyncio.create_task(
-                self._log_api_call_async(
-                    user_id=user_id,
-                    endpoint=endpoint,
-                    method=method,
-                    status_code=status_code,
-                    response_time=response_time,
-                    screen=screen
+            if user_id and screen:
+                asyncio.create_task(
+                    self._log_api_call_async(
+                        user_id=user_id,
+                        endpoint=endpoint,
+                        screen=screen
+                    )
                 )
-            )
         except Exception as e:
             print(f"APITrackingMiddleware logging error: {e}")
 
