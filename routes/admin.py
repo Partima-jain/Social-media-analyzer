@@ -164,6 +164,8 @@ async def get_all_users(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     search: Optional[str] = None,
+    limit: int = 20,
+    offset: int = 0,
     admin: Dict = Depends(get_current_admin)
 ):
     try:
@@ -185,11 +187,23 @@ async def get_all_users(
             query += " WHERE " + " AND ".join(where_clauses)
 
         query += " ORDER BY created_at DESC"
+        query += " LIMIT :limit OFFSET :offset"
+        params["limit"] = limit
+        params["offset"] = offset
 
         users = execute_query(query, params)
+        total_query = "SELECT COUNT(*) as total FROM users"
+        if where_clauses:
+            total_query += " WHERE " + " AND ".join(where_clauses)
+        total_result = execute_query(total_query, params)
+        total = total_result[0]["total"] if total_result else len(users)
+
         return {
             "success": True,
             "count": len(users),
+            "total": total,
+            "limit": limit,
+            "offset": offset,
             "users": users
         }
     except Exception as e:
