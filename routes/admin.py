@@ -363,6 +363,8 @@ async def change_user_password(
 async def get_all_bugs(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
     admin: Dict = Depends(get_current_admin)
 ):
     try:
@@ -380,16 +382,27 @@ async def get_all_bugs(
         params = {}
         where_clauses = []
         if start_date:
-            where_clauses.append("created_at >= :start_date")
+            where_clauses.append("DATE(created_at) >= DATE(:start_date)")
             params["start_date"] = start_date
         if end_date:
-            where_clauses.append("created_at <= :end_date")
+            where_clauses.append("DATE(created_at) <= DATE(:end_date)")
             params["end_date"] = end_date
 
         if where_clauses:
             query += " WHERE " + " AND ".join(where_clauses)
 
+        query += " ORDER BY id DESC"
+        query += " LIMIT :limit OFFSET :offset"
+        params["limit"] = limit
+        params["offset"] = offset
+
         bugs = execute_query(query, params)
+        total_query = "SELECT COUNT(*) as total FROM bugs"
+        if where_clauses:
+            total_query += " WHERE " + " AND ".join(where_clauses)
+        total_result = execute_query(total_query, params)
+        total = total_result[0]["total"] if total_result else len(bugs)
+
         for bug in bugs:
             user_result = execute_query(
                 "SELECT name, email FROM users WHERE id = :user_id",
@@ -401,7 +414,11 @@ async def get_all_bugs(
 
         return {
             "success": True,
-            "bugs": bugs
+            "bugs": bugs,
+            "count": len(bugs),
+            "total": total,
+            "limit": limit,
+            "offset": offset
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch bugs: {str(e)}")
