@@ -685,3 +685,31 @@ Change password for the currently logged-in user.
 - User registration automatically creates a notification for admins.
 - Notifications are stored in the database with fields: title, description, email, is_read, created_at, updated_at.
 - Real-time notifications are sent via WebSocket to connected admin clients.
+
+## API Usage Logging
+
+- API usage is logged only for endpoints where `log: None = Depends(log_api_usage)` is added.
+- You can manually log a screen open event from the frontend using:
+
+  ```
+  POST /log-screen
+  {
+    "screen": "Dashboard"
+  }
+  ```
+
+- The `/log-screen` endpoint will log the provided screen name for the current user.
+
+## Admin Analytics Endpoints
+
+- `/admin/users-details/{user_id}` and `/admin/analytics/screens` always return all possible screens:
+  - Dashboard
+  - Hook & Content Analyzer
+  - Virality Predictor
+  - Engagement Heatmap
+  - Influence Network Map
+  - Podcast Analytics
+  - Competitor Scorecard
+  - Link Tracker
+
+- If analytics for any screen is not present, its count will be returned as `0`.

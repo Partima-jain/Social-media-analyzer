@@ -293,7 +293,6 @@ async def get_cumulative_screen_usage(
     admin: Dict = Depends(get_current_admin)
 ):
     try:
-        # Updated query for cumulative screen usage
         query = "SELECT screen, COUNT(*) as call_count FROM api_usage"
         params = {}
         where_clauses = []
@@ -613,4 +612,5 @@ async def delete_notification_endpoint(
         else:
             raise HTTPException(status_code=500, detail=result["error"])
     except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to delete notification: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Failed to delete notification: {str(e)}")
