@@ -700,6 +700,85 @@ Change password for the currently logged-in user.
 
 - The `/log-screen` endpoint will log the provided screen name for the current user.
 
+
+### User Notification Endpoints
+
+#### Get User Notifications
+```http
+GET /user/notifications/{user_id}?limit=20&offset=0
+```
+
+**Parameters:**
+- `user_id`: User ID (path parameter)
+- `limit`: Number of notifications to fetch (default: 20)
+- `offset`: Pagination offset (default: 0)
+
+**Headers:**
+```
+Authorization: Bearer <token>
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "notifications": [
+    {
+      "id": 1,
+      "title": "Welcome to BuildOS AI",
+      "message": "Your account has been successfully created",
+      "type": "success",
+      "is_read": false,
+      "created_at": "2024-01-15T10:30:00Z"
+    }
+  ]
+}
+```
+
+#### Mark Single Notification as Read
+```http
+POST /user/notifications/mark-read
+```
+
+**Request Body:**
+```json
+{
+  "notification_id": 1
+}
+```
+
+**Headers:**
+```
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "Notification marked as read"
+}
+```
+
+#### Mark All Notifications as Read
+```http
+PUT /user/notifications/mark-all-read
+```
+
+**Headers:**
+```
+Authorization: Bearer <token>
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "All notifications marked as read"
+}
+```
+
 ## Admin Analytics Endpoints
 
 - `/admin/users-details/{user_id}` and `/admin/analytics/screens` always return all possible screens:
