@@ -2893,10 +2893,12 @@ async def log_screen_opened(
 
 @app.get("/user/notifications/{user_id}")
 async def get_user_notifications(
-    current_user: int = Depends(get_current_user)
+    current_user: int = Depends(get_current_user),
+    limit : int = 20,
+    offset: int = 0
 ):
     try:
-        notifications = get_notifications(current_user)
+        notifications = get_notifications(current_user, limit=limit, offset=offset)
         return {
             "success": True,
             "notifications": notifications
