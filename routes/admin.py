@@ -14,6 +14,7 @@ from db.api_tracking import (
 from db.users_db import execute_query
 from utils.users import hash_password
 from db.notifications import insert_notification, get_notifications, mark_notification_as_read, delete_notification
+from db.user_notifications import insert_user_notification
 
 class AdminLoginRequest(BaseModel):
     username: str
@@ -433,15 +434,30 @@ async def update_bug_status(
             raise HTTPException(status_code=400, detail="Invalid status value")
         
         bug_result = execute_query(
-            "SELECT id FROM bugs WHERE id = :bug_id",
+            "SELECT id, user_id, title FROM bugs WHERE id = :bug_id",
             {"bug_id": bug_id}
         )
         if not bug_result:
             raise HTTPException(status_code=404, detail="Bug not found")
         
+        bug = bug_result[0]
+        user_id = bug["user_id"]
+        bug_title = bug["title"]
+        
         execute_query(
             "UPDATE bugs SET bug_status = :status WHERE id = :bug_id",
             {"status": status, "bug_id": bug_id}
+        )
+        
+        notification_title = f"Bug Report Status Updated"
+        notification_message = f"Your bug report '{bug_title}' has been marked as {status}."
+        notification_type = "success" if status == "resolved" else "info"
+        
+        insert_user_notification(
+            user_id=user_id,
+            title=notification_title,
+            message=notification_message,
+            notification_type=notification_type
         )
         
         return {"success": True, "message": "Bug status updated successfully"}

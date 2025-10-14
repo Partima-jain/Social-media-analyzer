@@ -54,6 +54,12 @@ from urllib.parse import urlparse
 import json
 import base64
 from db.notifications import insert_notification
+from db.user_notifications import (
+    get_notifications, 
+    mark_user_notification_as_read, 
+    mark_all_user_notifications_as_read,
+    get_unread_notification_count
+)
 
 
 
@@ -2884,3 +2890,46 @@ async def log_screen_opened(
             "success": False,
             "error": str(e)
         }
+
+@app.get("/user/notifications/{user_id}")
+async def get_user_notifications(
+    current_user: int = Depends(get_current_user)
+):
+    try:
+        notifications = get_notifications(current_user)
+        return {
+            "success": True,
+            "notifications": notifications
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching notifications: {e}")
+    
+@app.post("/user/notifications/mark-read")
+async def mark_notifications_read(
+    notification_id: int,
+    current_user: int = Depends(get_current_user)
+):
+    try:
+        status = mark_user_notification_as_read(notification_id, current_user)
+            
+        return {
+            "success": status,
+            "message": "Notification marked as read"
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error marking notifications as read: {e}")
+    
+@app.put("/user/notifications/mark-all-read")
+async def mark_all_notifications_read(
+    current_user: int = Depends(get_current_user)
+):
+    try:
+        status = mark_all_user_notifications_as_read(current_user)
+        return {
+            "success": status,
+            "message": "All notifications marked as read"
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error marking notifications as read: {e}")
+    
+    
