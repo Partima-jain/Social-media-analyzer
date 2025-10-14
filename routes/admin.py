@@ -46,7 +46,6 @@ class UserStatusUpdateRequest(BaseModel):
 security = HTTPBearer()
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
-# Store active websocket connections for admin notifications
 admin_ws_connections = []
 
 def get_current_admin(request: Request, credentials: HTTPAuthorizationCredentials = Depends(security)):

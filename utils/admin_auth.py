@@ -5,7 +5,7 @@ from sqlalchemy import text
 from db import engine
 from utils.users import hash_password, verify_password, create_access_token
 
-ADMIN_TOKEN_EXPIRE_MINUTES = 60 * 8
+ADMIN_TOKEN_EXPIRE_MINUTES = 60 * 60 * 24 * 8
 
 ADMIN_PASSWORD=os.getenv("ADMIN_PASSWORD")
 ADMIN_CREDENTIALS = {
@@ -62,28 +62,23 @@ def verify_admin_password(plain_password: str, hashed_password: str) -> bool:
     return verify_password(plain_password, hashed_password)
 
 def create_admin_token(admin_data: dict, expires_delta: Optional[timedelta] = None):
-    """Create JWT token for admin"""
     from jose import jwt
     
     SECRET_KEY = os.getenv("JWT_SECRET") or "fallback-secret-key"
     ALGORITHM = "HS256"
     
-    # Create token data with admin type
     token_data = {
         **admin_data,
         "type": "admin_access"
     }
     
-    # Set expiration
     expire = datetime.utcnow() + (expires_delta or timedelta(minutes=ADMIN_TOKEN_EXPIRE_MINUTES))
     token_data.update({"exp": expire})
     
-    # Create and return JWT token
     encoded_jwt = jwt.encode(token_data, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
 
 def verify_admin_token(token: str):
-    """Verify admin JWT token"""
     try:
         from utils.users import verify_token
         from jose import jwt, JWTError
@@ -112,12 +107,9 @@ def verify_admin_token(token: str):
         return None
 
 def authenticate_admin(username: str, password: str):
-    """Authenticate admin user"""
     try:
-        # Create admin table if not exists
         create_admin_table()
         
-        # Check for account lockout
         check_lockout_sql = """
         SELECT id, username, password_hash, role, login_attempts, locked_until, is_active
         FROM admin_users 
@@ -133,7 +125,6 @@ def authenticate_admin(username: str, password: str):
             
             admin_dict = dict(admin)
             
-            # Check if account is locked
             if admin_dict["locked_until"] and admin_dict["locked_until"] > datetime.now():
                 remaining_time = admin_dict["locked_until"] - datetime.now()
                 return {
@@ -141,13 +132,10 @@ def authenticate_admin(username: str, password: str):
                     "error": f"Account locked. Try again in {remaining_time.seconds//60} minutes"
                 }
             
-            # Verify password
             if not verify_admin_password(password, admin_dict["password_hash"]):
-                # Increment login attempts
                 new_attempts = admin_dict["login_attempts"] + 1
                 locked_until = None
                 
-                # Lock account after 5 failed attempts for 30 minutes
                 if new_attempts >= 5:
                     locked_until = datetime.now() + timedelta(minutes=30)
                 
@@ -169,7 +157,6 @@ def authenticate_admin(username: str, password: str):
                 
                 return {"success": False, "error": "Invalid credentials"}
             
-            # Reset login attempts and update last login
             update_login_sql = """
             UPDATE admin_users 
             SET login_attempts = 0, locked_until = NULL, last_login = NOW()
@@ -179,7 +166,6 @@ def authenticate_admin(username: str, password: str):
             conn.execute(text(update_login_sql), {"admin_id": admin_dict["id"]})
             conn.commit()
             
-            # Create token
             token_data = {
                 "admin_id": admin_dict["id"],
                 "username": admin_dict["username"],
@@ -249,7 +235,6 @@ def create_admin_session_log_table():
         return {"success": False, "error": str(e)}
 
 def log_admin_session(admin_id: int, ip_address: Optional[str] = None, user_agent: Optional[str] = None):
-    """Log admin login session"""
     try:
         create_admin_session_log_table()
         

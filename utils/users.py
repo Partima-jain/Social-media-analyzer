@@ -26,7 +26,7 @@ pwd_context = CryptContext(
 
 SECRET_KEY = os.getenv("JWT_SECRET")
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 3
+ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 60 * 24 * 7
 
 def hash_password(password: str) -> str:
     return pwd_context.hash(password)
