@@ -1744,8 +1744,7 @@ async def instagram_oauth_callback(code: str = None, state: str = None, error: s
                     access_token=access_token,
                     page_access_token=account["page_access_token"],
                     token_expires_at=token_expires_at,
-                    is_selected=(idx == 0),
-                    account_type=account["account_type"]
+                    is_selected=(idx == 0)
                 )
 
                 if result["success"]:
