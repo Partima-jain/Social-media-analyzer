@@ -61,13 +61,10 @@ def fetch_instagram_profile_and_posts(user_id: int):
     return result
 
 def fetch_and_store_instagram_data(user_id: int):
-    """
-    Fetch and store Instagram data for the selected account
-    """
+    
     try:
         from db.instagram_db import InstagramDatabase
         
-        # Get the selected Instagram account for this user
         selected_account = InstagramDatabase.get_selected_instagram_account(user_id)
         if not selected_account:
             log.error(f"No selected Instagram account found for user {user_id}")
@@ -79,9 +76,7 @@ def fetch_and_store_instagram_data(user_id: int):
         
         log.info(f"Fetching Instagram data for user {user_id}, account: {username}")
         
-        # Try token-based fetching first
         if access_token:
-            # Fetch profile data
             profile_response = requests.get(
                 f"https://graph.facebook.com/v19.0/{instagram_id}",
                 params={
@@ -97,7 +92,6 @@ def fetch_and_store_instagram_data(user_id: int):
                 
             profile_data = profile_response.json()
             
-            # Fetch media data
             media_response = requests.get(
                 f"https://graph.facebook.com/v19.0/{instagram_id}/media",
                 params={
@@ -114,7 +108,6 @@ def fetch_and_store_instagram_data(user_id: int):
             else:
                 media_data = media_response.json().get("data", [])
         else:
-            # Fallback to sample data for username-based requests
             log.info(f"No access token available, using sample data for {username}")
             profile_data = {
                 "username": username,
@@ -145,13 +138,10 @@ def fetch_and_store_instagram_data(user_id: int):
         return None
 
 def fetch_instagram_metrics(username: str = None, user_id: int = None):
-    """
-    Fetch Instagram metrics. Can use either username directly or get selected account for user_id
-    """
+    
     try:
         from db.instagram_db import InstagramDatabase
         
-        # If user_id is provided, get the selected account
         if user_id and not username:
             selected_account = InstagramDatabase.get_selected_instagram_account(user_id)
             if selected_account:
@@ -159,20 +149,27 @@ def fetch_instagram_metrics(username: str = None, user_id: int = None):
                 instagram_id = selected_account["instagram_id"]
                 access_token = selected_account["access_token"]
                 
-                # Try token-based fetching first
                 if access_token:
                     result = fetch_instagram_metrics_by_token(instagram_id, access_token)
                     if result:
                         return result
                 
-                # Fallback to username-based fetching
                 return fetch_instagram_metrics_by_username(username)
             else:
                 log.error(f"No selected Instagram account found for user {user_id}")
                 return None
                 
         elif username:
-            # If username is provided directly, use username-based fetching
+            try:
+                creds = InstagramDatabase.get_instagram_credentials_by_username(username)
+                if creds and creds.get("access_token"):
+                    log.info(f"Found stored credentials for @{username}, using token-based fetching")
+                    result = fetch_instagram_metrics_by_token(creds["instagram_id"], creds["access_token"])
+                    if result:
+                        return result
+            except Exception as e:
+                log.warning(f"Could not fetch stored credentials for @{username}: {e}")
+            
             return fetch_instagram_metrics_by_username(username)
         else:
             log.error("Either username or user_id must be provided")
@@ -183,13 +180,10 @@ def fetch_instagram_metrics(username: str = None, user_id: int = None):
         return None
 
 def fetch_instagram_metrics_by_token(instagram_id: str, access_token: str):
-    """
-    Fetch Instagram metrics using Facebook Graph API token
-    """
+   
     try:
         log.info(f"Fetching Instagram metrics by token for ID: {instagram_id}")
         
-        # Fetch profile data
         profile_response = requests.get(
             f"https://graph.facebook.com/v19.0/{instagram_id}",
             params={
@@ -205,7 +199,6 @@ def fetch_instagram_metrics_by_token(instagram_id: str, access_token: str):
             
         profile_data = profile_response.json()
         
-        # Fetch recent media for engagement calculation
         media_response = requests.get(
             f"https://graph.facebook.com/v19.0/{instagram_id}/media",
             params={
@@ -228,11 +221,13 @@ def fetch_instagram_metrics_by_token(instagram_id: str, access_token: str):
         if media_data:
             total_likes = sum(post.get("like_count", 0) for post in media_data)
             total_comments = sum(post.get("comments_count", 0) for post in media_data)
-            avg_likes = total_likes / len(media_data)
-            avg_comments = total_comments / len(media_data)
+            avg_likes = total_likes / len(media_data) if len(media_data) > 0 else 0
+            avg_comments = total_comments / len(media_data) if len(media_data) > 0 else 0
         else:
             avg_likes = 0
             avg_comments = 0
+        
+        log.info(f"Real Instagram data: followers={followers}, posts={posts}, avg_likes={avg_likes:.2f}")
         
         return {
             "posts": posts,

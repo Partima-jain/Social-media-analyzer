@@ -731,17 +731,21 @@ async def analyze_brand(
 
         if has_instagram:
             if instagram_username != "":
-                fetched_insta = fetch_instagram_metrics(username=instagram_username)
+                fetched_insta = fetch_instagram_metrics(user_id=current_user)
+                
+                if not fetched_insta:
+                    fetched_insta = fetch_instagram_metrics(username=instagram_username)
             else:
                 fetched_insta = fetch_instagram_metrics(user_id=current_user)
             
             if fetched_insta:
                 insta_data.update(fetched_insta)
+                log.info(f"Using Instagram data: followers={insta_data.get('followers')}, posts={insta_data.get('posts')}")
+            
             posts_data = insta_data.get("posts_data") if isinstance(insta_data.get("posts_data"), list) else []
             insta_data["posts_data"] = filter_by_days(posts_data, "timestamp", days)
             insta_data["posts"] = len(insta_data["posts_data"])
             
-        # ...existing YouTube logic...
         if has_youtube and youtube_channel_id != "":
             fetched_yt = get_youtube_metrics(youtube_channel_id)
             if fetched_yt:

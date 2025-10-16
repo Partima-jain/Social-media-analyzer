@@ -543,3 +543,36 @@ class InstagramDatabase:
                 
         except Exception as e:
             return None
+    
+    @staticmethod
+    def get_instagram_credentials_by_username(username: str):
+        """Get Instagram credentials by username"""
+        try:
+            from db import engine
+            from sqlalchemy import text
+            
+            with engine.connect() as conn:
+                result = conn.execute(
+                    text("""
+                        SELECT instagram_id, username, access_token, token_expires_at
+                        FROM instagram_credentials 
+                        WHERE username = :username AND is_connected = TRUE
+                        ORDER BY updated_at DESC
+                        LIMIT 1
+                    """),
+                    {"username": username}
+                ).mappings().first()
+                
+                if result:
+                    return {
+                        "instagram_id": result["instagram_id"],
+                        "username": result["username"],
+                        "access_token": result["access_token"],
+                        "token_expires_at": result["token_expires_at"]
+                    }
+                
+                return None
+                
+        except Exception as e:
+            log.error(f"Error fetching Instagram credentials by username: {e}")
+            return None
