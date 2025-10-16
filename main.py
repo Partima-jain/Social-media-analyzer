@@ -1523,6 +1523,7 @@ async def connect_instagram_business(user_id: int):
 @app.get("/oauth2callback/instagram")
 async def instagram_oauth_callback(code: str = None, state: str = None, error: str = None):
     if error:
+        log.error(f"OAuth error received: {error}")
         return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=oauth_error")
 
     try:
@@ -1552,6 +1553,7 @@ async def instagram_oauth_callback(code: str = None, state: str = None, error: s
             return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=token_error")
 
         short_lived_token = token_response.json().get("access_token")
+        log.info(f"Short-lived token obtained: {short_lived_token[:20]}...")
 
         long_lived_response = requests.get(
             "https://graph.facebook.com/v19.0/oauth/access_token",
@@ -1574,113 +1576,162 @@ async def instagram_oauth_callback(code: str = None, state: str = None, error: s
         try:
             debug_token = requests.get(
                 "https://graph.facebook.com/debug_token",
-                params={"input_token": access_token, "access_token": access_token}
+                params={
+                    "input_token": access_token,
+                    "access_token": f"{FACEBOOK_CLIENT_ID}|{FACEBOOK_CLIENT_SECRET}"
+                }
             )
-            log.info(f"Token scopes: {debug_token.json()}")
+            token_data = debug_token.json().get("data", {})
+            scopes = token_data.get("scopes", [])
+            log.info(f"Token scopes: {scopes}")
+            log.info(f"Token is valid: {token_data.get('is_valid')}")
+            log.info(f"Token user_id: {token_data.get('user_id')}")
+            log.info(f"Token app_id: {token_data.get('app_id')}")
+            
+            required_scopes = {'instagram_basic', 'pages_show_list'}
+            has_required = required_scopes.issubset(set(scopes))
+            log.info(f"Has required scopes: {has_required}")
+            
+            if not has_required:
+                log.error(f"Missing required scopes. Have: {scopes}, Need: {required_scopes}")
         except Exception as e:
             log.warning(f"Unable to debug token: {e}")
 
-        pages_response = requests.get(
-            "https://graph.facebook.com/v19.0/me/accounts",
-            params={"access_token": access_token}
-        )
-        if pages_response.status_code != 200:
-            log.error(f"Failed to fetch pages: {pages_response.text}")
-            return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=fb_pages_error")
-
-        pages = pages_response.json().get("data", [])
         instagram_accounts = []
 
-        for page in pages:
-            page_id = page.get("id")
-            page_name = page.get("name", "Unknown Page")
-            page_access_token = page.get("access_token")
-
-            ig_response = requests.get(
-                f"https://graph.facebook.com/v19.0/{page_id}",
-                params={
-                    "fields": "instagram_business_account,connected_instagram_account",
-                    "access_token": page_access_token or access_token
-                }
-            )
-
-            if ig_response.status_code != 200:
-                log.warning(f"Failed IG lookup for page {page_id}: {ig_response.text}")
-                continue
-
-            ig_data = ig_response.json()
-            ig_account = ig_data.get("instagram_business_account") or ig_data.get("connected_instagram_account")
-
-            if not ig_account or not ig_account.get("id"):
-                continue
-
-            instagram_id = ig_account["id"]
-            ig_user_response = requests.get(
-                f"https://graph.facebook.com/v19.0/{instagram_id}",
-                params={
-                    "fields": "username,name,profile_picture_url,followers_count,account_type",
-                    "access_token": access_token
-                }
-            )
-
-            if ig_user_response.status_code != 200:
-                log.warning(f"Failed IG user lookup for {instagram_id}: {ig_user_response.text}")
-                continue
-
-            ig_user_data = ig_user_response.json()
-            instagram_accounts.append({
-                "instagram_id": instagram_id,
-                "username": ig_user_data.get("username"),
-                "display_name": ig_user_data.get("name"),
-                "profile_picture_url": ig_user_data.get("profile_picture_url"),
-                "followers_count": ig_user_data.get("followers_count", 0),
-                "page_id": page_id,
-                "page_name": page_name,
-                "page_access_token": page_access_token,
-                "account_type": ig_user_data.get("account_type", "business")
-            })
-
         try:
-            ig_basic_response = requests.get(
-                "https://graph.instagram.com/me",
+            pages_response = requests.get(
+                "https://graph.facebook.com/v19.0/me/accounts",
                 params={
-                    "fields": "id,username,account_type,media_count",
-                    "access_token": access_token
+                    "access_token": access_token,
+                    "fields": "id,name,access_token,instagram_business_account"
                 }
             )
-            if ig_basic_response.status_code == 200:
-                ig_basic_data = ig_basic_response.json()
-                instagram_id = ig_basic_data.get("id")
+            
+            log.info(f"Pages API response status: {pages_response.status_code}")
+            
+            if pages_response.status_code == 200:
+                pages = pages_response.json().get("data", [])
+                log.info(f"Found {len(pages)} Facebook pages")
 
-                if instagram_id and not any(acc["instagram_id"] == instagram_id for acc in instagram_accounts):
+                for page in pages:
+                    page_id = page.get("id")
+                    page_name = page.get("name", "Unknown Page")
+                    page_access_token = page.get("access_token")
+
+                    log.info(f"Processing page: {page_name} (ID: {page_id})")
+
+                    ig_account = page.get("instagram_business_account")
+                    
+                    if not ig_account:
+                        ig_response = requests.get(
+                            f"https://graph.facebook.com/v19.0/{page_id}",
+                            params={
+                                "fields": "instagram_business_account",
+                                "access_token": page_access_token or access_token
+                            }
+                        )
+
+                        if ig_response.status_code == 200:
+                            ig_account = ig_response.json().get("instagram_business_account")
+                    
+                    if not ig_account or not ig_account.get("id"):
+                        log.info(f"No Instagram account linked to page {page_name}")
+                        continue
+
+                    instagram_id = ig_account["id"]
+                    log.info(f"Found Instagram account ID: {instagram_id}")
+
+                    ig_user_response = requests.get(
+                        f"https://graph.facebook.com/v19.0/{instagram_id}",
+                        params={
+                            "fields": "id,username,name,profile_picture_url,followers_count,follows_count,media_count,biography,website",
+                            "access_token": page_access_token or access_token
+                        }
+                    )
+
+                    if ig_user_response.status_code != 200:
+                        log.warning(f"Failed IG user lookup for {instagram_id}: {ig_user_response.text}")
+                        continue
+
+                    ig_user_data = ig_user_response.json()
+                    log.info(f"Instagram account details: @{ig_user_data.get('username')} - {ig_user_data.get('followers_count', 0)} followers")
+
+                    instagram_accounts.append({
+                        "instagram_id": instagram_id,
+                        "username": ig_user_data.get("username"),
+                        "display_name": ig_user_data.get("name") or ig_user_data.get("username"),
+                        "profile_picture_url": ig_user_data.get("profile_picture_url"),
+                        "followers_count": ig_user_data.get("followers_count", 0),
+                        "follows_count": ig_user_data.get("follows_count", 0),
+                        "media_count": ig_user_data.get("media_count", 0),
+                        "biography": ig_user_data.get("biography"),
+                        "website": ig_user_data.get("website"),
+                        "page_id": page_id,
+                        "page_name": page_name,
+                        "page_access_token": page_access_token,
+                        "account_type": "business"
+                    })
+            else:
+                log.error(f"Failed to fetch pages: {pages_response.text}")
+        except Exception as e:
+            log.error(f"Error fetching Instagram Business accounts: {e}", exc_info=True)
+
+        if not instagram_accounts:
+            try:
+                log.info("Attempting to fetch personal Instagram account via Basic Display API")
+                ig_basic_response = requests.get(
+                    "https://graph.instagram.com/me",
+                    params={
+                        "fields": "id,username,account_type,media_count",
+                        "access_token": access_token
+                    }
+                )
+                
+                log.info(f"Instagram Basic Display API status: {ig_basic_response.status_code}")
+                
+                if ig_basic_response.status_code == 200:
+                    ig_basic_data = ig_basic_response.json()
+                    instagram_id = ig_basic_data.get("id")
+                    log.info(f"Found personal Instagram account: {ig_basic_data.get('username')}")
+
                     instagram_accounts.append({
                         "instagram_id": instagram_id,
                         "username": ig_basic_data.get("username"),
                         "display_name": ig_basic_data.get("username"),
                         "profile_picture_url": None,
                         "followers_count": 0,
+                        "media_count": ig_basic_data.get("media_count", 0),
+                        "biography": None,
                         "page_id": None,
                         "page_name": "Personal Account",
                         "page_access_token": None,
                         "account_type": "personal"
                     })
-                    log.info(f"Found Instagram Personal account: {ig_basic_data.get('username')}")
-        except Exception as e:
-            log.warning(f"Error checking Instagram Basic Display API: {e}")
+                else:
+                    log.warning(f"Instagram Basic Display API failed: {ig_basic_response.text}")
+            except Exception as e:
+                log.error(f"Error checking Instagram Basic Display API: {e}", exc_info=True)
 
         instagram_accounts = list({acc["instagram_id"]: acc for acc in instagram_accounts}.values())
 
         if not instagram_accounts:
-            log.warning("No Instagram accounts found")
+            log.error("No Instagram accounts found after all attempts")
+            log.error("Please verify:")
+            log.error("1. Instagram account is connected to a Facebook Page")
+            log.error("2. OAuth flow includes correct permissions")
+            log.error("3. Account is Business or Creator type")
             return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=no_instagram_account")
 
-        log.info(f"Found {len(instagram_accounts)} Instagram accounts total")
+        log.info(f"Successfully found {len(instagram_accounts)} Instagram account(s)")
 
         if user_id:
             stored_accounts = []
             first_username = None
 
             for idx, account in enumerate(instagram_accounts):
+                log.info(f"Storing account {idx + 1}/{len(instagram_accounts)}: {account['username']}")
+                
                 result = InstagramDatabase.store_instagram_credentials(
                     user_id=user_id,
                     instagram_id=account["instagram_id"],
@@ -1704,27 +1755,34 @@ async def instagram_oauth_callback(code: str = None, state: str = None, error: s
 
                     if account.get("page_access_token") and account.get("page_id"):
                         try:
-                            subscribe_resp = subscribe_page_to_instagram(account["page_id"], account["page_access_token"])
-                            log.info(f"Subscribed webhook for {account['username']} ({account['account_type']}): {subscribe_resp}")
+                            subscribe_resp = subscribe_page_to_instagram(
+                                account["page_id"], 
+                                account["page_access_token"]
+                            )
+                            log.info(f"Webhook subscription for {account['username']}: {subscribe_resp}")
                         except Exception as e:
-                            log.error(f"Webhook subscription failed for {account['username']}: {e}")
+                            log.warning(f"Webhook subscription skipped for {account['username']}: {e}")
                 else:
-                    log.error(f"Failed storing IG credentials for {account['username']}: {result.get('error')}")
+                    log.error(f"Failed storing credentials for {account['username']}: {result.get('error')}")
 
             if stored_accounts:
                 accounts_param = ",".join(stored_accounts)
+                log.info(f"Successfully stored {len(stored_accounts)} account(s)")
                 return RedirectResponse(
                     url=f"https://buildos-fe.perimattic.dev/dashboard?instagram_accounts={accounts_param}&selected={first_username}"
                 )
             else:
+                log.error("All account storage operations failed")
                 return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=storage_failed")
 
+        log.error("Invalid state parameter - no user_id found")
         return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=invalid_state")
 
     except Exception as e:
-        log.error(f"Error in Instagram OAuth callback: {e}", exc_info=True)
+        log.error(f"Unexpected error in Instagram OAuth callback: {e}", exc_info=True)
         return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=unexpected_error")
-
+    
+      
 @app.delete("/disconnect-instagram")
 async def disconnect_instagram(current_user: int = Depends(get_current_user)):
    
