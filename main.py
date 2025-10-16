@@ -743,7 +743,6 @@ async def analyze_brand(
                     log.info(f"Successfully fetched real-time YouTube data: subscribers={realtime_metrics.get('subscribers')}, videos={realtime_metrics.get('videos')}")
                     yt_data.update(realtime_metrics)
                     
-                    # No date filtering for brand score - use all videos since channel creation
                     yt_data["video_details"] = video_data
                     yt_data["videos"] = len(video_data)
                     
