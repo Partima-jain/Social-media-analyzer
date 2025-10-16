@@ -1431,7 +1431,8 @@ async def image_analysis(
                 "vocabulary_summary": vocabulary_summary,
                 "vocabulary_score": vocabulary_score,
                 "Suggestions": virality_suggestions,
-                "trending_tags": trending_tags
+                "trending_tags": trending_tags,
+                "image_metrics": image_score
             }
         else:
             raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or username (Instagram) must be provided.")
