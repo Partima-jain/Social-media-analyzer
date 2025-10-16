@@ -14,7 +14,7 @@ from collections import defaultdict
 import uuid
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import (BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,PeakTimeInstagram,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,CompetitorAnalysisRequest, InstagramDataRequest,CompetitorDataIn,UpdatePhoneNumber,BugReport,ChangePasswordAuthRequest)
+from models.models import (BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,PeakTimeInstagram,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,CompetitorAnalysisRequest,  InstagramDataRequest,CompetitorDataIn,UpdatePhoneNumber,BugReport,ChangePasswordAuthRequest)
 from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_growth_suggestions,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics, fetch_and_store_instagram_data
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
@@ -687,7 +687,7 @@ async def get_youtube_status(user_id: int = Depends(get_current_user)):
 async def analyze_brand(
     data: BrandScoreRequest,
     current_user: int = Depends(get_current_user),
-    log: None = Depends(log_api_usage)
+    _log: None = Depends(log_api_usage)
 ):
     try:
         if not data.instagram_username and not data.youtube_channel_id:
@@ -695,36 +695,9 @@ async def analyze_brand(
         
         instagram_username = data.instagram_username
         youtube_channel_id = data.youtube_channel_id
-        days = data.days if hasattr(data, "days") and data.days else 30
 
         has_instagram = bool(instagram_username and instagram_username.strip())
         has_youtube = bool(youtube_channel_id and youtube_channel_id.strip())
-
-        def filter_by_days(items, date_key, days):
-            from datetime import datetime, timedelta, timezone
-            now = datetime.now(timezone.utc)
-            cutoff = now - timedelta(days=days)
-            filtered = []
-            for item in items or []:
-                dt = item.get(date_key)
-                if not dt:
-                    continue
-                try:
-                    if dt.endswith("Z"):
-                        pub_date = datetime.fromisoformat(dt.replace("Z", "+00:00"))
-                    elif "+" in dt:
-                        pub_date = datetime.fromisoformat(dt)
-                    else:
-                        pub_date = datetime.strptime(dt, "%Y-%m-%dT%H:%M:%S")
-                    if pub_date.tzinfo is None:
-                        pub_date = pub_date.replace(tzinfo=timezone.utc)
-                    else:
-                        pub_date = pub_date.astimezone(timezone.utc)
-                except Exception:
-                    continue
-                if pub_date >= cutoff:
-                    filtered.append(item)
-            return filtered
 
         insta_data = create_default_metrics("instagram")
         yt_data = create_default_metrics("youtube")
@@ -740,19 +713,96 @@ async def analyze_brand(
             
             if fetched_insta:
                 insta_data.update(fetched_insta)
-                log.info(f"Using Instagram data: followers={insta_data.get('followers')}, posts={insta_data.get('posts')}")
             
             posts_data = insta_data.get("posts_data") if isinstance(insta_data.get("posts_data"), list) else []
-            insta_data["posts_data"] = filter_by_days(posts_data, "timestamp", days)
-            insta_data["posts"] = len(insta_data["posts_data"])
+            insta_data["posts_data"] = posts_data
+            insta_data["posts"] = len(posts_data)
             
         if has_youtube and youtube_channel_id != "":
-            fetched_yt = get_youtube_metrics(youtube_channel_id)
-            if fetched_yt:
-                yt_data.update(fetched_yt)
-            video_details = yt_data.get("video_details") if isinstance(yt_data.get("video_details"), list) else []
-            yt_data["video_details"] = filter_by_days(video_details, "published_at", days)
-            yt_data["videos"] = len(yt_data["video_details"])
+            log.info(f"Attempting to fetch real-time YouTube data for {youtube_channel_id}")
+            try:
+                realtime_yt_data = get_youtube_data(
+                    channel_id=youtube_channel_id,
+                    video_limit=50,
+                    include_playlists=False
+                )
+                
+                if realtime_yt_data and not realtime_yt_data.get('error'):
+                    channel_data = realtime_yt_data.get('channel_data', {})
+                    video_data = realtime_yt_data.get('video_data', [])
+                    
+                    realtime_metrics = {
+                        "subscribers": channel_data.get('subscriber_count', 0),
+                        "videos": len(video_data),
+                        "total_views": channel_data.get('total_view_count', 0),
+                        "avg_views": sum(v.get('view_count', 0) for v in video_data) / len(video_data) if video_data else 0,
+                        "video_details": video_data,
+                        "error": None
+                    }
+                    
+                    log.info(f"Successfully fetched real-time YouTube data: subscribers={realtime_metrics.get('subscribers')}, videos={realtime_metrics.get('videos')}")
+                    yt_data.update(realtime_metrics)
+                    
+                    # No date filtering for brand score - use all videos since channel creation
+                    yt_data["video_details"] = video_data
+                    yt_data["videos"] = len(video_data)
+                    
+                    try:
+                        storage_result = YouTubeDatabase.insert_youtube_data({
+                            "success": True,
+                            "channel_id": youtube_channel_id,
+                            "channel_data": channel_data,
+                            "video_data": video_data,
+                            "metadata": {
+                                "fetched_at": datetime.utcnow().isoformat(),
+                                "video_limit_used": len(video_data),
+                                "data_source": "realtime_api_for_brand_score"
+                            }
+                        })
+                        if storage_result.get("success"):
+                            log.info(f"Stored real-time YouTube data for {youtube_channel_id}")
+                    except Exception as storage_error:
+                        log.warning(f"Failed to store real-time YouTube data: {storage_error}")
+                        
+                else:
+                    log.warning(f"Real-time API failed for {youtube_channel_id}: {realtime_yt_data.get('error', 'Unknown error')}")
+                    log.info(f"Falling back to cached data for {youtube_channel_id}")
+                    
+                    fetched_yt = get_youtube_metrics(youtube_channel_id)
+                    if fetched_yt and fetched_yt.get("error") != "Default data used":
+                        log.info(f"Using cached YouTube data: subscribers={fetched_yt.get('subscribers')}, videos={fetched_yt.get('videos')}")
+                        yt_data.update(fetched_yt)
+                        
+                        # No date filtering for brand score - use all videos
+                        video_details = yt_data.get("video_details") if isinstance(yt_data.get("video_details"), list) else []
+                        yt_data["video_details"] = video_details
+                        yt_data["videos"] = len(video_details)
+                        
+                        log.info(f"Using all {len(video_details)} videos for brand score calculation")
+                    else:
+                        log.warning(f"No cached data available for {youtube_channel_id}, using default data")
+                        
+            except Exception as api_error:
+                log.error(f"Error fetching real-time YouTube data: {api_error}")
+                log.info(f"Falling back to cached data for {youtube_channel_id}")
+                
+                fetched_yt = get_youtube_metrics(youtube_channel_id)
+                if fetched_yt and fetched_yt.get("error") != "Default data used":
+                    log.info(f"Using cached YouTube data: subscribers={fetched_yt.get('subscribers')}, videos={fetched_yt.get('videos')}")
+                    yt_data.update(fetched_yt)
+                    
+                    # No date filtering for brand score - use all videos
+                    video_details = yt_data.get("video_details") if isinstance(yt_data.get("video_details"), list) else []
+                    yt_data["video_details"] = video_details
+                    yt_data["videos"] = len(video_details)
+                    
+                    log.info(f"Using all {len(video_details)} videos for brand score calculation")
+                else:
+                    log.warning(f"No cached data available for {youtube_channel_id}, using default data")
+
+        log.info(f"Final data for brand score calculation:")
+        log.info(f"Instagram: followers={insta_data.get('followers', 0)}, posts={insta_data.get('posts', 0)}")
+        log.info(f"YouTube: subscribers={yt_data.get('subscribers', 0)}, videos={yt_data.get('videos', 0)}")
 
         total_followers = 0
         if has_instagram and instagram_username != "":
