@@ -729,13 +729,19 @@ async def analyze_brand(
         insta_data = create_default_metrics("instagram")
         yt_data = create_default_metrics("youtube")
 
-        if has_instagram and instagram_username != "":
-            fetched_insta = fetch_instagram_metrics(instagram_username)
+        if has_instagram:
+            if instagram_username != "":
+                fetched_insta = fetch_instagram_metrics(username=instagram_username)
+            else:
+                fetched_insta = fetch_instagram_metrics(user_id=current_user)
+            
             if fetched_insta:
                 insta_data.update(fetched_insta)
             posts_data = insta_data.get("posts_data") if isinstance(insta_data.get("posts_data"), list) else []
             insta_data["posts_data"] = filter_by_days(posts_data, "timestamp", days)
             insta_data["posts"] = len(insta_data["posts_data"])
+            
+        # ...existing YouTube logic...
         if has_youtube and youtube_channel_id != "":
             fetched_yt = get_youtube_metrics(youtube_channel_id)
             if fetched_yt:
@@ -1090,8 +1096,12 @@ def instagram_content_carousel(request: PeakTimeInstagram, post_limit: int = 100
     try:
         if not request.username or not request.username.strip():
             raise HTTPException(status_code=400, detail="Instagram username is required")
+        
         instagram_username = request.username
+        log.info(f"Instagram carousel requested for user: {instagram_username}")
+        
         carousel, summary = get_instagram_carousel(instagram_username, post_limit=post_limit)
+        
         return {
             "success": True,
             "username": instagram_username,
@@ -1099,6 +1109,7 @@ def instagram_content_carousel(request: PeakTimeInstagram, post_limit: int = 100
             "summary": summary
         }
     except Exception as e:
+        log.error(f"Error generating Instagram carousel: {e}")
         raise HTTPException(status_code=500, detail=f"Error generating Instagram carousel: {e}")
 
 @app.post("/youtube-videos")
@@ -1420,7 +1431,7 @@ async def image_analysis(
                 "vocabulary_summary": vocabulary_summary,
                 "vocabulary_score": vocabulary_score,
                 "Suggestions": virality_suggestions,
-                "image_metrics": image_score
+                "trending_tags": trending_tags
             }
         else:
             raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or username (Instagram) must be provided.")
@@ -1512,12 +1523,14 @@ async def instagram_oauth_callback(code: str = None, state: str = None, error: s
         if pages_response.status_code != 200:
             return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=fb_pages_error")
         pages = pages_response.json().get("data", [])
-        instagram_id = None
-        username = None
-
+        
+        instagram_accounts = []
+        
         for page in pages:
             page_id = page.get("id")
+            page_name = page.get("name", "Unknown Page")
             page_access_token = page.get("access_token")
+            
             ig_response = requests.get(
                 f"https://graph.facebook.com/v19.0/{page_id}",
                 params={
@@ -1525,49 +1538,81 @@ async def instagram_oauth_callback(code: str = None, state: str = None, error: s
                     "access_token": page_access_token or access_token
                 }
             )
+            
             if ig_response.status_code == 200:
                 ig_data = ig_response.json()
                 ig_account = ig_data.get("instagram_business_account")
+                
                 if ig_account and ig_account.get("id"):
                     instagram_id = ig_account["id"]
                     ig_user_response = requests.get(
                         f"https://graph.facebook.com/v19.0/{instagram_id}",
                         params={
-                            "fields": "username",
+                            "fields": "username,name,profile_picture_url,followers_count",
                             "access_token": access_token
                         }
                     )
+                    
                     if ig_user_response.status_code == 200:
-                        username = ig_user_response.json().get("username")
-                    break
+                        ig_user_data = ig_user_response.json()
+                        instagram_accounts.append({
+                            "instagram_id": instagram_id,
+                            "username": ig_user_data.get("username"),
+                            "display_name": ig_user_data.get("name"),
+                            "profile_picture_url": ig_user_data.get("profile_picture_url"),
+                            "followers_count": ig_user_data.get("followers_count", 0),
+                            "page_id": page_id,
+                            "page_name": page_name,
+                            "page_access_token": page_access_token
+                        })
 
-        if not instagram_id:
+        if not instagram_accounts:
             return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=no_instagram_account")
 
         if user_id:
-            store_result = InstagramDatabase.store_instagram_credentials(
-                user_id=user_id,
-                instagram_id=instagram_id,
-                username=username,
-                access_token=access_token,
-                token_expires_at=token_expires_at
-            )
-            if not store_result["success"]:
-                log.error(f"Instagram DB error: {store_result.get('error')}")
-                return RedirectResponse(
-                    url=f"https://buildos-fe.perimattic.dev/dashboard?error=database_error&detail={store_result.get('error','')}"
-                )
+            stored_accounts = []
+            first_username = None
             
-            try:
-                callback_url = "https://buildos-ai.perimattic.dev/webhook/instagram"
-                subscribe_resp = subscribe_page_to_instagram(page_id, page_access_token)
-                print("Instagram media subscription response:", subscribe_resp)
-            except Exception as e:
-                log.error(f"Failed to subscribe to Instagram media webhook: {e}")
+            for account in instagram_accounts:
+                store_result = InstagramDatabase.store_instagram_credentials(
+                    user_id=user_id,
+                    instagram_id=account["instagram_id"],
+                    username=account["username"],
+                    display_name=account["display_name"],
+                    profile_picture_url=account["profile_picture_url"],
+                    followers_count=account["followers_count"],
+                    page_id=account["page_id"],
+                    page_name=account["page_name"],
+                    access_token=access_token,
+                    page_access_token=account["page_access_token"],
+                    token_expires_at=token_expires_at,
+                    is_selected=len(stored_accounts) == 0  # First account is selected by default
+                )
+                
+                if store_result["success"]:
+                    stored_accounts.append(account["username"])
+                    if first_username is None:
+                        first_username = account["username"]
+                        
+                    # Subscribe to webhook for each page
+                    try:
+                        subscribe_resp = subscribe_page_to_instagram(account["page_id"], account["page_access_token"])
+                        log.info(f"Instagram webhook subscription for {account['username']}: {subscribe_resp}")
+                    except Exception as e:
+                        log.error(f"Failed to subscribe to Instagram webhook for {account['username']}: {e}")
+                else:
+                    log.error(f"Failed to store Instagram credentials for {account['username']}: {store_result.get('error')}")
 
-        return RedirectResponse(
-            url=f"https://buildos-fe.perimattic.dev/dashboard?instagram_user_name={username}"
-        )
+            if stored_accounts:
+                accounts_param = ",".join(stored_accounts)
+                return RedirectResponse(
+                    url=f"https://buildos-fe.perimattic.dev/dashboard?instagram_accounts={accounts_param}&selected={first_username}"
+                )
+            else:
+                return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=storage_failed")
+
+        return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=invalid_state")
+        
     except Exception as e:
         log.error(f"Error in Instagram OAuth callback: {e}")
         return RedirectResponse(url="https://buildos-fe.perimattic.dev/dashboard?error=unexpected_error")
@@ -1585,6 +1630,80 @@ async def disconnect_instagram(current_user: int = Depends(get_current_user)):
         log.error(f"Error deleting Instagram credentials: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
+@app.get("/instagram/accounts")
+async def get_instagram_accounts(current_user: int = Depends(get_current_user)):
+    """Get all Instagram accounts connected to the user"""
+    try:
+        accounts = InstagramDatabase.get_user_instagram_accounts(current_user)
+        return {
+            "success": True,
+            "accounts": accounts
+        }
+    except Exception as e:
+        log.error(f"Error fetching Instagram accounts: {e}")
+        raise HTTPException(status_code=500, detail="Failed to fetch Instagram accounts")
+
+@app.post("/instagram/select-account")
+async def select_instagram_account(
+    username: str = Body(..., embed=True),
+    current_user: int = Depends(get_current_user)
+):
+    """Select which Instagram account to use for analytics"""
+    try:
+        result = InstagramDatabase.set_selected_instagram_account(current_user, username)
+        if result["success"]:
+            return {
+                "success": True,
+                "message": f"Selected Instagram account: {username}",
+                "selected_username": username
+            }
+        else:
+            raise HTTPException(status_code=400, detail=result["error"])
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.error(f"Error selecting Instagram account: {e}")
+        raise HTTPException(status_code=500, detail="Failed to select Instagram account")
+
+@app.get("/instagram/selected-account")
+async def get_selected_instagram_account(current_user: int = Depends(get_current_user)):
+    """Get the currently selected Instagram account"""
+    try:
+        account = InstagramDatabase.get_selected_instagram_account(current_user)
+        if account:
+            return {
+                "success": True,
+                "account": account
+            }
+        else:
+            return {
+                "success": False,
+                "message": "No Instagram account selected"
+            }
+    except Exception as e:
+        log.error(f"Error fetching selected Instagram account: {e}")
+        raise HTTPException(status_code=500, detail="Failed to fetch selected Instagram account")
+
+@app.delete("/instagram/remove-account/{username}")
+async def remove_instagram_account(
+    username: str,
+    current_user: int = Depends(get_current_user)
+):
+    """Remove a specific Instagram account"""
+    try:
+        result = InstagramDatabase.remove_instagram_account(current_user, username)
+        if result["success"]:
+            return {
+                "success": True,
+                "message": f"Removed Instagram account: {username}"
+            }
+        else:
+            raise HTTPException(status_code=400, detail=result["error"])
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.error(f"Error removing Instagram account: {e}")
+        raise HTTPException(status_code=500, detail="Failed to remove Instagram account")
 
 @app.post("/video-virality")
 async def video_virality_analysis(

@@ -109,3 +109,4 @@ ua-parser==0.18.0
 pytz==2024.1
 tensorflow==2.16.1
 sentence-transformers==2.7.0
+tf-keras

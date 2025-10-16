@@ -229,8 +229,14 @@ async def get_user_details_and_api_usage(
 
         user = user_result[0]
 
-        instagram_account = execute_query(
-            "SELECT username FROM instagram_credentials WHERE user_id = :user_id LIMIT 1",
+        # Get selected Instagram account and all accounts
+        selected_instagram = execute_query(
+            "SELECT username, profile_picture_url FROM instagram_credentials WHERE user_id = :user_id AND is_selected = TRUE LIMIT 1",
+            {"user_id": user_id}
+        )
+        
+        all_instagram_accounts = execute_query(
+            "SELECT username, profile_picture_url, is_selected FROM instagram_credentials WHERE user_id = :user_id ORDER BY is_selected DESC, created_at ASC",
             {"user_id": user_id}
         )
 
@@ -239,10 +245,9 @@ async def get_user_details_and_api_usage(
             {"user_id": user_id}
         )
 
-        if instagram_account:
-            instagram_account = instagram_account[0]["username"]
-        if youtube_account:
-            youtube_account = youtube_account[0]["channel_id"]
+        instagram_account = selected_instagram[0]["username"] if selected_instagram else None
+        instagram_profile_pic = selected_instagram[0]["profile_picture_url"] if selected_instagram else None
+        youtube_account = youtube_account[0]["channel_id"] if youtube_account else None
 
         api_usage_query = """
             SELECT screen, COUNT(*) as call_count
@@ -279,6 +284,8 @@ async def get_user_details_and_api_usage(
             "start_date": start_date,
             "end_date": end_date,
             "instagram_account": instagram_account,
+            "instagram_profile_pic": instagram_profile_pic,
+            "all_instagram_accounts": all_instagram_accounts,
             "youtube_account": youtube_account
         }
     except HTTPException:
@@ -496,8 +503,8 @@ async def get_user_details(
             {"user_id": user_id}
         )
         
-        instagram_account = execute_query(
-            "SELECT username FROM instagram_credentials WHERE user_id = :user_id LIMIT 1",
+        selected_instagram = execute_query(
+            "SELECT username FROM instagram_credentials WHERE user_id = :user_id AND is_selected = TRUE LIMIT 1",
             {"user_id": user_id}
         )
 
@@ -506,10 +513,8 @@ async def get_user_details(
             {"user_id": user_id}
         )
 
-        if instagram_account:
-            instagram_account = instagram_account[0]["username"]
-        if youtube_account:
-            youtube_account = youtube_account[0]["channel_id"]
+        instagram_account = selected_instagram[0]["username"] if selected_instagram else None
+        youtube_account = youtube_account[0]["channel_id"] if youtube_account else None
 
         user_info = user_result[0] if user_result else None
 

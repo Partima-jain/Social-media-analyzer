@@ -45,39 +45,83 @@ class InstagramDatabase:
             db.close()
             
     @staticmethod
-    def store_instagram_credentials(user_id: int, instagram_id: str, username: str, access_token: str, token_expires_at: datetime):
-        db = SessionLocal()
+    def store_instagram_credentials(
+        user_id: int,
+        instagram_id: str,
+        username: str,
+        display_name: str = None,
+        profile_picture_url: str = None,
+        followers_count: int = 0,
+        page_id: str = None,
+        page_name: str = None,
+        access_token: str = None,
+        page_access_token: str = None,
+        token_expires_at = None,
+        is_selected: bool = False
+    ):
         try:
-            existing_cred = db.query(InstagramCredentials).filter(
-                InstagramCredentials.user_id == user_id
-            ).first()
-            if existing_cred:
-                existing_cred.instagram_id = instagram_id
-                existing_cred.username = username
-                existing_cred.access_token = access_token
-                existing_cred.token_expires_at = token_expires_at
-                existing_cred.is_connected = True
-                existing_cred.connected_at = datetime.utcnow()
-            else:
-                instagram_cred = InstagramCredentials(
-                    user_id=user_id,
-                    instagram_id=instagram_id,
-                    username=username,
-                    access_token=access_token,
-                    token_expires_at=token_expires_at,
-                    is_connected=True,
-                    connected_at=datetime.utcnow(),
-                    profile_picture_url=None
+            from db import engine
+            from sqlalchemy import text
+            
+            with engine.connect() as conn:
+                # First, check if this is the first account for the user
+                existing_accounts = conn.execute(
+                    text("SELECT COUNT(*) as count FROM instagram_credentials WHERE user_id = :user_id"),
+                    {"user_id": user_id}
+                ).mappings().first()
+                
+                # If this is the first account, make it selected by default
+                if existing_accounts["count"] == 0:
+                    is_selected = True
+                
+                # If this account should be selected, unselect all others
+                if is_selected:
+                    conn.execute(
+                        text("UPDATE instagram_credentials SET is_selected = FALSE WHERE user_id = :user_id"),
+                        {"user_id": user_id}
+                    )
+                
+                # Insert or update the account
+                result = conn.execute(
+                    text("""
+                        INSERT INTO instagram_credentials (
+                            user_id, instagram_id, username, access_token, token_expires_at,
+                            is_connected, profile_picture_url, is_selected, created_at, updated_at
+                        ) VALUES (
+                            :user_id, :instagram_id, :username, :access_token, :token_expires_at,
+                            TRUE, :profile_picture_url, :is_selected, NOW(), NOW()
+                        )
+                        ON DUPLICATE KEY UPDATE
+                            access_token = VALUES(access_token),
+                            token_expires_at = VALUES(token_expires_at),
+                            profile_picture_url = VALUES(profile_picture_url),
+                            is_selected = VALUES(is_selected),
+                            is_connected = TRUE,
+                            updated_at = NOW()
+                    """),
+                    {
+                        "user_id": user_id,
+                        "instagram_id": instagram_id,
+                        "username": username,
+                        "access_token": access_token,
+                        "token_expires_at": token_expires_at,
+                        "profile_picture_url": profile_picture_url,
+                        "is_selected": is_selected
+                    }
                 )
-                db.add(instagram_cred)
-            db.commit()
-            return {"success": True}
+                
+                conn.commit()
+                
+                return {
+                    "success": True,
+                    "message": "Instagram credentials stored successfully"
+                }
+                
         except Exception as e:
-            log.error(f"Database error storing Instagram credentials: {e}")
-            db.rollback()
-            return {"success": False, "error": str(e)}
-        finally:
-            db.close()
+            return {
+                "success": False,
+                "error": f"Database error: {str(e)}"
+            }
     
     @staticmethod
     def delete_instagram_credentials(user_id: int) -> dict:
@@ -101,51 +145,196 @@ class InstagramDatabase:
     
     @staticmethod
     def get_instagram_credentials(user_id: int) -> dict:
-        
-        db = SessionLocal()
+        """Get credentials for the selected Instagram account"""
         try:
-            cred = db.query(InstagramCredentials).filter(
-                InstagramCredentials.user_id == user_id
-            ).first()
-            if not cred:
+            from db import engine
+            from sqlalchemy import text
+            
+            with engine.connect() as conn:
+                result = conn.execute(
+                    text("""
+                        SELECT * FROM instagram_credentials 
+                        WHERE user_id = :user_id AND is_selected = TRUE
+                        LIMIT 1
+                    """),
+                    {"user_id": user_id}
+                ).mappings().first()
+                
+                if result:
+                    return dict(result)
                 return None
-            return {
-                "instagram_id": cred.instagram_id,
-                "access_token": cred.access_token,
-                "username": cred.username,
-                "token_expires_at": cred.token_expires_at,
-                "profile_picture_url": cred.profile_picture_url,
-            }
+                
         except Exception as e:
-            log.error(f"Error fetching Instagram credentials: {e}")
             return None
-        finally:
-            db.close()
 
     @staticmethod
-    def get_instagram_credentials_by_username(username: str) -> dict:
-        
-        db = SessionLocal()
+    def get_user_instagram_accounts(user_id: int):
+        """Get all Instagram accounts for a user"""
         try:
-            cred = db.query(InstagramCredentials).filter(
-                InstagramCredentials.username == username
-            ).first()
-            if not cred:
-                return None
-            return {
-                "user_id": cred.user_id,
-                "instagram_id": cred.instagram_id,
-                "access_token": cred.access_token,
-                "username": cred.username,
-                "token_expires_at": cred.token_expires_at,
-                "profile_picture_url": cred.profile_picture_url,
-            }
+            from db import engine
+            from sqlalchemy import text
+            
+            with engine.connect() as conn:
+                result = conn.execute(
+                    text("""
+                        SELECT 
+                            instagram_id, username, profile_picture_url,
+                            is_selected, is_connected, created_at
+                        FROM instagram_credentials 
+                        WHERE user_id = :user_id 
+                        ORDER BY is_selected DESC, created_at ASC
+                    """),
+                    {"user_id": user_id}
+                )
+                
+                accounts = []
+                for row in result.mappings():
+                    accounts.append({
+                        "instagram_id": row["instagram_id"],
+                        "username": row["username"],
+                        "profile_picture_url": row["profile_picture_url"],
+                        "is_selected": bool(row["is_selected"]),
+                        "is_connected": bool(row["is_connected"]),
+                        "created_at": row["created_at"]
+                    })
+                
+                return accounts
+                
         except Exception as e:
-            log.error(f"Error fetching Instagram credentials by username: {e}")
+            return []
+    
+    @staticmethod
+    def get_selected_instagram_account(user_id: int):
+        """Get the currently selected Instagram account for a user"""
+        try:
+            from db import engine
+            from sqlalchemy import text
+            
+            with engine.connect() as conn:
+                result = conn.execute(
+                    text("""
+                        SELECT 
+                            instagram_id, username, profile_picture_url, access_token
+                        FROM instagram_credentials 
+                        WHERE user_id = :user_id AND is_selected = TRUE
+                        LIMIT 1
+                    """),
+                    {"user_id": user_id}
+                ).mappings().first()
+                
+                if result:
+                    return {
+                        "instagram_id": result["instagram_id"],
+                        "username": result["username"],
+                        "profile_picture_url": result["profile_picture_url"],
+                        "access_token": result["access_token"]
+                    }
+                
+                return None
+                
+        except Exception as e:
+            log.error(f"Error fetching selected Instagram account: {e}")
             return None
-        finally:
-            db.close()
-
+    
+    @staticmethod
+    def set_selected_instagram_account(user_id: int, username: str):
+        """Set which Instagram account should be selected"""
+        try:
+            from db import engine
+            from sqlalchemy import text
+            
+            with engine.connect() as conn:
+                # Check if the account exists for this user
+                account_check = conn.execute(
+                    text("SELECT id FROM instagram_credentials WHERE user_id = :user_id AND username = :username"),
+                    {"user_id": user_id, "username": username}
+                ).mappings().first()
+                
+                if not account_check:
+                    return {
+                        "success": False,
+                        "error": "Instagram account not found"
+                    }
+                
+                # Unselect all accounts for this user
+                conn.execute(
+                    text("UPDATE instagram_credentials SET is_selected = FALSE WHERE user_id = :user_id"),
+                    {"user_id": user_id}
+                )
+                
+                # Select the specified account
+                conn.execute(
+                    text("UPDATE instagram_credentials SET is_selected = TRUE WHERE user_id = :user_id AND username = :username"),
+                    {"user_id": user_id, "username": username}
+                )
+                
+                conn.commit()
+                
+                return {
+                    "success": True,
+                    "message": f"Selected Instagram account: {username}"
+                }
+                
+        except Exception as e:
+            return {
+                "success": False,
+                "error": f"Database error: {str(e)}"
+            }
+    
+    @staticmethod
+    def remove_instagram_account(user_id: int, username: str):
+        """Remove a specific Instagram account"""
+        try:
+            from db import engine
+            from sqlalchemy import text
+            
+            with engine.connect() as conn:
+                # Check if account exists and if it's selected
+                account = conn.execute(
+                    text("SELECT is_selected FROM instagram_credentials WHERE user_id = :user_id AND username = :username"),
+                    {"user_id": user_id, "username": username}
+                ).mappings().first()
+                
+                if not account:
+                    return {
+                        "success": False,
+                        "error": "Instagram account not found"
+                    }
+                
+                was_selected = account["is_selected"]
+                
+                # Remove the account
+                conn.execute(
+                    text("DELETE FROM instagram_credentials WHERE user_id = :user_id AND username = :username"),
+                    {"user_id": user_id, "username": username}
+                )
+                
+                # If the removed account was selected, select the first remaining account
+                if was_selected:
+                    remaining_account = conn.execute(
+                        text("SELECT username FROM instagram_credentials WHERE user_id = :user_id ORDER BY created_at ASC LIMIT 1"),
+                        {"user_id": user_id}
+                    ).mappings().first()
+                    
+                    if remaining_account:
+                        conn.execute(
+                            text("UPDATE instagram_credentials SET is_selected = TRUE WHERE user_id = :user_id AND username = :username"),
+                            {"user_id": user_id, "username": remaining_account["username"]}
+                        )
+                
+                conn.commit()
+                
+                return {
+                    "success": True,
+                    "message": f"Removed Instagram account: {username}"
+                }
+                
+        except Exception as e:
+            return {
+                "success": False,
+                "error": f"Database error: {str(e)}"
+            }
+    
     @staticmethod
     def insert_instagram_data(user_id: int, instagram_id: str, profile_data: dict, media_data: list, fetched_at: datetime):
        
@@ -336,13 +525,21 @@ class InstagramDatabase:
             db.close()
 
     @staticmethod
-    def get_instagram_credentials_by_ig_id(ig_user_id: str):
-       
-        from db.users_db import execute_query
-        result = execute_query(
-            "SELECT user_id, access_token FROM instagram_credentials WHERE instagram_id = :ig_user_id",
-            {"ig_user_id": ig_user_id}
-        )
-        if result and len(result) > 0:
-            return result[0]
-        return None
+    def get_instagram_credentials_by_ig_id(instagram_id: str):
+        """Get credentials by Instagram ID for webhook handling"""
+        try:
+            from db import engine
+            from sqlalchemy import text
+            
+            with engine.connect() as conn:
+                result = conn.execute(
+                    text("SELECT * FROM instagram_credentials WHERE instagram_id = :instagram_id"),
+                    {"instagram_id": instagram_id}
+                ).mappings().first()
+                
+                if result:
+                    return dict(result)
+                return None
+                
+        except Exception as e:
+            return None

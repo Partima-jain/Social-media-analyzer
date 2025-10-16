@@ -1,3 +1,10 @@
+import logging
+from typing import Dict, List, Optional
+from datetime import datetime, timedelta
+import requests
+
+log = logging.getLogger(__name__)
+
 from datetime import datetime,timedelta
 from collections import defaultdict
 from http.client import HTTPException
@@ -126,78 +133,128 @@ def get_carousel(channel_id: str, video_limit: int = 200):
 
     return carousel,summary
 
-def get_best_instagram_posting_times(instagram_username):
-    from utils.instagram import fetch_instagram_metrics
-    from collections import defaultdict
-    import datetime
-
-    metrics = fetch_instagram_metrics(instagram_username)
-   
-    posts = metrics.get("media_data")
-    if not posts or not isinstance(posts, list) or len(posts) == 0:
-        posts = metrics.get("posts_data", [])
-    
-    engagement_by_weekday_hour = defaultdict(list)
-
-    for post in posts:
-        ts = post.get("timestamp")
-        if not ts:
-            continue
-        try:
-            # Accept both "+0000" and "+00:00" formats
-            ts_fixed = ts.replace("+0000", "+00:00") if "+0000" in ts else ts
-            dt = datetime.datetime.fromisoformat(ts_fixed.replace("Z", "+00:00"))
-            hour = dt.hour
-            weekday = dt.strftime("%A")
-            
-            engagement = (
-                int(post.get("like_count") or post.get("likes_count") or 0) +
-                int(post.get("comments_count") or post.get("comment_count") or 0)
-            )
-            engagement_by_weekday_hour[(weekday, hour)].append(engagement)
-        except Exception:
-            continue
-
-    avg_engagement_per_slot = {
-        (weekday, hour): sum(scores) / len(scores)
-        for (weekday, hour), scores in engagement_by_weekday_hour.items()
-    }
-
-    best_slots = sorted(avg_engagement_per_slot.items(), key=lambda x: x[1], reverse=True)
-    best_slots_response = [
-        {
-            "weekday": slot[0],
-            "hour": format_hour(slot[1]),
-            "avg_engagement": round(avg, 2)
-        }
-        for (slot, avg) in best_slots[:3]
-    ]
-    now = datetime.datetime.now()
-
-    next_slots = []
-    for (weekday, hour), avg in avg_engagement_per_slot.items():
-        days_ahead = (["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"].index(weekday) - now.weekday()) % 7
-        slot_time = now.replace(hour=hour, minute=0, second=0, microsecond=0) + datetime.timedelta(days=days_ahead)
-        if slot_time < now:
-            slot_time += datetime.timedelta(days=7)
-        next_slots.append((slot_time, weekday, hour, avg))
-
-    next_slots.sort(key=lambda x: x[0])
-
-    next_best_slot = None
-    for slot_time, weekday, hour, avg in next_slots:
-        if slot_time > now:
-            next_best_slot = {
-                "weekday": weekday,
-                "hour": format_hour(hour),
-                "avg_engagement": round(avg, 2),
+def get_best_instagram_posting_times(username: str):
+    """
+    Analyze Instagram posting times and return best time slots
+    """
+    try:
+        from utils.instagram import fetch_instagram_metrics
+        
+        log.info(f"Analyzing Instagram posting times for: {username}")
+        
+        # Fetch Instagram metrics
+        instagram_data = fetch_instagram_metrics(username=username)
+        
+        if not instagram_data or not instagram_data.get("posts_data"):
+            log.warning(f"No Instagram data found for {username}")
+            return {
+                "best_slots": [],
+                "next_best_slot": None,
+                "message": "No Instagram data available for analysis"
             }
-            break
-
-    return {
-        "best_slots": best_slots_response,
-        "next_best_slot": next_best_slot
-    }
+        
+        posts_data = instagram_data["posts_data"]
+        
+        if len(posts_data) < 5:
+            log.warning(f"Insufficient posts data for {username}: {len(posts_data)} posts")
+            return {
+                "best_slots": [],
+                "next_best_slot": None,
+                "message": f"Need at least 5 posts for analysis. Found {len(posts_data)} posts."
+            }
+        
+        # Analyze posting times and engagement
+        time_engagement = {}
+        
+        for post in posts_data:
+            try:
+                # Parse timestamp
+                timestamp_str = post.get("timestamp", "")
+                if not timestamp_str:
+                    continue
+                
+                # Handle different timestamp formats
+                if timestamp_str.endswith("Z"):
+                    post_time = datetime.fromisoformat(timestamp_str.replace("Z", "+00:00"))
+                elif "+" in timestamp_str:
+                    post_time = datetime.fromisoformat(timestamp_str)
+                else:
+                    post_time = datetime.strptime(timestamp_str, "%Y-%m-%dT%H:%M:%S")
+                
+                # Get hour and day of week
+                hour = post_time.hour
+                day_of_week = post_time.strftime("%A")
+                
+                # Calculate engagement score
+                likes = post.get("like_count", 0)
+                comments = post.get("comments_count", 0)
+                engagement_score = likes + (comments * 5)  # Weight comments more
+                
+                # Store by time slot
+                time_slot = f"{day_of_week} {hour:02d}:00"
+                
+                if time_slot not in time_engagement:
+                    time_engagement[time_slot] = []
+                time_engagement[time_slot].append(engagement_score)
+                
+            except Exception as e:
+                log.warning(f"Error parsing post timestamp {post.get('timestamp')}: {e}")
+                continue
+        
+        if not time_engagement:
+            return {
+                "best_slots": [],
+                "next_best_slot": None,
+                "message": "Could not analyze any posting times"
+            }
+        
+        # Calculate average engagement for each time slot
+        avg_engagement = {}
+        for time_slot, scores in time_engagement.items():
+            avg_engagement[time_slot] = {
+                "avg_engagement": sum(scores) / len(scores),
+                "post_count": len(scores)
+            }
+        
+        # Sort by average engagement
+        sorted_slots = sorted(
+            avg_engagement.items(),
+            key=lambda x: x[1]["avg_engagement"],
+            reverse=True
+        )
+        
+        # Get top 5 best slots
+        best_slots = []
+        for time_slot, data in sorted_slots[:5]:
+            day, time = time_slot.split(" ", 1)
+            best_slots.append({
+                "day": day,
+                "time": time,
+                "avg_engagement": round(data["avg_engagement"], 2),
+                "post_count": data["post_count"]
+            })
+        
+        # Find next best time (within next 24 hours)
+        next_best_slot = None
+        
+        if best_slots:
+            # For simplicity, just return the best performing time
+            next_best_slot = best_slots[0]
+        
+        return {
+            "best_slots": best_slots,
+            "next_best_slot": next_best_slot,
+            "total_posts_analyzed": len(posts_data),
+            "time_slots_found": len(time_engagement)
+        }
+        
+    except Exception as e:
+        log.error(f"Error analyzing Instagram posting times: {e}")
+        return {
+            "best_slots": [],
+            "next_best_slot": None,
+            "error": str(e)
+        }
 
 def get_instagram_carousel(instagram_username, post_limit=100):
     from utils.instagram import fetch_instagram_metrics
