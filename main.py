@@ -790,7 +790,6 @@ async def analyze_brand(
                     log.info(f"Using cached YouTube data: subscribers={fetched_yt.get('subscribers')}, videos={fetched_yt.get('videos')}")
                     yt_data.update(fetched_yt)
                     
-                    # No date filtering for brand score - use all videos
                     video_details = yt_data.get("video_details") if isinstance(yt_data.get("video_details"), list) else []
                     yt_data["video_details"] = video_details
                     yt_data["videos"] = len(video_details)
@@ -1797,15 +1796,48 @@ async def disconnect_instagram(current_user: int = Depends(get_current_user)):
 
 @app.get("/instagram/accounts")
 async def get_instagram_accounts(current_user: int = Depends(get_current_user)):
-    """Get all Instagram accounts connected to the user"""
     try:
+        log.info(f"Fetching Instagram accounts for user: {current_user}")
+        
         accounts = InstagramDatabase.get_user_instagram_accounts(current_user)
+        log.info(f"Raw accounts from database: {len(accounts)} accounts")
+        
+        for i, account in enumerate(accounts):
+            log.info(f"Account {i+1}: ID={account.get('instagram_id')}, Username={account.get('username')}, Selected={account.get('is_selected')}, Created={account.get('created_at')}")
+        
+        unique_accounts = {}
+        for account in accounts:
+            instagram_id = account.get('instagram_id')
+            if instagram_id:
+                if (instagram_id not in unique_accounts or 
+                    account.get('created_at', '') > unique_accounts[instagram_id].get('created_at', '')):
+                    unique_accounts[instagram_id] = account
+        
+        filtered_accounts = list(unique_accounts.values())
+        
+        log.info(f"After deduplication: {len(filtered_accounts)} unique accounts")
+        
+        selected_count = sum(1 for acc in filtered_accounts if acc.get('is_selected'))
+        if selected_count > 1:
+            log.warning(f"Multiple accounts marked as selected ({selected_count}), fixing...")
+            found_selected = False
+            for account in filtered_accounts:
+                if account.get('is_selected') and not found_selected:
+                    found_selected = True
+                elif account.get('is_selected') and found_selected:
+                    account['is_selected'] = False
+        elif selected_count == 0 and filtered_accounts:
+            log.info("No account selected, marking the first one as selected")
+            filtered_accounts[0]['is_selected'] = True
+        
         return {
             "success": True,
-            "accounts": accounts
+            "accounts": filtered_accounts,
+            "total_raw": len(accounts),
+            "total_unique": len(filtered_accounts)
         }
     except Exception as e:
-        log.error(f"Error fetching Instagram accounts: {e}")
+        log.error(f"Error fetching Instagram accounts for user {current_user}: {e}")
         raise HTTPException(status_code=500, detail="Failed to fetch Instagram accounts")
 
 @app.post("/instagram/select-account")
@@ -1813,7 +1845,6 @@ async def select_instagram_account(
     username: str = Body(..., embed=True),
     current_user: int = Depends(get_current_user)
 ):
-    """Select which Instagram account to use for analytics"""
     try:
         result = InstagramDatabase.set_selected_instagram_account(current_user, username)
         if result["success"]:
@@ -1832,7 +1863,6 @@ async def select_instagram_account(
 
 @app.get("/instagram/selected-account")
 async def get_selected_instagram_account(current_user: int = Depends(get_current_user)):
-    """Get the currently selected Instagram account"""
     try:
         account = InstagramDatabase.get_selected_instagram_account(current_user)
         if account:
@@ -1854,7 +1884,6 @@ async def remove_instagram_account(
     username: str,
     current_user: int = Depends(get_current_user)
 ):
-    """Remove a specific Instagram account"""
     try:
         result = InstagramDatabase.remove_instagram_account(current_user, username)
         if result["success"]:

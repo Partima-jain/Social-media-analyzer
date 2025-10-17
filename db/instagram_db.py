@@ -244,7 +244,6 @@ class InstagramDatabase:
             from sqlalchemy import text
             
             with engine.connect() as conn:
-                # Check if the account exists for this user
                 account_check = conn.execute(
                     text("SELECT id FROM instagram_credentials WHERE user_id = :user_id AND username = :username"),
                     {"user_id": user_id, "username": username}
@@ -256,13 +255,11 @@ class InstagramDatabase:
                         "error": "Instagram account not found"
                     }
                 
-                # Unselect all accounts for this user
                 conn.execute(
                     text("UPDATE instagram_credentials SET is_selected = FALSE WHERE user_id = :user_id"),
                     {"user_id": user_id}
                 )
                 
-                # Select the specified account
                 conn.execute(
                     text("UPDATE instagram_credentials SET is_selected = TRUE WHERE user_id = :user_id AND username = :username"),
                     {"user_id": user_id, "username": username}
@@ -283,13 +280,11 @@ class InstagramDatabase:
     
     @staticmethod
     def remove_instagram_account(user_id: int, username: str):
-        """Remove a specific Instagram account"""
         try:
             from db import engine
             from sqlalchemy import text
             
             with engine.connect() as conn:
-                # Check if account exists and if it's selected
                 account = conn.execute(
                     text("SELECT is_selected FROM instagram_credentials WHERE user_id = :user_id AND username = :username"),
                     {"user_id": user_id, "username": username}
@@ -303,13 +298,11 @@ class InstagramDatabase:
                 
                 was_selected = account["is_selected"]
                 
-                # Remove the account
                 conn.execute(
                     text("DELETE FROM instagram_credentials WHERE user_id = :user_id AND username = :username"),
                     {"user_id": user_id, "username": username}
                 )
                 
-                # If the removed account was selected, select the first remaining account
                 if was_selected:
                     remaining_account = conn.execute(
                         text("SELECT username FROM instagram_credentials WHERE user_id = :user_id ORDER BY created_at ASC LIMIT 1"),
@@ -344,7 +337,6 @@ class InstagramDatabase:
             metadata = MetaData()
             table_name = "instagram_data"
             if not engine.dialect.has_table(engine, table_name):
-                # You should define a SQLAlchemy model for this table in models.py for production use.
                 from sqlalchemy import Column, Integer, String, DateTime, JSON, Text
                 from sqlalchemy import create_engine
                 from sqlalchemy.ext.declarative import declarative_base
