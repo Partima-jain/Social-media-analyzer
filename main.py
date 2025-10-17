@@ -1250,16 +1250,38 @@ async def video_uploaded(request: Request):
     return Response(status_code=204)
 
 @app.post("/hook-analyze")
-async def analyze_content(payload: ContentInput,
+async def analyze_content(
+    request: Request,
     current_user: int = Depends(get_current_user),
-    log: None = Depends(log_api_usage)):
+    log: None = Depends(log_api_usage)
+):
     try:
-        if not payload.content or not payload.platform:
-            raise HTTPException(status_code=400, detail="Content and platform are required fields")
-        text = payload.content
-        platform = payload.platform
+        content_type = request.headers.get("content-type", "")
+        
+        if "application/json" in content_type:
+            data = await request.json()
+            content = data.get("content")
+            platform = data.get("platform")
+            thumbnail = data.get("thumbnail")
+        elif "multipart/form-data" in content_type:
+            form = await request.form()
+            content = form.get("content")
+            platform = form.get("platform")
+            thumbnail = form.get("thumbnail")
+        else:
+            raise HTTPException(status_code=400, detail="Unsupported content type")
 
-        evaluation = evaluate_content(text, platform)
+        if not content or not platform:
+            raise HTTPException(status_code=400, detail="Content and platform are required fields")
+
+        if platform.lower() == "thumbnail":
+            from utils.content_analyzer import evaluate_thumbnail_content
+            text_to_analyze = thumbnail if thumbnail else content
+            evaluation = evaluate_thumbnail_content(text_to_analyze)
+        else:
+            from utils.content_analyzer import evaluate_content
+            evaluation = evaluate_content(content, platform)
+
         if not evaluation:
             raise HTTPException(status_code=404, detail="No evaluation found for the provided content")
         return evaluation

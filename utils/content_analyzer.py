@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 from db.youtube_db import YouTubeDatabase
 from sklearn.metrics.pairwise import cosine_similarity
 from utils.lazy_models import get_sentence_model, cached_sentence_embedding
+from datetime import datetime
 
 
 load_dotenv()
@@ -276,4 +277,67 @@ def get_hf_pipeline(task, model_name):
     except Exception as e:
         print(f"[WARN] Could not initialize pipeline with device: {e}")
         return None
+
+def evaluate_thumbnail_content(text):
+    """
+    Evaluate content specifically for thumbnail text analysis
+    """
+    try:
+        prompt = f"""
+        You are a world-class strategist specializing in analyzing **thumbnail text** used across platforms like YouTube, Instagram, TikTok, etc. You understand what makes thumbnail text effective and clickable.
+
+        Analyze the following **thumbnail text**. Evaluate it across four key criteria AND provide real-time feedback:
+
+        ---
+
+        1. **Clarity (0–100)**  
+        → How easy is it to understand? Is the message clear and readable at thumbnail size?
+
+        2. **Intrigue (0–100)**  
+        → Does it spark curiosity, create urgency, or make viewers want to click?
+
+        3. **Virality (0–100)**  
+        → Based on trending thumbnail text patterns, emotional triggers, and click-psychology, how likely is this to drive clicks?
+
+        4. **Platform Fit (0–100)**  
+        → How well does this thumbnail text work across different platforms (YouTube, Instagram, TikTok)?
+
+        5. **Real-time Feedback Array**
+        → Provide 3-5 specific, actionable feedback points for thumbnail text optimization
+
+        ---
+
+        Respond **strictly** in this format:
+
+        Clarity: <score>  
+        Intrigue: <score>
+        Virality: <score>
+        Platform Fit: <score>
+        Feedback: ["<feedback1>", "<feedback2>", "<feedback3>", "<feedback4>", "<feedback5>"]
+
+        ---
+        Thumbnail Text:
+        "{text}"
+        """
+        
+        response = client.chat.completions.create(
+            model="gpt-4",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3
+        )
+
+        scores = parse_scores(response.choices[0].message.content.strip())
+        scores["selected_platform"] = "thumbnail"
+        
+        return scores
+        
+    except Exception as e:
+        return {
+            "clarity": 0,
+            "intrigue": 0,
+            "virality": 0,
+            "platform_fit": 0,
+            "real_time_feedback": ["Error generating thumbnail feedback"],
+            "selected_platform": "thumbnail"
+        }
 
