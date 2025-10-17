@@ -7,6 +7,9 @@ from urllib.parse import urlparse
 import phonenumbers
 from typing import Dict, Any
 from email.utils import parseaddr
+from functools import lru_cache
+import time
+import logging
 
 load_dotenv()
 
@@ -40,6 +43,134 @@ EXCLUDED_SOCIAL_TOKENS = {
     "oauth", "sharearticle", "sharer.php"
 }
 MIN_RESULTS = 10
+
+log = logging.getLogger(__name__)
+
+@lru_cache(maxsize=50)
+def _get_cached_collaboration_data(category: str, total_limit: int = 10) -> List[Dict[str, Any]]:
+   
+    try:
+        log.info(f"Fetching collaboration data for category: {category}")
+        start_time = time.time()
+        
+        collected: Dict[tuple, Dict[str, Any]] = {}
+        attempt = 0
+        current_limit = 10
+        
+        while attempt < 2 and len(collected) < total_limit:
+            rows = search_collaboration(
+                category,
+                per_category_limit=current_limit,
+                scrape_limit=min(3, current_limit)
+            )
+            
+            for r in rows:
+                key = (r["company_name"].lower(), r["website"])
+                if key not in collected:
+                    collected[key] = r
+                    
+            if len(collected) >= total_limit:
+                break
+                
+            current_limit = min(15, current_limit + 5)
+            attempt += 1
+        
+        result = list(collected.values())[:total_limit]
+        
+        end_time = time.time()
+        log.info(f"Collaboration data fetch completed in {end_time - start_time:.2f} seconds, found {len(result)} results")
+        
+        return result
+        
+    except Exception as e:
+        log.error(f"Error fetching collaboration data: {e}")
+        return []
+
+def get_collaboration_suggestions_paginated(
+    category: str, 
+    page: int = 1, 
+    page_size: int = 10
+) -> Dict[str, Any]:
+    
+    try:
+        page = max(1, page)
+        page_size = max(1, min(50, page_size)) 
+        
+        total_limit = max(50, page * page_size + 20)
+        all_data = _get_cached_collaboration_data(category, total_limit)
+        
+        if not all_data:
+            return {
+                "suggestions": [],
+                "total_count": 0,
+                "page": page,
+                "page_size": page_size,
+                "total_pages": 0,
+                "category": category,
+                "has_next": False,
+                "has_previous": False
+            }
+        
+        total_count = len(all_data)
+        total_pages = (total_count + page_size - 1) // page_size
+        start_idx = (page - 1) * page_size
+        end_idx = start_idx + page_size
+        
+        paginated_suggestions = all_data[start_idx:end_idx]
+        
+        return {
+            "suggestions": paginated_suggestions,
+            "total_count": total_count,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+            "category": category,
+            "has_next": page < total_pages,
+            "has_previous": page > 1
+        }
+        
+    except Exception as e:
+        log.error(f"Error in paginated collaboration suggestions: {e}")
+        return {
+            "suggestions": [],
+            "total_count": 0,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": 0,
+            "category": category,
+            "has_next": False,
+            "has_previous": False,
+            "error": str(e)
+        }
+
+def get_collaboration_suggestions(category: str, per_category_limit: int = 10, min_results: int = MIN_RESULTS) -> Dict[str, Any]:
+    
+    try:
+        all_results = _get_cached_collaboration_data(category, max(min_results, per_category_limit))
+        
+        return {
+            "suggestions": all_results,
+            "total_count": len(all_results),
+            "category": category
+        }
+        
+    except Exception as e:
+        log.error(f"Error in collaboration suggestions: {e}")
+        return {
+            "suggestions": [],
+            "total_count": 0,
+            "category": category,
+            "error": str(e)
+        }
+
+def clear_collaboration_cache():
+    
+    _get_cached_collaboration_data.cache_clear()
+    log.info("Collaboration cache cleared")
+
+def get_collaboration_cache_info():
+   
+    return _get_cached_collaboration_data.cache_info()
 
 def is_valid_phone(p: str) -> bool:
     digits_only = re.sub(r"\D", "", p)
@@ -285,26 +416,4 @@ def search_collaboration(category: str, per_category_limit: int = 5, scrape_limi
         print(f"Error searching for {category}: {e}")
 
     return results
-
-
-def get_collaboration_suggestions(category: str, per_category_limit: int = 10, min_results: int = MIN_RESULTS) -> List[Dict[str, Any]]:
-
-    collected: Dict[tuple, Dict[str, Any]] = {}
-    attempt = 0
-    current_limit = max(5, per_category_limit)
-    while attempt < 3 and len(collected) < min_results:
-        rows = search_collaboration(
-            category,
-            per_category_limit=current_limit,
-            scrape_limit=current_limit
-        )
-        for r in rows:
-            key = (r["company_name"].lower(), r["website"])
-            if key not in collected:
-                collected[key] = r
-        if len(collected) >= min_results or current_limit >= 10:
-            break
-        current_limit = min(10, current_limit + 2)
-        attempt += 1
-    return list(collected.values())[:max(min_results, len(collected))]
 
