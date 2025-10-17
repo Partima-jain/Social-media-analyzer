@@ -1929,7 +1929,7 @@ async def video_virality_analysis(
     log: None = Depends(log_api_usage)
 ):
     try:
-        from utils.video_analysis import analyze_video, compress_video_if_needed
+        from utils.video_analysis import analyze_video, compress_video_if_needed,clean_hashtags
         content = req.content
         channel_id = req.channel_id
         username = req.username
@@ -1973,7 +1973,7 @@ async def video_virality_analysis(
                 suggestions = suggest_content(followers, category_name, trending_context)
                 get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
                 hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
-                
+                hashtags = clean_hashtags(hashtags)
                 video_result = analyze_video(tmp_path)
                 video_score = float(video_result.get("virality_score", 0.0))
                 
@@ -2020,7 +2020,7 @@ async def video_virality_analysis(
                 suggestions = suggest_instagram_content(followers, trending_context)
                 get_hashtags = get_instagram_hashtag_recommendations(username, trending_titles, trending_tags)
                 hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
-                
+                hashtags = clean_hashtags(hashtags)
                 video_result = analyze_video(tmp_path)
                 video_score = float(video_result.get("virality_score", 0.0))
                 

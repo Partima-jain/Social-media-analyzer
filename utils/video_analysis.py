@@ -28,27 +28,73 @@ except ImportError:
 load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
+def validate_video_file(video_path: str) -> bool:
+    try:
+        probe_cmd = [
+            "ffprobe", "-v", "quiet", "-print_format", "json",
+            "-show_format", "-show_streams", video_path
+        ]
+        result = subprocess.run(probe_cmd, capture_output=True, check=True, text=True)
+        
+        if result.returncode != 0:
+            return False
+            
+        probe_data = json.loads(result.stdout)
+        
+        streams = probe_data.get("streams", [])
+        if not streams:
+            return False
+            
+        video_streams = [s for s in streams if s.get("codec_type") == "video"]
+        if not video_streams:
+            return False
+            
+        return True
+        
+    except (subprocess.CalledProcessError, json.JSONDecodeError, Exception):
+        return False
+
 def get_frames(video_path: str, max_frames: int = 32):
     max_frames = int(os.getenv("MAX_FRAMES", max_frames))
+    
+    if not validate_video_file(video_path):
+        print(f"Video file validation failed: {video_path}")
+        return []
+        
     if cv2 is None:
         return []
+        
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
+        print(f"OpenCV couldn't open video: {video_path}")
         return []
+        
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+    if total == 0:
+        print(f"Video has no frames: {video_path}")
+        cap.release()
+        return []
+        
     step = max(1, total // max_frames) if total else 1
     frames, i = [], 0
+    
     while True:
         ok, frame = cap.read()
         if not ok:
             break
         if i % step == 0 and Image is not None:
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            frames.append(Image.fromarray(rgb))
+            try:
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                frames.append(Image.fromarray(rgb))
+            except Exception as e:
+                print(f"Frame conversion error: {e}")
+                continue
         i += 1
         if len(frames) >= max_frames:
             break
+            
     cap.release()
+    print(f"Extracted {len(frames)} frames from video")
     return frames
 
 def get_clip_score(frames, text: str):
@@ -313,11 +359,23 @@ def get_alignment(frames, text: str) -> float:
 
 def analyze_video(video_path: str, script: str = None):
     
+    if not os.path.exists(video_path):
+        print(f"Video file does not exist: {video_path}")
+        return {
+            "success": False,
+            "error": "Video file not found",
+            "transcript": "",
+            "virality_score": 0.0
+        }
+    
     if not script:
         try:
+            print("Attempting audio extraction...")
             audio_path = extract_audio_from_video(video_path)
+            print(f"Audio extracted to: {audio_path}")
             
             script = transcribe_audio(audio_path)
+            print(f"Transcription completed: {len(script)} characters")
             
             try:
                 os.remove(audio_path)
@@ -328,18 +386,25 @@ def analyze_video(video_path: str, script: str = None):
             print(f"Transcription failed, using empty script: {e}")
             script = ""
     
+    if not script or script.strip() == "":
+        script = "Video content analysis without audio transcription."
+        print("Using fallback script for analysis")
+    
     frames = get_frames(video_path, max_frames=32)
-
+    if not frames:
+        print("No frames extracted, using default visual scores")
+    
     clip_score = 0.0
     if frames and (clip is not None and torch is not None):
-        clip_score = get_clip_score(frames, script)
+        analysis_text = script if len(script.strip()) > 10 else "Video content with visual elements"
+        clip_score = get_clip_score(frames, analysis_text)
         if clip_score == 0.0:
             frame_score = get_alignment(frames, script)
             clip_score = frame_score
     else:
-        clip_score = get_alignment(frames, script)
+        clip_score = 25.0 if len(script) > 20 else 15.0
 
-    emotion_score = get_emotion(frames)
+    emotion_score = get_emotion(frames) if frames else 20.0
     visual = round(min(100.0, clip_score * 0.7 + emotion_score * 0.3), 2)
 
     readability = get_readability(script)
@@ -370,14 +435,11 @@ def analyze_video(video_path: str, script: str = None):
     }
 
 def get_vocab_suggestion(content, video_result, transcript):
-    """
-    Get vocabulary suggestions based on content and video transcript
-    """
+   
     try:
         content = str(content) if content else "No content provided"
         transcript = str(transcript) if transcript else "No transcript available"
         
-        # Detect if transcript is in Hindi/non-English
         hindi_chars = len([c for c in transcript if '\u0900' <= c <= '\u097F'])
         is_hindi = hindi_chars > len(transcript) * 0.1  # More than 10% Hindi characters
         
@@ -388,7 +450,6 @@ def get_vocab_suggestion(content, video_result, transcript):
             print(f"Unexpected video_result type: {type(video_result)}")
             components = {}
         
-        # Adjust prompt based on language
         if is_hindi:
             prompt = f"""
             Analyze the Hindi/Indian content and video transcript to provide vocabulary enhancement suggestions:
@@ -433,12 +494,9 @@ def get_vocab_suggestion(content, video_result, transcript):
         
         result = response.choices[0].message.content.strip()
         
-        # More aggressive cleaning for JSON extraction
-        # Remove any markdown formatting
         result = re.sub(r'```(?:json)?\s*', '', result)
         result = re.sub(r'```\s*$', '', result)
         
-        # Find JSON boundaries more reliably
         start_idx = result.find('{')
         end_idx = result.rfind('}') + 1
         
@@ -448,7 +506,6 @@ def get_vocab_suggestion(content, video_result, transcript):
             try:
                 parsed_result = json.loads(json_str)
                 
-                # Validate and clean the parsed result
                 vocabulary_summary = str(parsed_result.get("vocabulary_summary", "")).strip()
                 if not vocabulary_summary:
                     if is_hindi:
@@ -491,9 +548,7 @@ def get_vocab_suggestion(content, video_result, transcript):
             except json.JSONDecodeError as json_error:
                 print(f"JSON decode error: {json_error}")
                 print(f"Attempted to parse: {json_str[:200]}...")
-                # Fall through to fallback
                 
-        # Fallback with language-specific defaults
         if is_hindi:
             return {
                 "vocabulary_summary": "The script uses engaging conversational Hindi with relatable scenarios, humor, and direct audience interaction that works well for Indian social media content.",
@@ -519,7 +574,6 @@ def get_vocab_suggestion(content, video_result, transcript):
             
     except Exception as e:
         print(f"Vocabulary analysis error: {e}")
-        # Language-aware fallback
         hindi_chars = len([c for c in str(transcript) if '\u0900' <= c <= '\u097F'])
         is_hindi = hindi_chars > len(str(transcript)) * 0.1
         
@@ -548,23 +602,45 @@ def get_vocab_suggestion(content, video_result, transcript):
 
 def extract_audio_from_video(video_path):
     try:
+        if not validate_video_file(video_path):
+            raise Exception("Video file is corrupted or invalid")
+            
         audio_path = str(Path(video_path).with_suffix(".wav"))
+        
+        probe_cmd = [
+            "ffprobe", "-v", "quiet", "-show_entries", 
+            "stream=codec_type", "-of", "csv=p=0", video_path
+        ]
+        probe_result = subprocess.run(probe_cmd, capture_output=True, text=True)
+        
+        has_audio = "audio" in probe_result.stdout
+        if not has_audio:
+            print("Video has no audio stream, skipping audio extraction")
+            raise Exception("No audio stream found in video")
         
         command = [
             "ffmpeg", "-i", video_path, 
             "-vn", "-acodec", "pcm_s16le", 
             "-ar", "16000", "-ac", "1", 
-            audio_path, "-y", "-loglevel", "quiet"
+            audio_path, "-y", "-loglevel", "error"
         ]
         
         result = subprocess.run(command, capture_output=True, check=True)
+        
+        if not os.path.exists(audio_path):
+            raise Exception("Audio file was not created")
+            
+        if os.path.getsize(audio_path) == 0:
+            raise Exception("Audio file is empty")
+            
         return audio_path
         
     except subprocess.CalledProcessError as e:
-        print(f"FFmpeg stderr: {e.stderr.decode()}")
-        raise Exception(f"Audio extraction failed: {e}")
+        error_msg = e.stderr.decode() if e.stderr else "Unknown FFmpeg error"
+        print(f"FFmpeg stderr: {error_msg}")
+        raise Exception(f"Audio extraction failed: {error_msg}")
     except Exception as e:
-        raise Exception(f"Audio extraction error: {e}")
+        raise Exception(f"Audio extraction error: {str(e)}")
 
 def transcribe_audio(audio_path):
    
@@ -665,11 +741,8 @@ def split_large_video(video_path: str, max_size_mb: int = 25) -> list:
         return [video_path]
 
 def analyze_video_content(video_path, transcript):
-    """
-    Analyze video content for virality potential based on the transcript
-    """
+   
     try:
-        # Handle empty transcript
         if not transcript or not transcript.strip():
             return {
                 "virality_score": 25.0,
@@ -748,6 +821,100 @@ def analyze_video_content(video_path, transcript):
     except Exception as e:
         print(f"Video content analysis error: {e}")
         return {"virality_score": 0.0, "error": f"Content analysis failed: {str(e)}"}
+
+def clean_hashtags(hashtags_list):
+    
+    if not hashtags_list or not isinstance(hashtags_list, list):
+        return []
+    
+    cleaned_hashtags = []
+    
+    for tag in hashtags_list:
+        if not tag or not isinstance(tag, str):
+            continue
+            
+        tag = str(tag).strip()
+        
+        if not tag or len(tag) <= 1:
+            continue
+            
+        tag = re.sub(r'["\'""`\[\]\\]+', '', tag)
+        
+        tag = re.sub(r'^#+', '', tag)
+        tag = re.sub(r'#+$', '', tag)
+        
+        tag = re.sub(r'[^\w]', '', tag)
+        
+        tag = tag.strip()
+        
+        if not tag:
+            continue
+        
+        tag = '#' + tag
+        
+        if re.match(r'^#[a-zA-Z0-9_]+$', tag) and len(tag) > 1:
+            cleaned_hashtags.append(tag.lower())
+    
+    seen = set()
+    unique_hashtags = []
+    for tag in cleaned_hashtags:
+        if tag not in seen:
+            seen.add(tag)
+            unique_hashtags.append(tag)
+    
+    return unique_hashtags[:20]  # Limit to 20 hashtags
+
+def process_hashtags_from_response(response_hashtags):
+   
+    if not response_hashtags:
+        return []
+    
+    if isinstance(response_hashtags, str):
+        response_hashtags = re.split(r'[,\s]+', response_hashtags)
+    elif not isinstance(response_hashtags, list):
+        return []
+    
+    processed = []
+    
+    for tag in response_hashtags:
+        if not tag or not isinstance(tag, str):
+            continue
+            
+        original_tag = str(tag).strip()
+        
+        if original_tag in ['[', ']', '{', '}', '"', "'", '#', '']:
+            continue
+            
+       
+        clean_tag = re.sub(r'["\'""`\[\]{}\\]+', '', original_tag)
+        
+        clean_tag = re.sub(r'^#+', '', clean_tag)
+        clean_tag = re.sub(r'#+$', '', clean_tag)
+        
+        clean_tag = re.sub(r'[^a-zA-Z0-9_]', '', clean_tag)
+        
+        if not clean_tag or len(clean_tag) < 2:
+            continue
+        
+        final_tag = '#' + clean_tag.lower()
+        
+        if re.match(r'^#[a-zA-Z][a-zA-Z0-9_]*$', final_tag):
+            processed.append(final_tag)
+    
+    return list(dict.fromkeys(processed))[:20]
+
+def sanitize_text_for_analysis(text):
+    if not text or not isinstance(text, str):
+        return "content analysis"
+    
+    text = re.sub(r'[^\w\s#@.,!?-]', ' ', text)
+    
+    text = text[:1000]
+    
+    if len(text.strip()) < 5:
+        text = "social media content analysis"
+    
+    return text.strip()
 
 
 
