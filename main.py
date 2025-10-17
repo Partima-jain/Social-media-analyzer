@@ -1443,7 +1443,7 @@ async def image_analysis(
             trending_context = ", ".join(trending_titles)
             suggestions = suggest_content(followers, category_name, trending_context)
             get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
-            recommended_hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
+            recommended_hashtags = list({tag.lower() for tag in get_hashtag_recommendations.get("hashtags", []) if tag})[:20]
             all_tags = sorted(list(set((user_tags or []) + recommended_hashtags)))
             combined_text = content + (" " + " ".join(f"#{t}" for t in all_tags) if all_tags else "")
             scores = get_virality_score(combined_text, channel_id, trending_titles[:20] if trending_titles else None)
@@ -1509,7 +1509,7 @@ async def image_analysis(
                 "image_metrics": image_score
             }
         else:
-            raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or username (Instagram) must be provided.")
+            raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or instagram_username (Instagram) must be provided.")
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
@@ -1929,6 +1929,7 @@ async def video_virality_analysis(
     log: None = Depends(log_api_usage)
 ):
     try:
+        from utils.video_analysis import analyze_video, compress_video_if_needed
         content = req.content
         channel_id = req.channel_id
         username = req.username
@@ -1937,113 +1938,133 @@ async def video_virality_analysis(
         region_code = req.region_code or "IN"
         max_results = req.max_results or 20
         hashtags_str = req.hashtags or ""
-        script = req.script or ""
 
         if not content or not followers:
             raise HTTPException(status_code=400, detail="Content and followers are required fields")
 
+        content_bytes = await video.read()
+        file_size_mb = len(content_bytes) / (1024 * 1024)
+        
+        if file_size_mb > 100:
+            raise HTTPException(status_code=413, detail="Video file too large. Maximum size is 100MB.")
+
         suffix = os.path.splitext(video.filename or "")[-1] or ".mp4"
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-            content_bytes = await video.read()
             tmp.write(content_bytes)
             tmp_path = tmp.name
 
-        if isinstance(hashtags_str, list):
-            hashtags_str = ",".join([str(h) for h in hashtags_str if h])
+        try:
+            if file_size_mb > 25:
+                print(f"Compressing video ({file_size_mb:.1f}MB) for processing...")
+                tmp_path = compress_video_if_needed(tmp_path, max_size_mb=25)
 
-        if channel_id and channel_id.strip():
-            if not category_name:
-                raise HTTPException(status_code=400, detail=f"Invalid category: {category_name}")
+            if isinstance(hashtags_str, list):
+                hashtags_str = ",".join([str(h) for h in hashtags_str if h])
 
-            trending_titles, trending_tags = get_youtube_trends(region_code=region_code, category_name=category_name, max_results=max_results)
-            if hashtags_str:
-                trending_tags.extend([f"#{tag.lstrip('#')}" for tag in hashtags_str.split(",") if tag.strip()])
-            trending_tags = list(dict.fromkeys(trending_tags))
-            trending_context = ", ".join(trending_titles)
-            suggestions = suggest_content(followers, category_name, trending_context)
-            get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
-            hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
+            if channel_id and channel_id.strip():
+                if not category_name:
+                    raise HTTPException(status_code=400, detail=f"Invalid category: {category_name}")
 
-            video_result = analyze_video(tmp_path, script)
-            video_score = float(video_result.get("virality_score", 0.0))
-            vocab = get_vocab_suggestion(content, video_result, script)
-            combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags)
-            text_scores = get_virality_score(combined_text, channel_id, trending_titles[:20])
-            content_virality = float(text_scores.get("virality_score", 0.0))
-            historical_match_score = float(text_scores.get("historical_match_score", 0.0))
-            final_virality = round(0.7 * video_score + 0.3 * content_virality, 2)
+                trending_titles, trending_tags = get_youtube_trends(region_code=region_code, category_name=category_name, max_results=max_results)
+                if hashtags_str:
+                    trending_tags.extend([f"#{tag.lstrip('#')}" for tag in hashtags_str.split(",") if tag.strip()])
+                trending_tags = list(dict.fromkeys(trending_tags))
+                trending_context = ", ".join(trending_titles)
+                suggestions = suggest_content(followers, category_name, trending_context)
+                get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
+                hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
+                
+                video_result = analyze_video(tmp_path)
+                video_score = float(video_result.get("virality_score", 0.0))
+                
+                video_transcript = video_result.get("transcript", "")
+                
+                vocab = get_vocab_suggestion(content, video_result, video_transcript)
+                combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags)
+                text_scores = get_virality_score(combined_text, channel_id, trending_titles[:20])
+                content_virality = float(text_scores.get("virality_score", 0.0))
+                historical_match_score = float(text_scores.get("historical_match_score", 0.0))
+                final_virality = round(0.7 * video_score + 0.3 * content_virality, 2)
 
-            return {
-                "success": True,
-                "platform": "youtube",
-                "video_score": video_score,
-                "content_score": content_virality,
-                "historical_match_score": historical_match_score,
-                "virality_score": final_virality,
-                "content": suggestions,
-                "hashtags": hashtags,
-                "vocabulary_summary": vocab.get("vocabulary_summary"),
-                "vocabulary_score": vocab.get("vocabulary_score"),
-                "Suggestions": vocab.get("Suggestions"),
-                "enhanced_script": vocab.get("enhanced_script")
-            }
+                return {
+                    "success": True,
+                    "platform": "youtube",
+                    "video_score": video_score,
+                    "content_score": content_virality,
+                    "historical_match_score": historical_match_score,
+                    "virality_score": final_virality,
+                    "content": suggestions,
+                    "hashtags": hashtags,
+                    "vocabulary_summary": vocab.get("vocabulary_summary"),
+                    "vocabulary_score": vocab.get("vocabulary_score"),
+                    "Suggestions": vocab.get("Suggestions"),
+                    "enhanced_script": vocab.get("enhanced_script"),
+                    "transcript": video_transcript,
+                    "file_size_mb": round(file_size_mb, 2)
+                }
 
-        elif username and username.strip():
-            from utils.instagram_virality import (
-                get_instagram_trends,
-                get_instagram_hashtag_recommendations,
-                suggest_instagram_content
-            )
-            trending_titles, trending_tags = get_instagram_trends(username, max_results=max_results)
-            user_tags = []
-            if hashtags_str:
-                user_tags = [t.lstrip("#").strip().lower() for t in re.split(r"[,\s]+", hashtags_str) if t and t.strip()]
-                if user_tags:
-                    trending_tags.extend([f"#{t}" for t in user_tags])
-            trending_tags = list(dict.fromkeys(trending_tags))
-            trending_context = ", ".join(trending_titles)
-            suggestions = suggest_instagram_content(followers, trending_context)
-            get_hashtags = get_instagram_hashtag_recommendations(username, trending_titles, trending_tags)
-            hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
+            elif username and username.strip():
+                from utils.instagram_virality import (
+                    get_instagram_trends,
+                    get_instagram_hashtag_recommendations,
+                    suggest_instagram_content
+                )
+                trending_titles, trending_tags = get_instagram_trends(username, max_results=max_results)
+                user_tags = []
+                if hashtags_str:
+                    user_tags = [t.lstrip("#").strip().lower() for t in re.split(r"[,\s]+", hashtags_str) if t and t.strip()]
+                    if user_tags:
+                        trending_tags.extend([f"#{t}" for t in user_tags])
+                trending_tags = list(dict.fromkeys(trending_tags))
+                trending_context = ", ".join(trending_titles)
+                suggestions = suggest_instagram_content(followers, trending_context)
+                get_hashtags = get_instagram_hashtag_recommendations(username, trending_titles, trending_tags)
+                hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
+                
+                video_result = analyze_video(tmp_path)
+                video_score = float(video_result.get("virality_score", 0.0))
+                
+                video_transcript = video_result.get("transcript", "")
+                
+                vocab = get_vocab_suggestion(content, video_result, video_transcript)
+                combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags)
+                text_scores = get_virality_score(combined_text, username, trending_titles[:20])
+                content_virality = float(text_scores.get("virality_score", 0.0))
+                historical_match_score = float(text_scores.get("historical_match_score", 0.0))
+                final_virality = round(0.7 * video_score + 0.3 * content_virality, 2)
 
-            video_result = analyze_video(tmp_path, script)
-            video_score = float(video_result.get("virality_score", 0.0))
-            vocab = get_vocab_suggestion(content, video_result, script)
-            combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags)
-            text_scores = get_virality_score(combined_text, channel_id, trending_titles[:20])
-            content_virality = float(text_scores.get("virality_score", 0.0))
-            historical_match_score = float(text_scores.get("historical_match_score", 0.0))
-            final_virality = round(0.7 * video_score + 0.3 * content_virality, 2)
-            
+                return {
+                    "success": True,
+                    "platform": "instagram",
+                    "video_score": video_score,
+                    "content_score": content_virality,
+                    "historical_match_score": historical_match_score,
+                    "virality_score": final_virality,
+                    "content": suggestions,
+                    "hashtags": hashtags,
+                    "vocabulary_summary": vocab.get("vocabulary_summary"),
+                    "vocabulary_score": vocab.get("vocabulary_score"),
+                    "Suggestions": vocab.get("Suggestions"),
+                    "enhanced_script": vocab.get("enhanced_script"),
+                    "transcript": video_transcript,
+                    "file_size_mb": round(file_size_mb, 2)
+                }
 
-            return {
-                "success": True,
-                "platform": "instagram",
-                "video_score": video_score,
-                "content_score": content_virality,
-                "historical_match_score": historical_match_score,
-                "virality_score": final_virality,
-                "content": suggestions,
-                "hashtags": hashtags,
-                "vocabulary_summary": vocab.get("vocabulary_summary"),
-                "vocabulary_score": vocab.get("vocabulary_score"),
-                "Suggestions": vocab.get("Suggestions"),
-                "enhanced_script": vocab.get("enhanced_script")
-            }
+            else:
+                raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or username (Instagram) must be provided.")
 
-        else:
-            raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or username (Instagram) must be provided.")
+        finally:
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+                compressed_path = str(Path(tmp_path).with_suffix(f"_compressed{Path(tmp_path).suffix}"))
+                if os.path.exists(compressed_path):
+                    os.remove(compressed_path)
+            except Exception:
+                pass
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
-    finally:
-        try:
-            if 'tmp_path' in locals() and os.path.exists(tmp_path):
-                os.remove(tmp_path)
-        except Exception:
-            pass
-
-
 
 @app.post("/collaboration-suggestions")
 def collab_api(payload: dict,

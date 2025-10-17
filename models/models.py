@@ -95,46 +95,36 @@ class ContentSuggestions(BaseModel):
      content:str
 
 class VideoViralityRequest(BaseModel):
-    username: Optional[str] = None
     content: str
     channel_id: Optional[str] = None
-    followers: Optional[str] = None
-    category: str
-    hashtags: Optional[List[str]] = None
-    region_code: str = "IN"
-    max_results: int = 20
-    script: str
+    username: Optional[str] = None
+    followers: str
+    category: Optional[str] = None
+    region_code: Optional[str] = "IN"
+    max_results: Optional[int] = 20
+    hashtags: Optional[str] = None
 
     @classmethod
     def as_form(
         cls,
-        username: Optional[str] = Form(None),
         content: str = Form(...),
         channel_id: Optional[str] = Form(None),
-        followers: str = Form(""),
-        category: str = Form(...),
-        hashtags: Optional[str] = Form(None),
-        region_code: str = Form("IN"),
-        max_results: int = Form(20),
-        script: str = Form(...)
+        username: Optional[str] = Form(None),
+        followers: str = Form(...),
+        category: Optional[str] = Form(None),
+        region_code: Optional[str] = Form("IN"),
+        max_results: Optional[int] = Form(20),
+        hashtags: Optional[str] = Form(None)
     ):
-        parsed_hashtags = None
-        if hashtags:
-            if isinstance(hashtags, list):
-                tags = hashtags
-            else:
-                tags = hashtags.split(",")
-            parsed_hashtags = [t.strip() for t in tags if t.strip()]
         return cls(
-            username=username,
             content=content,
             channel_id=channel_id,
+            username=username,
             followers=followers,
             category=category,
-            hashtags=parsed_hashtags,
             region_code=region_code,
             max_results=max_results,
-            script=script
+            hashtags=hashtags
         )
      
 class ImageAnalysisRequest(BaseModel):

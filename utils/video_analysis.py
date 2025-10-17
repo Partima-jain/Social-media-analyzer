@@ -5,8 +5,11 @@ from PIL import Image
 import torch
 from typing import Dict, Any
 import json
-from openai import OpenAI
+import subprocess
+import openai
 import os
+from pathlib import Path
+from openai import OpenAI
 from utils.lazy_models import (
     get_clip_model,
     get_sentiment_pipeline,
@@ -100,7 +103,26 @@ def get_emotion(frames):
         
         for frame in frames[:12]:
             frame_array = np.asarray(frame)
-            emotion_results = emotion_detector.detect_emotions(frame_array) or []
+            
+            if frame_array.shape[-1] == 3:
+                frame_array = cv2.cvtColor(frame_array, cv2.COLOR_RGB2BGR)
+            
+            if len(frame_array.shape) == 3 and frame_array.shape[2] == 3:
+                try:
+                    frame_array = cv2.resize(frame_array, (224, 224))
+                    
+                    frame_array = np.ascontiguousarray(frame_array, dtype=np.uint8)
+                    
+                    emotion_results = emotion_detector.detect_emotions(frame_array)
+                    
+                    if emotion_results is None:
+                        continue
+                        
+                except Exception as frame_error:
+                    print(f"Frame processing error: {frame_error}")
+                    continue
+            else:
+                continue
             
             for result in emotion_results:
                 emotions = result.get("emotions", {})
@@ -121,7 +143,9 @@ def get_emotion(frames):
         
         final_emotion_score = round(min(100.0, 0.7 * avg_face_emotion_score + 0.3 * base_emotion_score), 2)
         return final_emotion_score
-    except Exception:
+        
+    except Exception as e:
+        print(f"Emotion detection failed, using base score: {e}")
         return base_emotion_score
 
 
@@ -287,7 +311,23 @@ def get_alignment(frames, text: str) -> float:
         return 0.0
 
 
-def analyze_video(video_path: str, script: str):
+def analyze_video(video_path: str, script: str = None):
+    
+    if not script:
+        try:
+            audio_path = extract_audio_from_video(video_path)
+            
+            script = transcribe_audio(audio_path)
+            
+            try:
+                os.remove(audio_path)
+            except:
+                pass
+                
+        except Exception as e:
+            print(f"Transcription failed, using empty script: {e}")
+            script = ""
+    
     frames = get_frames(video_path, max_frames=32)
 
     clip_score = 0.0
@@ -312,6 +352,7 @@ def analyze_video(video_path: str, script: str):
 
     return {
         "success": True,
+        "transcript": script,
         "components": {
             "visual": {
                 "clip_similarity": clip_score,
@@ -328,56 +369,296 @@ def analyze_video(video_path: str, script: str):
         "virality_score": score
     }
 
-def get_vocab_suggestion(content: str, analysis: dict, script: str) -> Dict[str, Any]:
+def get_vocab_suggestion(content, video_result, transcript):
+    
     try:
+        content = str(content) if content else "No content provided"
+        transcript = str(transcript) if transcript else "No transcript available"
+        
+        components = {}
+        if video_result and isinstance(video_result, dict):
+            components = video_result.get('components', {})
+        elif video_result:
+            print(f"Unexpected video_result type: {type(video_result)}")
+            components = {}
+        
         prompt = f"""
-        You are a content strategist. Below are computed metrics for a video, the caption is: {content}, and the script for the video is: {script}.
-        Use ONLY these metrics, caption, and script to:
-        1. Infer a concise vocabulary appeal summary.
-        2. Give a 0–100 vocabulary score.
-        3. Provide 3 short suggestions to improve virality.
-        4. Return an enhanced or improved version of the script (keep it concise, engaging,keeping the humour if any and relevant).
-
-        Do not invent or quote any unrelated content.
-
-        Metrics (JSON):
-        {json.dumps(analysis, ensure_ascii=False)}
-
-        Respond strictly as JSON:
+        Analyze the content and video transcript to provide vocabulary enhancement suggestions:
+        
+        Content: "{content}"
+        Video Transcript: "{transcript}"
+        Video Analysis Results: {json.dumps(components, ensure_ascii=False)}
+        
+        Provide suggestions to improve vocabulary and engagement. Respond with valid JSON only:
+        
         {{
-          "vocabulary_summary": "<one short sentence>",
-          "vocabulary_score": <float>,
-          "Suggestions": [
-            "<suggestion 1>",
-            "<suggestion 2>",
-            "<suggestion 3>"
-          ],
-          "enhanced_script": "<improved script text>"
+            "vocabulary_summary": "summary of current vocabulary effectiveness",
+            "vocabulary_score": 75,
+            "Suggestions": ["suggestion 1", "suggestion 2", "suggestion 3"],
+            "enhanced_script": "improved version of the transcript"
         }}
         """
-        resp = client.chat.completions.create(
-            model="gpt-3.5-turbo",
+        
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
             messages=[{"role": "user", "content": prompt}],
-            temperature=0.6,
-            max_tokens=350,
+            temperature=0.7,
+            max_tokens=400
         )
-        raw = (resp.choices[0].message.content or "").strip()
-        if raw.startswith("```"):
-            raw = raw.strip("`").split("\n", 1)[-1]
-        data = json.loads(raw)
+        
+        result = response.choices[0].message.content.strip()
+        
+        if result.startswith("```json"):
+            result = result[7:]
+        if result.startswith("```"):
+            result = result[3:]
+        if result.endswith("```"):
+            result = result[:-3]
+        
+        result = result.strip()
+        
+        start_idx = result.find('{')
+        end_idx = result.rfind('}') + 1
+        
+        if start_idx != -1 and end_idx != -1:
+            json_str = result[start_idx:end_idx]
+            parsed_result = json.loads(json_str)
+            
+            return {
+                "vocabulary_summary": str(parsed_result.get("vocabulary_summary", "Analysis completed")),
+                "vocabulary_score": float(parsed_result.get("vocabulary_score", 50)) if parsed_result.get("vocabulary_score") is not None else 50.0,
+                "Suggestions": (parsed_result.get("Suggestions", []) or ["No specific suggestions available"])[:3],
+                "enhanced_script": str(parsed_result.get("enhanced_script", transcript))
+            }
+        else:
+            return {
+                "vocabulary_summary": "Analysis completed with basic processing",
+                "vocabulary_score": 50.0,
+                "Suggestions": ["Improve vocabulary variety", "Add engaging keywords", "Enhance call-to-action phrases"],
+                "enhanced_script": transcript
+            }
+            
+    except json.JSONDecodeError as e:
+        print(f"JSON parsing error in vocabulary analysis: {e}")
+        print(f"Raw response: {result[:200]}...")
         return {
-            "vocabulary_summary": data.get("vocabulary_summary", "").strip(),
-            "vocabulary_score": float(data.get("vocabulary_score", 0.0)),
-            "Suggestions": data.get("Suggestions", [])[:3],
-            "enhanced_script": data.get("enhanced_script", "").strip()
+            "vocabulary_summary": "Analysis completed with parsing limitations",
+            "vocabulary_score": 45.0,
+            "Suggestions": ["Review content structure", "Enhance vocabulary", "Add engaging elements"],
+            "enhanced_script": transcript
         }
     except Exception as e:
-        print(f"[ERROR] Vocabulary generation failed: {e}")
+        print(f"Vocabulary analysis error: {e}")
         return {
-            "vocabulary_summary": "",
-            "vocabulary_score": "",
-            "Suggestions": [],
-            "enhanced_script": ""
+            "vocabulary_summary": "Analysis encountered technical difficulties",
+            "vocabulary_score": 40.0,
+            "Suggestions": ["Technical analysis failed", "Manual review recommended", "Consider content optimization"],
+            "enhanced_script": transcript
         }
+
+
+def extract_audio_from_video(video_path):
+    try:
+        audio_path = str(Path(video_path).with_suffix(".wav"))
+        
+        command = [
+            "ffmpeg", "-i", video_path, 
+            "-vn", "-acodec", "pcm_s16le", 
+            "-ar", "16000", "-ac", "1", 
+            audio_path, "-y", "-loglevel", "quiet"
+        ]
+        
+        result = subprocess.run(command, capture_output=True, check=True)
+        return audio_path
+        
+    except subprocess.CalledProcessError as e:
+        print(f"FFmpeg stderr: {e.stderr.decode()}")
+        raise Exception(f"Audio extraction failed: {e}")
+    except Exception as e:
+        raise Exception(f"Audio extraction error: {e}")
+
+def transcribe_audio(audio_path):
+   
+    try:
+        if not os.path.exists(audio_path):
+            raise Exception(f"Audio file not found: {audio_path}")
+            
+        file_size = os.path.getsize(audio_path)
+        if file_size == 0:
+            raise Exception("Audio file is empty")
+            
+        if file_size > 25 * 1024 * 1024:
+            raise Exception("Audio file too large for Whisper API (>25MB)")
+        
+        with open(audio_path, "rb") as audio_file:
+            transcript = client.audio.transcriptions.create(
+                model="whisper-1",
+                file=audio_file,
+                response_format="text"
+            )
+        
+        result_text = transcript if isinstance(transcript, str) else getattr(transcript, 'text', '')
+        print(f"Transcription successful: {len(result_text)} characters")
+        return result_text
+        
+    except Exception as e:
+        print(f"Transcription failed: {e}")
+        return ""
+
+def compress_video_if_needed(video_path: str, max_size_mb: int = 25) -> str:
+  
+    try:
+        file_size = os.path.getsize(video_path) / (1024 * 1024)
+        
+        if file_size <= max_size_mb:
+            return video_path
+        
+        compressed_path = str(Path(video_path).with_suffix(f"_compressed{Path(video_path).suffix}"))
+        
+        compression_ratio = max_size_mb / file_size
+        
+        command = [
+            "ffmpeg", "-i", video_path,
+            "-vf", f"scale=iw*{compression_ratio:.2f}:ih*{compression_ratio:.2f}",
+            "-c:v", "libx264", "-crf", "28",
+            "-c:a", "aac", "-b:a", "64k",
+            compressed_path, "-y", "-loglevel", "quiet"
+        ]
+        
+        subprocess.run(command, capture_output=True, check=True)
+        
+        compressed_size = os.path.getsize(compressed_path) / (1024 * 1024)
+        print(f"Video compressed from {file_size:.1f}MB to {compressed_size:.1f}MB")
+        
+        return compressed_path
+        
+    except Exception as e:
+        print(f"Video compression failed: {e}")
+        return video_path
+
+def split_large_video(video_path: str, max_size_mb: int = 25) -> list:
+   
+    try:
+        file_size = os.path.getsize(video_path) / (1024 * 1024)
+        
+        if file_size <= max_size_mb:
+            return [video_path]
+        
+        probe_cmd = [
+            "ffprobe", "-v", "quiet", "-show_entries", 
+            "format=duration", "-of", "csv=p=0", video_path
+        ]
+        result = subprocess.run(probe_cmd, capture_output=True, text=True)
+        duration = float(result.stdout.strip())
+        
+        num_chunks = int(np.ceil(file_size / max_size_mb))
+        chunk_duration = duration / num_chunks
+        
+        chunks = []
+        for i in range(num_chunks):
+            start_time = i * chunk_duration
+            chunk_path = str(Path(video_path).with_suffix(f"_chunk_{i}{Path(video_path).suffix}"))
+            
+            command = [
+                "ffmpeg", "-i", video_path,
+                "-ss", str(start_time), "-t", str(chunk_duration),
+                "-c", "copy", chunk_path, "-y", "-loglevel", "quiet"
+            ]
+            
+            subprocess.run(command, capture_output=True, check=True)
+            chunks.append(chunk_path)
+        
+        print(f"Video split into {len(chunks)} chunks")
+        return chunks
+        
+    except Exception as e:
+        print(f"Video splitting failed: {e}")
+        return [video_path]
+
+def analyze_video_content(video_path, transcript):
+    """
+    Analyze video content for virality potential based on the transcript
+    """
+    try:
+        # Handle empty transcript
+        if not transcript or not transcript.strip():
+            return {
+                "virality_score": 25.0,
+                "content_quality": 25,
+                "hook_strength": 25,
+                "emotional_impact": 25,
+                "trending_potential": 25,
+                "call_to_action": 25,
+                "retention_factors": 25,
+                "strengths": ["Video analysis available", "Basic content structure", "Visual elements present"],
+                "improvements": ["Add audio/speech content", "Include engaging hooks", "Add call-to-action elements"],
+                "viral_elements": ["Visual content"]
+            }
+            
+        prompt = f"""
+        Analyze this video content for virality potential based on the transcript:
+        
+        Transcript: "{transcript}"
+        
+        Rate the following factors (0-100):
+        1. Content Quality: How engaging and well-structured is the content?
+        2. Hook Strength: How compelling is the opening/hook?
+        3. Emotional Impact: How likely is this to evoke strong emotions?
+        4. Trending Potential: How well does this align with viral content patterns?
+        5. Call-to-Action: How effective are any CTAs or engagement prompts?
+        6. Retention Factors: How likely is this to keep viewers watching?
+        
+        Provide analysis in JSON format:
+        {{
+            "virality_score": <overall score 0-100>,
+            "content_quality": <score>,
+            "hook_strength": <score>,
+            "emotional_impact": <score>,
+            "trending_potential": <score>,
+            "call_to_action": <score>,
+            "retention_factors": <score>,
+            "strengths": [<list of 3 key strengths>],
+            "improvements": [<list of 3 improvement suggestions>],
+            "viral_elements": [<list of viral elements found>]
+        }}
+        """
+        
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.7
+        )
+        
+        result = response.choices[0].message.content.strip()
+        
+        start_idx = result.find('{')
+        end_idx = result.rfind('}') + 1
+        
+        if start_idx != -1 and end_idx != -1:
+            json_str = result[start_idx:end_idx]
+            analysis = json.loads(json_str)
+            
+            return {
+                "virality_score": float(analysis.get("virality_score", 50.0)),
+                "content_quality": float(analysis.get("content_quality", 50)),
+                "hook_strength": float(analysis.get("hook_strength", 50)),
+                "emotional_impact": float(analysis.get("emotional_impact", 50)),
+                "trending_potential": float(analysis.get("trending_potential", 50)),
+                "call_to_action": float(analysis.get("call_to_action", 50)),
+                "retention_factors": float(analysis.get("retention_factors", 50)),
+                "strengths": analysis.get("strengths", ["Content analyzed", "Structure identified", "Elements detected"])[:3],
+                "improvements": analysis.get("improvements", ["Enhance engagement", "Improve hooks", "Add CTAs"])[:3],
+                "viral_elements": analysis.get("viral_elements", ["Basic content elements"])
+            }
+        else:
+            return {"virality_score": 50.0, "error": "Failed to parse analysis response"}
+            
+    except json.JSONDecodeError as e:
+        print(f"JSON parsing error in video content analysis: {e}")
+        return {"virality_score": 30.0, "error": f"JSON parsing failed: {str(e)}"}
+    except Exception as e:
+        print(f"Video content analysis error: {e}")
+        return {"virality_score": 0.0, "error": f"Content analysis failed: {str(e)}"}
+
 
 
