@@ -98,10 +98,7 @@ def get_paginated_videos(channel_id: str, page: int = 1, page_size: int = 10):
         
 
 def get_paginated_instagram_posts(username: str, page: int = 1, page_size: int = 10):
-    """
-    Paginate Instagram posts and calculate follower gain after each post using instagram_data snapshots.
-    Remove duplicate posts by media_id.
-    """
+   
     from sqlalchemy import Table, MetaData, select
     from db import engine
     from db.models import InstagramData
@@ -177,8 +174,10 @@ def get_paginated_instagram_posts(username: str, page: int = 1, page_size: int =
                 "timestamp": media.get("timestamp"),
                 "like_count": media.get("like_count", 0),
                 "comments_count": media.get("comments_count", 0),
+                "view_count": media.get("view_count") or media.get("video_view_count", 0),
                 "media_type": media.get("media_type", ""),
             })
+
 
     posts_sorted = sorted(posts, key=lambda p: parse_ts(p.get("timestamp")))
 
@@ -209,6 +208,7 @@ def get_paginated_instagram_posts(username: str, page: int = 1, page_size: int =
                 "timestamp": post.get("timestamp"),
                 "like_count": post.get("like_count"),
                 "comments_count": post.get("comments_count"),
+                "view_count": post.get("view_count", 0),
                 "media_type": post.get("media_type"),
                 "follower_gain": follower_gain
             })
