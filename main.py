@@ -1357,6 +1357,15 @@ def virality_predictor(request: ContentVirality,
             vocabulary_summary = virality_summary.get("score")
             virality_suggestions = virality_summary.get("suggestions", [])
             vocabulary_score = virality_summary.get("vocabulary_score", vocabulary_summary)
+            
+            from utils.Virality_Predictor import predict_potential_views
+            view_predictions = predict_potential_views(
+                virality_score=virality,
+                followers=int(followers),
+                platform="youtube",
+                category=category_name
+            )
+            
             return {
                 "success": True,
                 "platform": "youtube",
@@ -1366,7 +1375,8 @@ def virality_predictor(request: ContentVirality,
                 "historical_match_score": historical_match,
                 "vocabulary_summary": vocabulary_summary,
                 "vocabulary_score": vocabulary_score,
-                "Suggestions": virality_suggestions
+                "Suggestions": virality_suggestions,
+                "view_predictions": view_predictions
             }
         elif instagram_username and instagram_username.strip():
             trending_titles, trending_tags = get_instagram_trends(instagram_username, max_results=max_results)
@@ -1385,6 +1395,15 @@ def virality_predictor(request: ContentVirality,
             vocabulary_summary = virality_summary.get("score")
             virality_suggestions = virality_summary.get("suggestions", [])
             vocabulary_score = virality_summary.get("vocabulary_score", vocabulary_summary)
+            
+            from utils.Virality_Predictor import predict_potential_views
+            view_predictions = predict_potential_views(
+                virality_score=virality,
+                followers=int(followers),
+                platform="instagram",
+                category=category_name
+            )
+            
             return {
                 "success": True,
                 "platform": "instagram",
@@ -1395,7 +1414,8 @@ def virality_predictor(request: ContentVirality,
                 "vocabulary_summary": vocabulary_summary,
                 "vocabulary_score": vocabulary_score,
                 "Suggestions": virality_suggestions,
-                "trending_tags": trending_tags
+                "trending_tags": trending_tags,
+                "view_predictions": view_predictions
             }
         else:
             raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or instagram_username (Instagram) must be provided.")
@@ -1442,8 +1462,8 @@ async def image_analysis(
             trending_tags = list(dict.fromkeys(trending_tags))
             trending_context = ", ".join(trending_titles)
             suggestions = suggest_content(followers, category_name, trending_context)
-            get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
-            recommended_hashtags = list({tag.lower() for tag in get_hashtag_recommendations.get("hashtags", []) if tag})[:20]
+            hashtag_result = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
+            recommended_hashtags = list({tag.lower() for tag in hashtag_result.get("hashtags", []) if tag})[:20]
             all_tags = sorted(list(set((user_tags or []) + recommended_hashtags)))
             combined_text = content + (" " + " ".join(f"#{t}" for t in all_tags) if all_tags else "")
             scores = get_virality_score(combined_text, channel_id, trending_titles[:20] if trending_titles else None)
@@ -1457,6 +1477,14 @@ async def image_analysis(
             vocabulary_score = virality_summary["vocabulary_score"]
             virality_suggestions = virality_summary["suggestions"]
 
+            from utils.Virality_Predictor import predict_potential_views
+            view_predictions = predict_potential_views(
+                virality_score=virality_score,
+                followers=int(followers),
+                platform="youtube",
+                category=category_name
+            )
+
             return {
                 "success": True,
                 "platform": "youtube",
@@ -1467,7 +1495,8 @@ async def image_analysis(
                 "vocabulary_summary": vocabulary_summary,
                 "vocabulary_score": vocabulary_score,
                 "Suggestions": virality_suggestions,
-                "image_metrics": image_score
+                "image_metrics": image_score,
+                "view_predictions": view_predictions
             }
 
         elif username and username.strip():
@@ -1480,8 +1509,8 @@ async def image_analysis(
             trending_tags = list(dict.fromkeys(trending_tags))
             trending_context = ", ".join(trending_titles)
             suggestions = suggest_instagram_content(followers, trending_context)
-            get_hashtags = get_instagram_hashtag_recommendations(username, trending_titles, trending_tags)
-            recommended_hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
+            hashtag_result = get_instagram_hashtag_recommendations(username, trending_titles, trending_tags)
+            recommended_hashtags = list({tag.lower() for tag in hashtag_result.get("hashtags", []) if tag})[:20]
             
             all_tags = sorted(list(set((user_tags or []) + recommended_hashtags)))
             combined_text = content + (" " + " ".join(f"#{t}" for t in all_tags) if all_tags else "")
@@ -1495,6 +1524,15 @@ async def image_analysis(
             vocabulary_summary = virality_summary["vocabulary_appeal"]
             vocabulary_score = virality_summary["vocabulary_score"]
             virality_suggestions = virality_summary["suggestions"]
+            
+            from utils.Virality_Predictor import predict_potential_views
+            view_predictions = predict_potential_views(
+                virality_score=virality_score,
+                followers=int(followers),
+                platform="instagram",
+                category=category_name
+            )
+            
             return {
                 "success": True,
                 "platform": "instagram",
@@ -1506,7 +1544,8 @@ async def image_analysis(
                 "vocabulary_score": vocabulary_score,
                 "Suggestions": virality_suggestions,
                 "trending_tags": trending_tags,
-                "image_metrics": image_score
+                "image_metrics": image_score,
+                "view_predictions": view_predictions
             }
         else:
             raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or instagram_username (Instagram) must be provided.")
@@ -1986,6 +2025,14 @@ async def video_virality_analysis(
                 historical_match_score = float(text_scores.get("historical_match_score", 0.0))
                 final_virality = round(0.7 * video_score + 0.3 * content_virality, 2)
 
+                from utils.Virality_Predictor import predict_potential_views
+                view_predictions = predict_potential_views(
+                    virality_score=final_virality,
+                    followers=int(followers),
+                    platform="youtube",
+                    category=category_name
+                )
+
                 return {
                     "success": True,
                     "platform": "youtube",
@@ -2000,7 +2047,8 @@ async def video_virality_analysis(
                     "Suggestions": vocab.get("Suggestions"),
                     "enhanced_script": vocab.get("enhanced_script"),
                     "transcript": video_transcript,
-                    "file_size_mb": round(file_size_mb, 2)
+                    "file_size_mb": round(file_size_mb, 2),
+                    "view_predictions": view_predictions
                 }
 
             elif username and username.strip():
@@ -2033,6 +2081,14 @@ async def video_virality_analysis(
                 historical_match_score = float(text_scores.get("historical_match_score", 0.0))
                 final_virality = round(0.7 * video_score + 0.3 * content_virality, 2)
 
+                from utils.Virality_Predictor import predict_potential_views
+                view_predictions = predict_potential_views(
+                    virality_score=final_virality,
+                    followers=int(followers),
+                    platform="instagram",
+                    category=category_name
+                )
+
                 return {
                     "success": True,
                     "platform": "instagram",
@@ -2047,7 +2103,8 @@ async def video_virality_analysis(
                     "Suggestions": vocab.get("Suggestions"),
                     "enhanced_script": vocab.get("enhanced_script"),
                     "transcript": video_transcript,
-                    "file_size_mb": round(file_size_mb, 2)
+                    "file_size_mb": round(file_size_mb, 2),
+                    "view_predictions": view_predictions
                 }
 
             else:
@@ -2247,6 +2304,7 @@ def peak_time_instagram(request: PeakTimeInstagram,
             raise HTTPException(status_code=400, detail="Instagram username is required")
         instagram_username = request.username
         result = get_best_instagram_posting_times(instagram_username)
+        
         return {
             "success": True,
             "analysis": result
