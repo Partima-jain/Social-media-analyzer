@@ -292,7 +292,6 @@ class YouTubeCompetitorAnalyzer:
                 elif start_second <= dt <= end_second:
                     videos_2.append(v)
         else:
-            # For weeks: 0-7 days, 7-14 days; For months: 0-30 days, 30-60 days
             if d == 14:
                 period_1 = (0, 7)
                 period_2 = (7, 14)
@@ -694,5 +693,507 @@ class YouTubeCompetitorAnalyzer:
                 "success": False,
                 "error": f"Analysis failed: {str(e)}"
             }
+
+    async def analyze_competitors_with_date_range(self, request_data: Dict[str, Any]) -> Dict[str, Any]:
+        
+        try:
+            channel_id = request_data.get("channel_id")
+            competitors = request_data.get("competitors", [])
+            start_date = request_data.get("start_date")
+            end_date = request_data.get("end_date")
+            use_date_filter = request_data.get("use_date_filter", False)
+            
+            if not channel_id or not channel_id.strip():
+                return {"success": False, "error": "channel_id is required"}
+            
+            if not competitors or len(competitors) < 1 or len(competitors) > 5:
+                return {"success": False, "error": "Provide between 1 and 5 competitor channel names"}
+
+            logger.info(f"Fetching data for your channel: {channel_id}")
+            
+            try:
+                your_channel_data = self.fetch_comprehensive_channel_data_with_dates(
+                    channel_id, start_date, end_date, use_date_filter
+                )
+            except RuntimeError as e:
+                return {"success": False, "error": str(e)}
+            
+            if not your_channel_data:
+                return {"success": False, "error": "Could not fetch your channel data"}
+            
+            competitor_analyses = []
+            successful_competitors = []
+            
+            for competitor_name in competitors:
+                logger.info(f"Analyzing competitor: {competitor_name}")
+                competitor_channel_id = self.search_channel_id(competitor_name)
+                
+                if not competitor_channel_id:
+                    competitor_analyses.append({
+                        "channel_name": competitor_name,
+                        "error": "Channel not found",
+                        "success": False
+                    })
+                    continue
+                
+                competitor_data = self.fetch_comprehensive_channel_data_with_dates(
+                    competitor_channel_id, start_date, end_date, use_date_filter
+                )
+                
+                if not competitor_data:
+                    competitor_analyses.append({
+                        "channel_name": competitor_name,
+                        "channel_id": competitor_channel_id,
+                        "error": "Could not fetch channel data",
+                        "success": False
+                    })
+                    continue
+                
+                competitor_data["success"] = True
+                competitor_analyses.append(competitor_data)
+                successful_competitors.append(competitor_data)
+            
+            ai_recommendations = []
+            if successful_competitors:
+                top_competitor = max(successful_competitors, key=lambda x: x.get("engagement_rate", 0))
+                ai_recommendations = self.generate_ai_recommendations(your_channel_data, top_competitor)
+            
+            your_channel_data["ai_recommendations"] = ai_recommendations
+            your_channel_data["is_your_channel"] = True
+            
+            leaderboard = self.create_leaderboard_with_date_metrics(
+                your_channel_data, successful_competitors, start_date, end_date, use_date_filter
+            )
+            
+            for data in [your_channel_data] + competitor_analyses:
+                data.pop("hooks_sample", None)
+                data.pop("videos", None)
+            
+            result = {
+                "success": True,
+                "your_channel": your_channel_data,
+                "competitor_analyses": competitor_analyses,
+                "leaderboard": leaderboard,
+                "summary": {
+                    "total_competitors_analyzed": len(successful_competitors),
+                    "failed_competitors": len([c for c in competitor_analyses if not c.get("success")]),
+                    "your_ranking": next((i+1 for i, c in enumerate(leaderboard) if c.get("channel_id") == channel_id), None)
+                },
+                "message": "Competitor analysis completed successfully"
+            }
+            
+            if use_date_filter and start_date and end_date:
+                result["date_range_analysis"] = {
+                    "start_date": start_date.isoformat(),
+                    "end_date": end_date.isoformat(),
+                    "total_days": (end_date - start_date).days + 1
+                }
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"Error in competitor analysis: {str(e)}")
+            return {"success": False, "error": f"Analysis failed: {str(e)}"}
+
+    def fetch_comprehensive_channel_data_with_dates(
+        self, 
+        channel_id: str, 
+        start_date=None, 
+        end_date=None, 
+        use_date_filter=False
+    ) -> Optional[Dict[str, Any]]:
+        
+        try:
+            channel_data = self.fetch_channel_basic_info(channel_id)
+            if not channel_data:
+                return None
+
+            if use_date_filter and start_date and end_date:
+                videos = self.fetch_videos_by_date_range(channel_id, start_date, end_date)
+            else:
+                videos = self.fetch_recent_videos(channel_id, max_results=100)
+
+            metrics = self.calculate_channel_metrics_with_dates(
+                videos, channel_data, start_date, end_date, use_date_filter
+            )
+            
+            channel_data.update(metrics)
+            logger.info(f"Successfully fetched data for channel: {channel_data.get('channel_name')}")
+            return channel_data
+            
+        except RuntimeError as e:
+            logger.error(f"Quota error: {str(e)}")
+            raise
+        except Exception as e:
+            logger.error(f"Error fetching channel data for {channel_id}: {str(e)}")
+            return None
+
+    def fetch_videos_by_date_range(
+        self, 
+        channel_id: str, 
+        start_date, 
+        end_date, 
+        max_results: int = 200
+    ) -> List[Dict[str, Any]]:
+        
+        try:
+            published_after = datetime.combine(start_date, datetime.min.time()).isoformat() + "Z"
+            published_before = datetime.combine(end_date, datetime.max.time()).isoformat() + "Z"
+            
+            video_ids = []
+            next_page_token = ""
+            results_per_page = 50
+            
+            while len(video_ids) < max_results:
+                search_url = (
+                    f"https://www.googleapis.com/youtube/v3/search"
+                    f"?part=id&channelId={channel_id}&maxResults={results_per_page}"
+                    f"&order=date&type=video&key={self.api_key}"
+                    f"&publishedAfter={published_after}&publishedBefore={published_before}"
+                )
+                
+                if next_page_token:
+                    search_url += f"&pageToken={next_page_token}"
+
+                response = requests.get(search_url, timeout=10)
+                if response.status_code != 200:
+                    logger.error(f"Search API failed: {response.text}")
+                    break
+                
+                data = response.json()
+                items = data.get("items", [])
+                
+                for item in items:
+                    vid = item.get("id", {}).get("videoId")
+                    if vid:
+                        video_ids.append(vid)
+
+                next_page_token = data.get("nextPageToken")
+                if not next_page_token or len(video_ids) >= max_results:
+                    break
+
+            logger.info(f"Fetched {len(video_ids)} video IDs for date range {start_date} to {end_date}")
+            
+            videos = []
+            batch_size = 30
+            for i in range(0, len(video_ids), batch_size):
+                batch_ids = video_ids[i:i + batch_size]
+                batch_videos = self.fetch_video_batch_details(batch_ids)
+                videos.extend(batch_videos)
+            
+            return videos
+            
+        except Exception as e:
+            logger.error(f"Error fetching videos by date range: {str(e)}")
+            return []
+
+    def calculate_channel_metrics_with_dates(
+        self, 
+        videos: List[Dict[str, Any]], 
+        channel_data: Dict[str, Any],
+        start_date=None,
+        end_date=None,
+        use_date_filter=False
+    ) -> Dict[str, Any]:
+        
+        if not videos:
+            return self.get_empty_metrics()
+        
+        engagement_rate_all = self.calculate_engagement_rate(videos)
+        posting_freq_all = self.calculate_posting_frequency_for_period(videos, start_date, end_date, use_date_filter)
+        format_mix_all = self.calculate_format_mix(videos)
+        
+        if use_date_filter and start_date and end_date:
+            growth_metrics = self.calculate_date_range_growth_metrics(videos, start_date, end_date)
+        else:
+            growth_metrics = self.duration_based_growth(videos)
+        
+        return {
+            "engagement_rate": engagement_rate_all,
+            "posting_frequency_per_week": posting_freq_all,
+            "content_format_mix_percent": format_mix_all,
+            "growth": growth_metrics,
+            "total_videos_in_period": len(videos),
+            "period_metrics": {
+                "total_views": sum(v.get("view_count", 0) for v in videos),
+                "total_likes": sum(v.get("like_count", 0) for v in videos),
+                "total_comments": sum(v.get("comment_count", 0) for v in videos),
+                "avg_views_per_video": sum(v.get("view_count", 0) for v in videos) / len(videos) if videos else 0
+            }
+        }
+
+    def calculate_date_range_growth_metrics(
+        self, 
+        videos: List[Dict[str, Any]], 
+        start_date, 
+        end_date
+    ) -> Dict[str, Any]:
+        
+        try:
+            total_days = (end_date - start_date).days + 1
+            mid_point = start_date + timedelta(days=total_days // 2)
+            
+            first_half_videos = []
+            second_half_videos = []
+            
+            for video in videos:
+                published_at = video.get("published_at")
+                if not published_at:
+                    continue
+                    
+                try:
+                    dt = datetime.fromisoformat(published_at.replace("Z", "+00:00")).date()
+                    if start_date <= dt < mid_point:
+                        first_half_videos.append(video)
+                    elif mid_point <= dt <= end_date:
+                        second_half_videos.append(video)
+                except Exception:
+                    continue
+            
+            engagement_rate_1 = self.calculate_engagement_rate(first_half_videos)
+            engagement_rate_2 = self.calculate_engagement_rate(second_half_videos)
+            
+            posting_freq_1 = self.calculate_posting_frequency_for_videos(first_half_videos, (mid_point - start_date).days)
+            posting_freq_2 = self.calculate_posting_frequency_for_videos(second_half_videos, (end_date - mid_point).days + 1)
+            
+            content_count_1 = len(first_half_videos)
+            content_count_2 = len(second_half_videos)
+            
+            format_mix_1 = self.calculate_format_mix(first_half_videos)
+            format_mix_2 = self.calculate_format_mix(second_half_videos)
+            
+            def calc_growth(current, previous):
+                if previous == 0 and current == 0:
+                    return 0.0
+                if previous == 0 and current > 0:
+                    return 100.0
+                if current == 0:
+                    return -100.0
+                return round(((current - previous) / previous) * 100, 2)
+            
+            return {
+                "engagement_rate": {
+                    "first_half": engagement_rate_1,
+                    "second_half": engagement_rate_2,
+                    "growth_percent": calc_growth(engagement_rate_2, engagement_rate_1)
+                },
+                "posting_frequency": {
+                    "first_half": posting_freq_1,
+                    "second_half": posting_freq_2,
+                    "growth_percent": calc_growth(posting_freq_2, posting_freq_1)
+                },
+                "content_count": {
+                    "first_half": content_count_1,
+                    "second_half": content_count_2,
+                    "growth_percent": calc_growth(content_count_2, content_count_1)
+                },
+                "content_format": {
+                    "first_half": format_mix_1,
+                    "second_half": format_mix_2
+                }
+            }
+            
+        except Exception as e:
+            logger.error(f"Error calculating date range growth metrics: {str(e)}")
+            return self.get_empty_growth_metrics()
+
+    def calculate_posting_frequency_for_period(
+        self, 
+        videos: List[Dict[str, Any]], 
+        start_date=None, 
+        end_date=None, 
+        use_date_filter=False
+    ) -> float:
+       
+        if not videos:
+            return 0.0
+        
+        if use_date_filter and start_date and end_date:
+            total_days = (end_date - start_date).days + 1
+            posts_per_week = (len(videos) / total_days) * 7
+            return round(posts_per_week, 2)
+        else:
+            return self.calculate_posting_frequency(videos)
+
+    def calculate_posting_frequency_for_videos(self, videos: List[Dict[str, Any]], days_period: int) -> float:
+        
+        if not videos or days_period <= 0:
+            return 0.0
+        
+        posts_per_week = (len(videos) / days_period) * 7
+        return round(posts_per_week, 2)
+
+    def create_leaderboard_with_date_metrics(
+        self, 
+        your_channel_data: Dict[str, Any], 
+        successful_competitors: List[Dict[str, Any]],
+        start_date=None,
+        end_date=None,
+        use_date_filter=False
+    ) -> List[Dict[str, Any]]:
+       
+        def extract_growth_percent(growth_data):
+            if not isinstance(growth_data, dict):
+                return 0.0
+            
+            growth_values = []
+            for metric in ["engagement_rate", "posting_frequency", "content_count"]:
+                metric_data = growth_data.get(metric, {})
+                if isinstance(metric_data, dict):
+                    growth_percent = metric_data.get("growth_percent", 0)
+                    growth_values.append(abs(growth_percent))
+            
+            return round(sum(growth_values) / len(growth_values), 2) if growth_values else 0.0
+
+        def calc_leaderboard_score(engagement_rate, posting_frequency, growth, total_videos):
+            if use_date_filter:
+                return round(
+                    (0.4 * engagement_rate) +
+                    (0.3 * posting_frequency) +
+                    (0.2 * growth) +
+                    (0.1 * min(total_videos, 50)), 2
+                )
+            else:
+                return round(
+                    (0.5 * engagement_rate) +
+                    (0.2 * posting_frequency) +
+                    (0.3 * growth), 2
+                )
+
+        leaderboard_entries = []
+        all_channels = [your_channel_data] + successful_competitors
+        
+        for channel in all_channels:
+            engagement_rate = float(channel.get("engagement_rate", 0))
+            posting_frequency = float(channel.get("posting_frequency_per_week", 0))
+            growth_data = channel.get("growth", {})
+            growth_percent = extract_growth_percent(growth_data)
+            total_videos = channel.get("total_videos_in_period", 0)
+            
+            leaderboard_score = calc_leaderboard_score(
+                engagement_rate, posting_frequency, growth_percent, total_videos
+            )
+            
+            entry = {
+                "channel_id": channel.get("channel_id"),
+                "channel_name": channel.get("channel_name"),
+                "engagement_rate": round(engagement_rate, 2),
+                "posting_frequency_per_week": posting_frequency,
+                "growth_percent": growth_percent,
+                "total_videos_in_period": total_videos,
+                "leaderboard_score": leaderboard_score,
+                "is_your_channel": channel.get("is_your_channel", False)
+            }
+            
+            period_metrics = channel.get("period_metrics", {})
+            if period_metrics:
+                entry.update({
+                    "avg_views_per_video": round(period_metrics.get("avg_views_per_video", 0), 0),
+                    "total_views_in_period": period_metrics.get("total_views", 0),
+                    "total_engagement_in_period": period_metrics.get("total_likes", 0) + period_metrics.get("total_comments", 0)
+                })
+            
+            leaderboard_entries.append(entry)
+        
+        leaderboard_sorted = sorted(leaderboard_entries, key=lambda x: x["leaderboard_score"], reverse=True)
+        
+        for idx, entry in enumerate(leaderboard_sorted, 1):
+            entry["ranking"] = idx
+        
+        return leaderboard_sorted
+
+    def get_empty_growth_metrics(self) -> Dict[str, Any]:
+        
+        return {
+            "engagement_rate": {"first_half": 0.0, "second_half": 0.0, "growth_percent": 0.0},
+            "posting_frequency": {"first_half": 0.0, "second_half": 0.0, "growth_percent": 0.0},
+            "content_count": {"first_half": 0, "second_half": 0, "growth_percent": 0.0},
+            "content_format": {
+                "first_half": {"video": 0, "short": 0, "live": 0, "long_form": 0},
+                "second_half": {"video": 0, "short": 0, "live": 0, "long_form": 0}
+            }
+        }
+
+    def duration_based_growth(self, videos: List[Dict[str, Any]]) -> Dict[str, Any]:
+        
+        if not videos:
+            return self.get_empty_growth_metrics()
+            
+        now = datetime.now(timezone.utc)
+        d = self.duration
+
+        if d == 14:
+            period_1 = (0, 7)
+            period_2 = (7, 14)
+        else:
+            period_1 = (0, 30)
+            period_2 = (30, 60)
+            
+        videos_1 = []
+        videos_2 = []
+        
+        for v in videos:
+            published_at = v.get("published_at")
+            if not published_at:
+                continue
+            try:
+                dt = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+            except Exception:
+                continue
+            delta_days = (now - dt).days
+            if period_1[0] <= delta_days < period_1[1]:
+                videos_1.append(v)
+            elif period_2[0] <= delta_days < period_2[1]:
+                videos_2.append(v)
+
+        # Calculate metrics for each period
+        engagement_rate_1 = self.calculate_engagement_rate(videos_1)
+        engagement_rate_2 = self.calculate_engagement_rate(videos_2)
+        
+        posting_freq_1 = self.calculate_posting_frequency(videos_1)
+        posting_freq_2 = self.calculate_posting_frequency(videos_2)
+        
+        content_count_1 = len(videos_1)
+        content_count_2 = len(videos_2)
+        
+        format_mix_1 = self.calculate_format_mix(videos_1)
+        format_mix_2 = self.calculate_format_mix(videos_2)
+
+        def calc_growth(current, previous):
+            if previous == 0 and current == 0:
+                return 0.0
+            if previous == 0 and current > 0:
+                return 100.0
+            if current == 0:
+                return 0.0
+            percent = ((current - previous) / previous) * 100
+            if percent <= 0:
+                return 0.0
+            elif percent >= 100:
+                return 100.0
+            else:
+                return round(percent, 2)
+
+        return {
+            "engagement_rate": {
+                "first_half": engagement_rate_2,  # More recent period
+                "second_half": engagement_rate_1,  # Older period
+                "growth_percent": calc_growth(engagement_rate_2, engagement_rate_1)
+            },
+            "posting_frequency": {
+                "first_half": posting_freq_2,
+                "second_half": posting_freq_1,
+                "growth_percent": calc_growth(posting_freq_2, posting_freq_1)
+            },
+            "content_count": {
+                "first_half": content_count_2,
+                "second_half": content_count_1,
+                "growth_percent": calc_growth(content_count_2, content_count_1)
+            },
+            "content_format": {
+                "first_half": format_mix_2,
+                "second_half": format_mix_1
+            }
+        }
 
 
