@@ -17,3 +17,4 @@ def subscribe_to_channel(channel_id: str, callback_url: str):
         return response.status_code in (202, 204)
     except Exception as e:
         return False
+
