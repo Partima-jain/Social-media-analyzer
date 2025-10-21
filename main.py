@@ -2,6 +2,7 @@ from typing import Optional,List
 from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response,File, Form,Body, Cookie
 from fastapi.responses import PlainTextResponse,RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
 from pathlib import Path
 import shutil
 import requests
@@ -1186,17 +1187,25 @@ def get_youtube_videos(request:YoutubeVideoRequest,
         raise HTTPException(status_code=500, detail=f"Error While Fetching: {e}")
 
 @app.get("/webhook/youtube")
-async def verify_websub(hub_mode: str = "", hub_challenge: str = "", hub_topic: str = ""):
-    if hub_mode == "subscribe":
-        return PlainTextResponse(content=hub_challenge)
-    return {"status_code": 400}
+async def verify_websub(request: Request):
+    hub_mode = request.query_params.get("hub.mode")
+    hub_challenge = request.query_params.get("hub.challenge")
+    hub_topic = request.query_params.get("hub.topic")
+
+    if hub_mode == "subscribe" and hub_challenge:
+        print(f"Verification received for topic: {hub_topic}")
+        return PlainTextResponse(content=hub_challenge, status_code=200)
+
+    return JSONResponse({"error": "Invalid verification request"}, status_code=400)
+
 
 @app.post("/webhook/youtube")
 async def video_uploaded(request: Request):
-    print("Received YouTube webhook notification")
-    
+    print("📩 Received YouTube webhook notification")
+
     body = await request.body()
-    print("RAW Webhook Body:\n", body.decode(errors="replace"))
+    body_text = body.decode(errors="replace")
+    print("RAW Webhook Body:\n", body_text)
 
     try:
         root = ET.fromstring(body)
@@ -1211,19 +1220,24 @@ async def video_uploaded(request: Request):
         channel_id_elem = entry.find(f"{namespace_yt}channelId")
         channel_id = channel_id_elem.text if channel_id_elem is not None else ""
 
+        title_elem = entry.find(f"{namespace_atom}title")
+        video_title = title_elem.text if title_elem is not None else "Untitled"
+
+        print(f"New video detected for channel {channel_id}: {video_title}")
+
         if channel_id:
             youtube_data = get_youtube_data(channel_id=channel_id)
-            
+
             if youtube_data.get('error'):
                 error_msg = youtube_data['error'].lower()
                 raise HTTPException(status_code=404, detail=f"Error Occured: {error_msg}")
-                
+
             channel_data = youtube_data.get('channel_data', {})
             video_data = youtube_data.get('video_data', [])
             playlist_data = youtube_data.get('playlist_data', [])
-            
+
             video_analytics = compute_video_analytics(video_data)
-            
+
             response = {
                 "success": True,
                 "channel_id": channel_id,
@@ -2336,57 +2350,106 @@ def instagram_videos_with_follower_gain(request: PeakTimeInstagram,
 @app.get("/webhook/instagram")
 async def verify_webhook(request: Request):
     params = request.query_params
+    log.info(f"Webhook verification request: {params}")
    
-    if (
-        params.get("hub.mode") == "subscribe"
-        and params.get("hub.verify_token") == INSTAGRAM_VERIFY_TOKEN
-    ):
-        challenge = params.get("hub.challenge")
+    mode = params.get("hub.mode")
+    token = params.get("hub.verify_token")
+    challenge = params.get("hub.challenge")
+    
+    if mode == "subscribe" and token == INSTAGRAM_VERIFY_TOKEN:
+        log.info("Webhook verified successfully!")
         return Response(content=challenge, media_type="text/plain")
+
+    log.warning(f"Webhook verification failed. Mode: {mode}, Token match: {token == INSTAGRAM_VERIFY_TOKEN}")
     return Response(status_code=403)
+
 
 @app.post("/webhook/instagram")
 async def instagram_webhook(request: Request):
     try:
         body = await request.json()
-        print("Instagram Webhook Payload:", body)
+        log.info(f"Instagram Webhook Payload: {body}")
+
+        object_type = body.get("object")
+        log.info(f"Webhook object type: {object_type}")
 
         for entry in body.get("entry", []):
             ig_user_id = entry.get("id")
+            time = entry.get("time")
             changes = entry.get("changes", [])
+            
+            log.info(f"Processing entry for ig_user_id={ig_user_id}, changes count={len(changes)}")
 
             for change in changes:
-                if change.get("field") == "feed":
+                field = change.get("field")
+                value = change.get("value")
+                
+                log.info(f"Change detected - Field: {field}, Value: {value}")
+                
+                if field in ["feed", "media"]:
                     try:
-                        
                         creds = InstagramDatabase.get_instagram_credentials_by_ig_id(ig_user_id)
                         if creds:
                             user_id = creds.get("user_id")
-
+                            log.info(f"Found credentials for user_id={user_id}")
+                            
+                            # Sync data
                             fetch_and_store_instagram_data(user_id)
-                            print(f"Synced Instagram data for user_id={user_id}, ig_id={ig_user_id}")
+                            log.info(f"Successfully synced Instagram data for user_id={user_id}, ig_id={ig_user_id}")
+                        else:
+                            log.warning(f"No credentials found for ig_user_id={ig_user_id}")
+                            
                     except Exception as e:
-                        print(f"Error handling Instagram webhook for ig_user_id={ig_user_id}: {e}")
+                        log.error(f"Error handling Instagram webhook for ig_user_id={ig_user_id}: {e}", exc_info=True)
+                else:
+                    log.info(f"Ignoring field: {field}")
 
         return {"status": "received"}
 
     except Exception as e:
-        print(f"Webhook error: {e}")
+        log.error(f"Webhook error: {e}", exc_info=True)
         return {"status": "error", "message": str(e)}
 
 
-def subscribe_page_to_instagram(page_id: str, page_access_token: str):
-   
-    url = f"https://graph.facebook.com/v19.0/{page_id}/subscribed_apps"
+def subscribe_instagram_to_webhooks(instagram_business_account_id: str, page_access_token: str):
+  
+    url = f"https://graph.facebook.com/v19.0/{instagram_business_account_id}/subscribed_apps"
+    
     params = {
-        "subscribed_fields": "feed",
+        "subscribed_fields": "feed,comments,mentions,media",
         "access_token": page_access_token
     }
+    
+    log.info(f"Subscribing Instagram account {instagram_business_account_id} to webhooks...")
     resp = requests.post(url, data=params)
+    
     try:
-        return resp.json()
-    except Exception:
-        return {"error": "invalid_response", "text": resp.text}
+        result = resp.json()
+        log.info(f"Subscription response: {result}")
+        return result
+    except Exception as e:
+        log.error(f"Error parsing subscription response: {e}")
+        return {"error": "invalid_response", "text": resp.text, "status_code": resp.status_code}
+
+
+def get_instagram_business_account_id(page_id: str, page_access_token: str):
+   
+    url = f"https://graph.facebook.com/v19.0/{page_id}"
+    params = {
+        "fields": "instagram_business_account",
+        "access_token": page_access_token
+    }
+    
+    resp = requests.get(url, params=params)
+    data = resp.json()
+    
+    if "instagram_business_account" in data:
+        ig_account_id = data["instagram_business_account"]["id"]
+        log.info(f"Found Instagram Business Account ID: {ig_account_id}")
+        return ig_account_id
+    else:
+        log.error(f"No Instagram Business Account linked to page {page_id}")
+        return None
 
 @app.post("/youtube/competitor-analysis")
 async def youtube_competitor_analysis(request: CompetitorAnalysisRequest,
