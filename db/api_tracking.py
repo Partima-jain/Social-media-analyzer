@@ -11,7 +11,7 @@ ENDPOINT_SCREEN_MAP = {
     "Virality Predictor": ["/virality-predictor", "/image-analysis", "/video-virality"],
     "Engagement Heatmap": ["/comment-analyze", "/peak-time", "/peak-time-instagram"],
     "Influence Network Map": ["/collaboration-suggestions", "/growth-suggestions"],
-    "Podcast Analytics": ["/podcast-results", "/guest-performance"],
+    "Podcast Analytics": ["/podcast-results", "/guest-performance","/youtube-video-analysis"],
     "Competitor Scorecard": ["/youtube/competitor-analysis", "/competitor-data"],
     "Link Tracker": ["/shorten-link", "/short-link/analytics", "/analytics/all"]
 }

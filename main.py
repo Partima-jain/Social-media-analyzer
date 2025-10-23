@@ -1567,6 +1567,35 @@ async def image_analysis(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
 
+@app.post("/youtube-video-analysis")
+def analyze_youtube_videoid(
+    payload: dict,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)
+):
+    try:
+        from utils.youtube_video_analysis import calculate_single_video_performance, extract_video_id_from_url
+
+        video_url = payload.get("video_url")
+        if not video_url or not isinstance(video_url, str):
+            raise HTTPException(status_code=400, detail="Valid video_url is required")
+
+        video_id = extract_video_id_from_url(video_url.strip())
+        video_details = get_video_details([video_id])
+        if not video_details:
+            raise HTTPException(status_code=404, detail="Video not found or could not fetch video details")
+
+        video_data = video_details[0]
+        guest_name = extract_guest_name_from_video(video_data) or video_data.get("title", "Unknown Guest")
+
+        performance = calculate_single_video_performance(video_data, guest_name)
+
+        return performance
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"YouTube video analysis failed: {e}")
+
+
 @app.get("/connect-instagram")
 async def connect_instagram_business(user_id: int):
     
