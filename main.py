@@ -1618,7 +1618,12 @@ def analyze_youtube_videoid(
 
         def analyze_comment_sentiment(comment_texts):
             if not comment_texts:
-                return {"positive": 0, "negative": 0, "neutral": 0, "total": 0}
+                return {
+                    "positive": 0,
+                    "negative": 0, 
+                    "neutral": 0,
+                    "total": 0,
+                }
             
             total = len(comment_texts)
             log.info(f"Analyzing sentiment for {total} comments")
@@ -1657,11 +1662,15 @@ def analyze_youtube_videoid(
                             'polarity': 0,
                             'subjectivity': 0
                         })
+
+            positive_count = len(sentiment_results['positive'])
+            negative_count = len(sentiment_results['negative'])
+            neutral_count = len(sentiment_results['neutral'])
             
             result = {
-                "positive": len(sentiment_results['positive']),
-                "negative": len(sentiment_results['negative']),
-                "neutral": len(sentiment_results['neutral']),
+                "positive": round((positive_count / total) * 100, 2) if total > 0 else 0,
+                "negative": round((negative_count / total) * 100, 2) if total > 0 else 0,
+                "neutral": round((neutral_count / total) * 100, 2) if total > 0 else 0,
                 "total": total
             }
             
