@@ -390,7 +390,11 @@ async def logout(
 async def forgot_password(email_data: ForgotPassword):
     try:
         if not validate_email(email_data.email):
-            raise HTTPException(status_code=400, detail="Invalid email format")
+            return UserResponse(
+                message="Invalid email format",
+                status=False,
+                error="INVALID_EMAIL_FORMAT"
+            )
         
         users = execute_query(
             "SELECT * FROM users WHERE email = :email", 
@@ -398,59 +402,99 @@ async def forgot_password(email_data: ForgotPassword):
         )
         
         if not users:
-            raise HTTPException(status_code=401, detail="Invalid email")
+            return UserResponse(
+                message="Invalid email",
+                status=False,
+                error="INVALID_EMAIL"
+            )
 
         otp = generate_otp()
         if not otp:
-            raise HTTPException(status_code=500, detail="Failed to generate OTP")
+            return UserResponse(
+                message="Failed to generate OTP",
+                status=False,
+                error="OTP_GENERATION_FAILED"
+            )
+            
         update_result = execute_query(
             "UPDATE users SET otp = :otp WHERE email = :email",
             {"otp": otp, "email": email_data.email}
         )
+        
         if not update_result:
-            raise HTTPException(status_code=500, detail="Failed to update OTP in database")
+            return UserResponse(
+                message="Failed to update OTP in database",
+                status=False,
+                error="DATABASE_ERROR"
+            )
+            
         try:
             email_sent = send_email_otp(email_data.email, otp)
             if not email_sent:
-                raise HTTPException(status_code=500, detail="Failed to send OTP email")
+                return UserResponse(
+                    message="Failed to send OTP on email",
+                    status=False,
+                    error="EMAIL_SEND_FAILED"
+                )
         except Exception as email_error:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Email sending failed for {email_data.email}: {email_error}"
+            return UserResponse(
+                message=f"Email sending failed for {email_data.email}",
+                status=False,
+                error="EMAIL_SEND_ERROR"
             )
             
         return UserResponse(
-            message="OTP sent successfully you can check your email",
+            message="OTP sent successfully to your email",
             status=True
         )
         
     except Exception as e:
         log.error(f"Error in forgot password for {email_data.email}: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Internal server error: {e}"
+        return UserResponse(
+            message="An unexpected error occurred",
+            status=False,
+            error="INTERNAL_SERVER_ERROR"
         )
 
 @app.post("/users/social-login", response_model=UserResponse)
 async def social_login(social_data: SocialLogin):
     try:
         if not validate_email(social_data.email):
-            raise HTTPException(status_code=400, detail="Invalid email format")
-
+            return UserResponse(
+                message="Invalid email format",
+                status=False,
+                error="INVALID_EMAIL_FORMAT"
+            )
         users = execute_query(
-            "SELECT * FROM users WHERE email = :email", 
+            "SELECT * FROM users WHERE email = :email",
             {"email": social_data.email}
         )
-        
+
         if not users:
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid email"
+            return UserResponse(
+                message="No account found with this email",
+                status=False,
+                error="ACCOUNT_NOT_FOUND"
             )
-        
+
         user = users[0]
-        
+        if not user.get('is_active', 1):
+            return UserResponse(
+                message="Account is deactivated. Please contact support.",
+                status=False,
+                error="ACCOUNT_DEACTIVATED"
+            )
+
+        if not user['is_verified']:
+            return UserResponse(
+                message="Email not verified. Please verify your email first.",
+                status=False,
+                error="EMAIL_NOT_VERIFIED"
+            )
+
         token = create_access_token(data={"userId": user['id']})
+        
+        log.info(f"Successful social login for user {user['id']}")
         
         return UserResponse(
             message="Social login successful",
@@ -460,20 +504,29 @@ async def social_login(social_data: SocialLogin):
         )
         
     except Exception as e:
-        print(f"Error in social login: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail="Internal server error"
+        log.error(f"Social login failed for {social_data.email}: {e}")
+        return UserResponse(
+            message="An unexpected error occurred during social login",
+            status=False,
+            error="SOCIAL_LOGIN_FAILED"
         )
 
 @app.post("/users/verify-otp", response_model=UserResponse)
 async def verify_otp(otp_data: VerifyOTP):
     try:
         if not validate_email(otp_data.email):
-            raise HTTPException(status_code=400, detail="Invalid email format")
+            return UserResponse(
+                message="Invalid email format",
+                status=False,
+                error="INVALID_EMAIL_FORMAT"
+            )
         
         if not otp_data.otp:
-            raise HTTPException(status_code=400, detail="OTP cannot be empty")
+            return UserResponse(
+                message="OTP cannot be empty",
+                status=False,
+                error="EMPTY_OTP"
+            )
         
         users = execute_query(
             "SELECT * FROM users WHERE email = :email AND otp = :otp",
@@ -481,31 +534,60 @@ async def verify_otp(otp_data: VerifyOTP):
         )
         
         if not users:
-            raise HTTPException(status_code=401, detail="Invalid email or otp")
-
+            return UserResponse(
+                message="Invalid email or otp.",
+                status=False,
+                error="INVALID_OTP"
+            )
+            
         return UserResponse(
             message="OTP verified successfully",
             status=True
         )
        
     except Exception as e:
-        print(f"Error in verify OTP: {e}")
-        raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
+        log.error(f"OTP verification failed for {otp_data.email}: {e}")
+        return UserResponse(
+            message="An unexpected error occurred during OTP verification",
+            status=False,
+            error="OTP_VERIFICATION_FAILED"
+        )
 
 @app.post("/users/change-password", response_model=UserResponse)
 async def change_password(password_data: ChangePassword):
     try:
         if not validate_email(password_data.email):
-            raise HTTPException(status_code=400, detail="Invalid email format")
+            return UserResponse(
+                message="Invalid email format", 
+                status=False,
+                error="INVALID_EMAIL_FORMAT"
+            )
+
         if not password_data.password:
-            raise HTTPException(status_code=400, detail="Password cannot be empty")
+            return UserResponse(
+                message="New password cannot be empty",
+                status=False,
+                error="EMPTY_PASSWORD"
+            )
+
+        if len(password_data.password) < 8:
+            return UserResponse(
+                message="Password must be at least 8 characters long",
+                status=False,
+                error="PASSWORD_TOO_SHORT"
+            )
         
         users = execute_query(
             "SELECT * FROM users WHERE email = :email", 
             {"email": password_data.email}
         )
+
         if not users:
-            raise HTTPException(status_code=401, detail="Invalid email")
+            return UserResponse(
+                message="No account found with this email",
+                status=False,
+                error="ACCOUNT_NOT_FOUND"
+            )
 
         hashed_password = hash_password(password_data.password)
         
@@ -514,12 +596,19 @@ async def change_password(password_data: ChangePassword):
             {"password": hashed_password, "email": password_data.email}
         )
         
+        log.info(f"Password changed successfully for {password_data.email}")
+        
         return UserResponse(
             message="Password changed successfully",
             status=True
         )
     except Exception as e:
-        raise HTTPException(status_code=500,detail=f"Internal server error: {e}")
+        log.error(f"Password change failed for {password_data.email}: {e}")
+        return UserResponse(
+            message="An unexpected error occurred while changing password",
+            status=False,
+            error="PASSWORD_CHANGE_FAILED"
+        )
 
 @app.post("/users/upload")
 async def upload_file(
@@ -700,8 +789,8 @@ async def analyze_brand(
         has_instagram = bool(instagram_username and instagram_username.strip())
         has_youtube = bool(youtube_channel_id and youtube_channel_id.strip())
 
-        insta_data = create_default_metrics("instagram")
-        yt_data = create_default_metrics("youtube")
+        insta_data = create_default_metrics("instagram") if has_instagram else {} if has_instagram else {}
+        yt_data = create_default_metrics("youtube") if has_youtube else {} if has_youtube else {}
 
         if has_instagram:
             if instagram_username != "":
@@ -811,34 +900,34 @@ async def analyze_brand(
         tier = get_influencer_tier(total_followers)
 
         engagement_rate = get_engagement_rate(
-            insta_data if has_instagram and instagram_username != "" else None,
-            yt_data if has_youtube and youtube_channel_id != "" else None,
+            insta_data if has_instagram and instagram_username != "" else {},
+            yt_data if has_youtube and youtube_channel_id != "" else {},
             tier
         )
         posting_consistency = get_posting_consistency(
-            insta_data if has_instagram and instagram_username != "" else None,
-            yt_data if has_youtube and youtube_channel_id != "" else None,
+            insta_data if has_instagram and instagram_username != "" else {},
+            yt_data if has_youtube and youtube_channel_id != "" else {},
             tier
         )
         follower_growth = get_follower_growth(
-            insta_data if has_instagram and instagram_username != "" else None,
-            yt_data if has_youtube and youtube_channel_id != "" else None,
+            insta_data if has_instagram and instagram_username != "" else {},
+            yt_data if has_youtube and youtube_channel_id != "" else {},
             tier,
             username=instagram_username if has_instagram and instagram_username != "" else None,
             channel_id=youtube_channel_id if has_youtube and youtube_channel_id != "" else None
         )
         platform_diversity = get_platform_diversity(
-            insta_data if has_instagram and instagram_username != "" else None,
-            yt_data if has_youtube and youtube_channel_id != "" else None
+            insta_data if has_instagram and instagram_username != "" else {},
+            yt_data if has_youtube and youtube_channel_id != "" else {}
         )
         content_velocity = get_content_velocity(
-            insta_data if has_instagram and instagram_username != "" else None,
-            yt_data if has_youtube and youtube_channel_id != "" else None,
+            insta_data if has_instagram and instagram_username != "" else {},
+            yt_data if has_youtube and youtube_channel_id != "" else {},
             tier
         )
         weekly_progress = get_weekly_progress(
-            insta_data if has_instagram and instagram_username != "" else None,
-            yt_data if has_youtube and youtube_channel_id != "" else None,
+            insta_data if has_instagram and instagram_username != "" else {},
+            yt_data if has_youtube and youtube_channel_id != "" else {},
             username=instagram_username if has_instagram and instagram_username != "" else None,
             channel_id=youtube_channel_id if has_youtube and youtube_channel_id != "" else None
         )
