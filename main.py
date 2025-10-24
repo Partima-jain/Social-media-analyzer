@@ -2432,9 +2432,88 @@ def guest_performance(payload: dict,
         if not guest_name:
             raise HTTPException(status_code=400, detail="guest_name is required")
 
+        def get_top_comments(video_id, limit=50):
+            YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
+            if not YOUTUBE_API_KEY:
+                log.warning("No YouTube API key found")
+                return []
+            
+            url = (
+                f"https://www.googleapis.com/youtube/v3/commentThreads"
+                f"?part=snippet&videoId={video_id}&maxResults={limit}&order=relevance&key={YOUTUBE_API_KEY}"
+            )
+            
+            try:
+                resp = requests.get(url, timeout=10)
+                if resp.status_code != 200:
+                    log.error(f"YouTube API error: {resp.status_code} - {resp.text}")
+                    return []
+                    
+                data = resp.json()
+                comments = []
+                for item in data.get("items", []):
+                    snippet = item.get("snippet", {}).get("topLevelComment", {}).get("snippet", {})
+                    comment_text = snippet.get("textDisplay", "")
+                    if comment_text:
+                        comments.append({
+                            "text": comment_text,
+                            "likeCount": snippet.get("likeCount", 0)
+                        })
+                
+                comments = sorted(comments, key=lambda x: x["likeCount"], reverse=True)
+                return comments[:limit]
+                
+            except Exception as e:
+                log.error(f"Error fetching comments: {e}")
+                return []
+
+        def analyze_comments_sentiment(comments):
+            from utils.comment_analysis import rule_based_sentiment, clean_text
+            
+            if not comments:
+                return {
+                    "positive": 0,
+                    "negative": 0,
+                    "neutral": 0,
+                    "total": 0
+                }
+            
+            total = len(comments)
+            sentiment_results = {'positive': 0, 'negative': 0, 'neutral': 0}
+            
+            for comment in comments:
+                cleaned = clean_text(comment["text"])
+                result = rule_based_sentiment(cleaned)
+                if result:
+                    sentiment_results[result['sentiment']] += 1
+                else:
+                    sentiment_results['neutral'] += 1
+             
+            return {
+                "positive":  round((sentiment_results['positive'] / total) * 100, 2) if total > 0 else 0,
+                "negative": round((sentiment_results['negative'] / total) * 100, 2) if total > 0 else 0,
+                "neutral": round((sentiment_results['neutral'] / total) * 100, 2) if total > 0 else 0,
+                "total": total
+            }
+
         video_ids = search_guest_episodes(guest_name, max_results=10)
         stats = fetch_video_stats(video_ids)
         performance = calculate_guest_performance(stats, guest_name)
+
+        all_video_comments = []
+        video_sentiments = {}
+        
+        for video in performance.get("videos", []):
+            video_id = video.get("videoId")
+            if video_id:
+                comments = get_top_comments(video_id)
+                if comments:
+                    video_sentiments[video_id] = analyze_comments_sentiment(comments)
+                    all_video_comments.extend(comments)
+                    video["comments_sentiment"] = video_sentiments[video_id]
+
+        overall_sentiment = analyze_comments_sentiment(all_video_comments)
+        performance["overall_comments_sentiment"] = overall_sentiment
 
         video_details = get_video_details(video_ids) if video_ids else []
         desc_map = {v.get("videoId"): v.get("description", "") for v in video_details}
@@ -2466,9 +2545,10 @@ def guest_performance(payload: dict,
             "suggested_questions": suggested_questions,
             "niche": niche
         }
+
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Guest performance analysis failed: {e}")
-        
+    
 @app.post("/peak-time-instagram")
 def peak_time_instagram(request: PeakTimeInstagram,
     current_user: int = Depends(get_current_user),
