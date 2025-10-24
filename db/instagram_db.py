@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta
-from sqlalchemy import Column, Integer, String, DateTime, Boolean, ForeignKey
+from sqlalchemy import Column, Integer, String, DateTime, Boolean, ForeignKey, text
 from sqlalchemy.orm import Session, sessionmaker
 from .models import Base, InstagramCredentials, InstagramData, create_instagram_media_table
 from typing import Optional, Dict, Any
@@ -64,24 +64,20 @@ class InstagramDatabase:
             from sqlalchemy import text
             
             with engine.connect() as conn:
-                # First, check if this is the first account for the user
                 existing_accounts = conn.execute(
                     text("SELECT COUNT(*) as count FROM instagram_credentials WHERE user_id = :user_id"),
                     {"user_id": user_id}
                 ).mappings().first()
                 
-                # If this is the first account, make it selected by default
                 if existing_accounts["count"] == 0:
                     is_selected = True
                 
-                # If this account should be selected, unselect all others
                 if is_selected:
                     conn.execute(
                         text("UPDATE instagram_credentials SET is_selected = FALSE WHERE user_id = :user_id"),
                         {"user_id": user_id}
                     )
                 
-                # Insert or update the account
                 result = conn.execute(
                     text("""
                         INSERT INTO instagram_credentials (
@@ -205,7 +201,6 @@ class InstagramDatabase:
     
     @staticmethod
     def get_selected_instagram_account(user_id: int):
-        """Get the currently selected Instagram account for a user"""
         try:
             from db import engine
             from sqlalchemy import text
@@ -238,7 +233,6 @@ class InstagramDatabase:
     
     @staticmethod
     def set_selected_instagram_account(user_id: int, username: str):
-        """Set which Instagram account should be selected"""
         try:
             from db import engine
             from sqlalchemy import text
@@ -568,3 +562,100 @@ class InstagramDatabase:
         except Exception as e:
             log.error(f"Error fetching Instagram credentials by username: {e}")
             return None
+    
+    @staticmethod
+    def create_video_table_for_username(username: str):
+        try:
+            table_name = f"instagram_{username}_videos"
+            sanitized_name = ''.join(c if c.isalnum() or c == '_' else '_' for c in table_name)
+            
+            with engine.connect() as conn:
+                conn.execute(text(f"""
+                    CREATE TABLE IF NOT EXISTS `{sanitized_name}` (
+                        id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                        instagram_id VARCHAR(255),
+                        video_id VARCHAR(255),
+                        caption TEXT,
+                        media_url TEXT,
+                        thumbnail_url TEXT,
+                        permalink VARCHAR(512),
+                        timestamp DATETIME,
+                        media_type VARCHAR(50),
+                        like_count INT DEFAULT 0,
+                        comment_count INT DEFAULT 0,
+                        view_count INT DEFAULT 0,
+                        engagement_rate FLOAT DEFAULT 0,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                        UNIQUE KEY unique_video (instagram_id, video_id),
+                        INDEX idx_timestamp (timestamp)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                """))
+                conn.commit()
+                return sanitized_name
+        except Exception as e:
+            log.error(f"Error creating video table for {username}: {e}")
+            return None
+
+    @staticmethod
+    def store_videos_for_username(username: str, instagram_id: str, videos: list):
+        try:
+            table_name = InstagramDatabase.create_video_table_for_username(username)
+            if not table_name:
+                return False
+            
+            with engine.connect() as conn:
+                for video in videos:
+                    try:
+                        timestamp_str = video.get("timestamp", "")
+                        if timestamp_str:
+                            timestamp = datetime.strptime(
+                                timestamp_str.split('+')[0], 
+                                '%Y-%m-%dT%H:%M:%S'
+                            ).strftime('%Y-%m-%d %H:%M:%S')
+                        else:
+                            timestamp = datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')
+                    except Exception as e:
+                        log.warning(f"Error parsing timestamp {timestamp_str}: {e}")
+                        timestamp = datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')
+
+                    video_data = {
+                        "instagram_id": instagram_id,
+                        "video_id": video.get("id"),
+                        "caption": video.get("caption"),
+                        "media_url": video.get("media_url"),
+                        "thumbnail_url": video.get("thumbnail_url"),
+                        "permalink": video.get("permalink"),
+                        "timestamp": timestamp,
+                        "media_type": video.get("media_type"),
+                        "like_count": video.get("like_count", 0),
+                        "comment_count": video.get("comments_count", 0),
+                        "view_count": video.get("view_count", 0),
+                        "engagement_rate": video.get("engagement_rate", 0)
+                    }
+                    
+                    conn.execute(
+                        text(f"""
+                            INSERT INTO {table_name}
+                            (instagram_id, video_id, caption, media_url, thumbnail_url,
+                            permalink, timestamp, media_type, like_count, comment_count,
+                            view_count, engagement_rate)
+                            VALUES
+                            (:instagram_id, :video_id, :caption, :media_url, :thumbnail_url,
+                            :permalink, :timestamp, :media_type, :like_count, :comment_count,
+                            :view_count, :engagement_rate)
+                            ON DUPLICATE KEY UPDATE
+                            caption = VALUES(caption),
+                            like_count = VALUES(like_count),
+                            comment_count = VALUES(comment_count),
+                            view_count = VALUES(view_count),
+                            engagement_rate = VALUES(engagement_rate),
+                            updated_at = CURRENT_TIMESTAMP
+                        """),
+                        video_data
+                    )
+                conn.commit()
+            return True
+        except Exception as e:
+            log.error(f"Error storing videos for {username}: {e}")
+            return False
