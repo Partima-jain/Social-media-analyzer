@@ -1571,16 +1571,111 @@ async def image_analysis(
 def analyze_youtube_videoid(
     payload: dict,
     current_user: int = Depends(get_current_user),
-    log: None = Depends(log_api_usage)
+    api_log: None = Depends(log_api_usage)
 ):
     try:
         from utils.youtube_video_analysis import calculate_single_video_performance, extract_video_id_from_url
+        from utils.comment_analysis import rule_based_sentiment, clean_text, analyze_sentiment_batch
+        
+        def get_top_liked_comments(video_id, limit=50):
+            import os
+            import requests
+            YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
+            if not YOUTUBE_API_KEY:
+                log.warning("No YouTube API key found for comment fetching")
+                return []
+            
+            url = (
+                f"https://www.googleapis.com/youtube/v3/commentThreads"
+                f"?part=snippet&videoId={video_id}&maxResults={limit}&order=relevance&key={YOUTUBE_API_KEY}"
+            )
+            
+            try:
+                resp = requests.get(url, timeout=10)
+                if resp.status_code != 200:
+                    log.error(f"YouTube API error for comments: {resp.status_code} - {resp.text}")
+                    return []
+                    
+                data = resp.json()
+                comments = []
+                
+                for item in data.get("items", []):
+                    snippet = item.get("snippet", {}).get("topLevelComment", {}).get("snippet", {})
+                    comment_text = snippet.get("textDisplay", "")
+                    if comment_text:
+                        comments.append({
+                            "text": comment_text,
+                            "likeCount": snippet.get("likeCount", 0)
+                        })
+                
+                comments = sorted(comments, key=lambda x: x["likeCount"], reverse=True)
+                log.info(f"Successfully fetched {len(comments)} comments for video {video_id}")
+                return comments[:limit]
+                
+            except Exception as e:
+                log.error(f"Error fetching comments: {e}")
+                return []
+
+        def analyze_comment_sentiment(comment_texts):
+            if not comment_texts:
+                return {"positive": 0, "negative": 0, "neutral": 0, "total": 0}
+            
+            total = len(comment_texts)
+            log.info(f"Analyzing sentiment for {total} comments")
+            
+            sentiment_results = {'positive': [], 'negative': [], 'neutral': []}
+            batch_size = 10
+            
+            to_analyze_with_gpt = []
+            rule_based_results = []
+
+            for comment in comment_texts:
+                cleaned = clean_text(comment)
+                rule_result = rule_based_sentiment(cleaned)
+                if rule_result:
+                    rule_result['text'] = cleaned
+                    rule_based_results.append(rule_result)
+                else:
+                    to_analyze_with_gpt.append(cleaned)
+
+            for result in rule_based_results:
+                sentiment_results[result['sentiment']].append(result)
+
+            for i in range(0, len(to_analyze_with_gpt), batch_size):
+                batch = to_analyze_with_gpt[i:i + batch_size]
+                try:
+                    gpt_results = analyze_sentiment_batch(batch)
+                    for result in gpt_results:
+                        if isinstance(result, dict) and 'sentiment' in result:
+                            sentiment_results[result['sentiment']].append(result)
+                except Exception as e:
+                    log.error(f"Error in GPT sentiment analysis: {e}")
+                    for comment in batch:
+                        sentiment_results['neutral'].append({
+                            'text': comment,
+                            'sentiment': 'neutral',
+                            'polarity': 0,
+                            'subjectivity': 0
+                        })
+            
+            result = {
+                "positive": len(sentiment_results['positive']),
+                "negative": len(sentiment_results['negative']),
+                "neutral": len(sentiment_results['neutral']),
+                "total": total
+            }
+            
+            log.info(f"Sentiment analysis result: {result}")
+            return result
 
         video_url = payload.get("video_url")
         if not video_url or not isinstance(video_url, str):
             raise HTTPException(status_code=400, detail="Valid video_url is required")
 
         video_id = extract_video_id_from_url(video_url.strip())
+        if not video_id:
+            raise HTTPException(status_code=400, detail="Could not extract video ID from URL")
+            
         video_details = get_video_details([video_id])
         if not video_details:
             raise HTTPException(status_code=404, detail="Video not found or could not fetch video details")
@@ -1590,11 +1685,38 @@ def analyze_youtube_videoid(
 
         performance = calculate_single_video_performance(video_data, guest_name)
 
+        comment_analysis = {"positive": 0, "negative": 0, "neutral": 0, "total": 0}
+
+        try:
+            log.info(f"Fetching comments for video ID: {video_id}")
+            comments = get_top_liked_comments(video_id)
+            
+            if comments and isinstance(comments, list) and len(comments) > 0:
+                comment_texts = []
+                for comment in comments:
+                    if isinstance(comment, dict) and "text" in comment:
+                        text = comment["text"].strip()
+                        if text:
+                            comment_texts.append(text)
+                
+                if comment_texts:
+                    log.info(f"Analyzing {len(comment_texts)} comment texts")
+                    comment_analysis = analyze_comment_sentiment(comment_texts)
+                else:
+                    log.warning("No valid comment texts found for analysis")
+            else:
+                log.warning(f"No comments fetched for video {video_id}")
+                
+        except Exception as e:
+            log.error(f"Error in comment analysis: {e}")
+
+        performance["comment_analysis"] = comment_analysis
+        
         return performance
 
     except Exception as e:
+        log.error(f"YouTube video analysis failed: {e}")
         raise HTTPException(status_code=500, detail=f"YouTube video analysis failed: {e}")
-
 
 @app.get("/connect-instagram")
 async def connect_instagram_business(user_id: int):
@@ -2422,7 +2544,6 @@ async def instagram_webhook(request: Request):
                             user_id = creds.get("user_id")
                             log.info(f"Found credentials for user_id={user_id}")
                             
-                            # Sync data
                             fetch_and_store_instagram_data(user_id)
                             log.info(f"Successfully synced Instagram data for user_id={user_id}, ig_id={ig_user_id}")
                         else:

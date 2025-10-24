@@ -56,3 +56,29 @@ def calculate_video_performance_score(views, engagement_rate):
     performance_score = (view_score * 0.6) + (engagement_score * 0.4)
     return round(performance_score, 2)
 
+def get_top_liked_comments(video_id, limit=50):
+    import os
+    import requests
+    YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
+    if not YOUTUBE_API_KEY:
+        return []
+    url = (
+        f"https://www.googleapis.com/youtube/v3/commentThreads"
+        f"?part=snippet&videoId={video_id}&maxResults={limit}&order=relevance&key={YOUTUBE_API_KEY}"
+    )
+    resp = requests.get(url, timeout=10)
+    if resp.status_code != 200:
+        return []
+    data = resp.json()
+    comments = []
+    for item in data.get("items", []):
+        snippet = item.get("snippet", {}).get("topLevelComment", {}).get("snippet", {})
+        comment_text = snippet.get("textDisplay", "")
+        if comment_text:
+            comments.append({
+                "text": comment_text,
+                "likeCount": snippet.get("likeCount", 0)
+            })
+    comments = sorted(comments, key=lambda x: x["likeCount"], reverse=True)
+    return [comment["text"] for comment in comments[:limit]]
+
