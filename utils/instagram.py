@@ -5,11 +5,12 @@ from typing import Optional, Dict, Any, List
 import json
 import time
 from datetime import datetime, timedelta
+from db.instagram_db import InstagramDatabase
 
 log = logging.getLogger(__name__)
 
 def fetch_instagram_profile_and_posts(user_id: int):
-   
+    
     creds = InstagramDatabase.get_instagram_credentials(user_id)
     if not creds:
         log.error(f"No Instagram credentials found for user_id={user_id}")
