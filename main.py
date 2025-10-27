@@ -1294,75 +1294,248 @@ def get_channel_data(
 
 @app.get("/youtube-channels")
 def get_channels():
+    start_time = time.perf_counter()
+    timings = {}
+
     try:
+        t0 = time.perf_counter()
         channels = YouTubeDatabase.get_all_channels()
+        timings["db_fetch"] = round(time.perf_counter() - t0, 3)
+
+        t1 = time.perf_counter()
+        if not channels:
+            raise HTTPException(status_code=404, detail="No channels found in database.")
+        timings["validation"] = round(time.perf_counter() - t1, 3)
+
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+
         return {
             "success": True,
             "channel_count": len(channels),
-            "channels": channels
+            "channels": channels,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
         }
+
+    except HTTPException as e:
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+        return {
+            "success": False,
+            "error": e.detail,
+            "status_code": e.status_code,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error retrieving all channels: {e}")
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+        return {
+            "success": False,
+            "error": f"Error retrieving all channels: {str(e)}",
+            "status_code": 500,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
+        }
     
+
 @app.post("/comment-analyze")
-def analyze_comments(request: CommentAnalysisRequest,
-    current_user: int = Depends(get_current_user)):
+def analyze_comments(
+    request: CommentAnalysisRequest,
+    current_user: int = Depends(get_current_user)
+):
+    start_time = time.perf_counter()
+    timings = {}
+
     try:
+        t0 = time.perf_counter()
         if not request.channel_id or not request.channel_id.strip():
             raise HTTPException(status_code=400, detail="Channel ID is required")
-        
+        timings["validation"] = round(time.perf_counter() - t0, 3)
+
+        t1 = time.perf_counter()
         recent_result = get_comment_summary(request.channel_id)
+        timings["fetch_recent_summary"] = round(time.perf_counter() - t1, 3)
+
         if recent_result:
+            total_time = round(time.perf_counter() - start_time, 3)
+            timings["total"] = total_time
+
+            log.info(f"Comment analysis timings for {request.channel_id}: " +
+                     ", ".join(f"{k}={v}s" for k, v in timings.items()))
+
             return {
                 "success": True,
-                "analysis": recent_result
+                "analysis": recent_result,
+                "source": "cache",
+                "timings": timings,
+                "timestamp": datetime.utcnow().isoformat()
             }
-            
-        results = analyze_channel(request.channel_id) 
-        print(results)
+
+        t2 = time.perf_counter()
+        results = analyze_channel(request.channel_id)
+        timings["analyze_channel"] = round(time.perf_counter() - t2, 3)
+
+        t3 = time.perf_counter()
         upsert_comment_summary(request.channel_id, results)
+        timings["db_upsert"] = round(time.perf_counter() - t3, 3)
+
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+
+        log.info(f"Comment analysis timings for {request.channel_id}: " +
+                 ", ".join(f"{k}={v}s" for k, v in timings.items()))
 
         return {
             "success": True,
-            "analysis": results
+            "analysis": results,
+            "source": "fresh",
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
+    except HTTPException as e:
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+        log.error(f"HTTP error for {request.channel_id}: {e.detail} | timings={timings}")
+        return {
+            "success": False,
+            "error": e.detail,
+            "status_code": e.status_code,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
         }
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error during analysis: {e}")
-
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+        log.exception(f"Unexpected error during comment analysis for {request.channel_id}: {e}")
+        return {
+            "success": False,
+            "error": f"Error during comment analysis: {str(e)}",
+            "status_code": 500,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+        
 @app.post("/peak-time")
-def peak_time(request: PeakTime,
-    current_user: int = Depends(get_current_user),
-    ):
+def peak_time(
+    request: PeakTime,
+    current_user: int = Depends(get_current_user)
+):
+    start_time = time.perf_counter()
+    timings = {}
+
     try:
+        t0 = time.perf_counter()
         if not request.channel_id or not request.channel_id.strip():
             raise HTTPException(status_code=400, detail="Channel ID is required")
-        channel_id = request.channel_id
+        channel_id = request.channel_id.strip()
+        timings["validation"] = round(time.perf_counter() - t0, 3)
+
+        t1 = time.perf_counter()
         result = get_best_posting_times(channel_id)
-        
+        timings["compute_peak_time"] = round(time.perf_counter() - t1, 3)
+
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+
+        log.info(
+            f"Peak-time analysis for {channel_id}: "
+            + ", ".join(f"{k}={v}s" for k, v in timings.items())
+        )
+
         return {
             "success": True,
-            "analysis": result
-        } 
+            "analysis": result,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
+    except HTTPException as e:
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+        log.warning(f"Validation/API error for {request.channel_id}: {e.detail} | timings={timings}")
+        return {
+            "success": False,
+            "error": e.detail,
+            "status_code": e.status_code,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+        log.exception(f"Unexpected error during peak-time analysis for {request.channel_id}: {e}")
+        return {
+            "success": False,
+            "error": f"Error during generation: {str(e)}",
+            "status_code": 500,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
 
 @app.post("/growth-suggestions")
-def growth_suggestion(request: GrowthSuggestion,
-    current_user: int = Depends(get_current_user),
-    ):
+def growth_suggestion(
+    request: GrowthSuggestion,
+    current_user: int = Depends(get_current_user)
+):
+    start_time = time.perf_counter()
+    timings = {}
+
     try:
+        t0 = time.perf_counter()
         if not request.channel_id or not request.channel_id.strip():
             raise HTTPException(status_code=400, detail="Channel ID is required")
-        channel_id = request.channel_id
+        channel_id = request.channel_id.strip()
+        timings["validation"] = round(time.perf_counter() - t0, 3)
+
+        t1 = time.perf_counter()
         result = get_growth_suggestions(channel_id)
+        timings["growth_suggestions"] = round(time.perf_counter() - t1, 3)
+
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+
+        log.info(
+            f"Growth suggestion analysis for {channel_id}: "
+            + ", ".join(f"{k}={v}s" for k, v in timings.items())
+        )
 
         return {
             "success": True,
-            "analysis": result
-        } 
+            "analysis": result,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
+    except HTTPException as e:
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+        log.warning(f"Validation/API error for {request.channel_id}: {e.detail} | timings={timings}")
+        return {
+            "success": False,
+            "error": e.detail,
+            "status_code": e.status_code,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+        log.exception(f"Unexpected error during growth suggestion generation for {request.channel_id}: {e}")
+        return {
+            "success": False,
+            "error": f"Error during growth suggestion generation: {str(e)}",
+            "status_code": 500,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
+        }
 
 @app.post("/youtube-carousel")
 def youtube_content_carousel(request: GrowthSuggestion, video_limit: int = 350,
