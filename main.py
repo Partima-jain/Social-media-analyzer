@@ -1001,16 +1001,22 @@ def fetch_youtube_data(
     request: YouTubeRequest,
     current_user: int = Depends(get_current_user)
 ):
+    start_time = time.perf_counter()
+    timings = {}
     try:
+        # === VALIDATION PHASE ===
+        t0 = time.perf_counter()
         if not request.youtube_channel_id or not request.youtube_channel_id.strip():
             raise HTTPException(status_code=400, detail="YouTube channel ID is required")
         video_limit = request.video_limit if request.video_limit else 200
-        
         if video_limit < 1 or video_limit > 200:
             video_limit = 200
-        
+        timings["validation"] = round(time.perf_counter() - t0, 3)
+
+        t1 = time.perf_counter()
         existing_data = YouTubeDatabase.channel_data(request.youtube_channel_id)
-        
+        timings["db_fetch"] = round(time.perf_counter() - t1, 3)
+
         if existing_data and existing_data.get('timestamp', ''):
             try:
                 data_timestamp = datetime.fromisoformat(existing_data.get('timestamp', ''))
@@ -1027,18 +1033,22 @@ def fetch_youtube_data(
                         'banner_url': existing_data.get('banner_url', ''),
                         'creation_date': existing_data.get('creation_date', '')
                     }
+                    t2 = time.perf_counter()
                         
                     video_data = existing_data.get('videos', [])
-
                     video_analytics = compute_video_analytics(video_data)
-                
+                    timings["analytics_computation"] = round(time.perf_counter() - t2, 3)
+
+                    total_time = round(time.perf_counter() - start_time, 3)
                     return {
                         "success": True,
+                        "source": "database_cache",
+                        "timings": {**timings, "total": total_time},
                         "channel_id": request.youtube_channel_id,
                         "summary": {
-                            "channel_name": channel_data.get('channel_name', 'N/A'),
                             "total_subscribers": channel_data.get('subscriber_count', 0),
                             "total_videos": channel_data.get('total_video_count', 0),
+                            "channel_name": existing_data.get('channel_name', 'N/A'),
                             "videos_analyzed": len(video_data),
                             "playlists_found": existing_data.get('playlists_found', 0)
                         },
@@ -1060,13 +1070,20 @@ def fetch_youtube_data(
                             "videos_stored": len(video_data),
                             "video_table": existing_data.get('video_table', ''),
                             "message": f"Using Data data from Database fetched : {time_difference.seconds} days ago"
-                        }
+                        },
+                        "metadata": {"cache_age_seconds": time_difference.total_seconds()}
                     }
             except Exception:
                 pass
-            
-        youtube_data = get_youtube_data(channel_id=request.youtube_channel_id,video_limit=video_limit,include_playlists=request.include_playlists)
-        
+
+        t3 = time.perf_counter()
+        youtube_data = get_youtube_data(
+            channel_id=request.youtube_channel_id,
+            video_limit=video_limit,
+            include_playlists=request.include_playlists
+        )
+        timings["youtube_api_fetch"] = round(time.perf_counter() - t3, 3)
+
         if youtube_data.get('error'):
             error_msg = youtube_data['error'].lower()
             raise HTTPException(status_code=404, detail=f"Error Occured: {error_msg}")
@@ -1075,11 +1092,34 @@ def fetch_youtube_data(
         video_data = youtube_data.get('video_data', [])
         playlist_data = youtube_data.get('playlist_data', [])
         
-        video_analytics = compute_video_analytics(video_data)
+        safe_channel_id = channel_data.get('channel_id') or request.youtube_channel_id or "Unknown"
         
+        t4 = time.perf_counter()
+        video_analytics = compute_video_analytics(video_data)
+        timings["analytics_computation"] = round(time.perf_counter() - t4, 3)
+
+        db_payload = {
+            "success": True,
+            "channel_id": safe_channel_id,
+            "channel_data": channel_data,
+            "video_data": video_data,
+            "playlist_data": playlist_data,
+            "metadata": {
+                "fetched_at": datetime.utcnow().isoformat(),
+                "video_limit_used": video_limit,
+                "playlists_included": request.include_playlists,
+                "api_quota_used": "Comprehensive data fetch uses significant API quota"
+            }
+        }
+
+        t5 = time.perf_counter()
+        storage_result = YouTubeDatabase.insert_youtube_data(db_payload)
+        timings["db_insert"] = round(time.perf_counter() - t5, 3)
+
+        total_time = round(time.perf_counter() - start_time, 3)
         response = {
             "success": True,
-            "channel_id": request.youtube_channel_id,
+            "channel_id": safe_channel_id,
             "summary": {
                 "channel_name": channel_data.get('channel_name', 'N/A'),
                 "total_subscribers": channel_data.get('subscriber_count', 0),
@@ -1091,83 +1131,166 @@ def fetch_youtube_data(
             "channel_data": channel_data,
             "video_data": video_data,
             "playlist_data": playlist_data,
-            "metadata": {
-                "fetched_at": datetime.utcnow().isoformat(),
-                "video_limit_used": video_limit,
-                "playlists_included": request.include_playlists,
-                "api_quota_used": "Comprehensive data fetch uses significant API quota"
-            }
+            "metadata": db_payload["metadata"],
+            "source": "live_api",
+            "timings": {**timings, "total": total_time},
+            "data": youtube_data,
+            "storage": storage_result
         }
-        storage_result = YouTubeDatabase.insert_youtube_data(response)
-        if not storage_result["success"]:
-            response["database_storage"] = {"success": False,"error": storage_result["error"],"message": "Failed to store data in database"}
+        
+        if not storage_result.get("success"):
+            response["database_storage"] = {
+                "success": False,
+                "error": storage_result.get("error"),
+                "message": "Failed to store data in database",
+                "channel_id": safe_channel_id
+            }
         return response
         
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
-
+        total_time = round(time.perf_counter() - start_time, 3)
+        return {
+            "success": False,
+            "error": str(e),
+            "timings": {**timings, "total": total_time}
+        }
+        
 @app.post("/youtube-channel-id")
-def get_channel_id(request: YouTubeURLRequest,
-    current_user: int = Depends(get_current_user)):
-    try:
-        if not request.youtube_url or not request.youtube_url.strip():
-            raise HTTPException(
-                status_code=400,
-                detail="YouTube URL is required"
-            )
-        
-        channel_id = get_channel_id_from_url(request.youtube_url.strip())
-        channel_name = None
-        profile_picture = None
+def get_channel_id(
+    request: YouTubeURLRequest,
+    current_user: int = Depends(get_current_user)
+):
+    start_time = time.perf_counter()
+    timings = {}
 
-        if channel_id:
-            YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
-            if not YOUTUBE_API_KEY:
-                raise HTTPException(status_code=500, detail="Missing YOUTUBE_API_KEY")
-            url = (
-                f"https://www.googleapis.com/youtube/v3/channels"
-                f"?part=snippet&id={channel_id}&key={YOUTUBE_API_KEY}"
-            )
-            resp = requests.get(url, timeout=10)
-            if resp.status_code == 200:
-                data = resp.json()
-                items = data.get("items", [])
-                if items:
-                    snippet = items[0].get("snippet", {})
-                    channel_name = snippet.get("title")
-                    profile_picture = snippet.get("thumbnails", {}).get("high", {}).get("url")
-        
+    try:
+        t0 = time.perf_counter()
+        if not request.youtube_url or not request.youtube_url.strip():
+            raise HTTPException(status_code=400, detail="YouTube URL is required")
+        youtube_url = request.youtube_url.strip()
+        timings["validation"] = round(time.perf_counter() - t0, 3)
+
+        t1 = time.perf_counter()
+        channel_id = get_channel_id_from_url(youtube_url)
+        timings["channel_id_extraction"] = round(time.perf_counter() - t1, 3)
+
+        if not channel_id:
+            raise HTTPException(status_code=404, detail="Unable to extract channel ID from URL")
+
+        t2 = time.perf_counter()
+        YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
+        if not YOUTUBE_API_KEY:
+            raise HTTPException(status_code=500, detail="Missing YOUTUBE_API_KEY")
+
+        url = f"https://www.googleapis.com/youtube/v3/channels?part=snippet&id={channel_id}&key={YOUTUBE_API_KEY}"
+        resp = requests.get(url, timeout=10)
+        timings["youtube_api_call"] = round(time.perf_counter() - t2, 3)
+
+        if resp.status_code != 200:
+            raise HTTPException(status_code=resp.status_code, detail=f"YouTube API error: {resp.text[:100]}")
+
+        t3 = time.perf_counter()
+        data = resp.json()
+        items = data.get("items", [])
+        channel_name, profile_picture = None, None
+        if items:
+            snippet = items[0].get("snippet", {})
+            channel_name = snippet.get("title")
+            profile_picture = snippet.get("thumbnails", {}).get("high", {}).get("url")
+        timings["response_parsing"] = round(time.perf_counter() - t3, 3)
+
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+
         return {
             "success": True,
-            "youtube_url": request.youtube_url,
+            "youtube_url": youtube_url,
             "channel_id": channel_id,
             "channel_name": channel_name,
             "profile_picture": profile_picture,
-            "message": "Channel ID extracted successfully"
+            "message": "Channel ID extracted successfully",
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
         }
-        
+
+    except HTTPException as e:
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+        return {
+            "success": False,
+            "error": str(e.detail),
+            "status_code": e.status_code,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
     except Exception as e:
-        raise HTTPException(status_code=500,detail=f"Internal server error: {str(e)}")
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+        return {
+            "success": False,
+            "error": f"Internal server error: {str(e)}",
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
+        }
 
 @app.get("/youtube-analytics/{channel_id}")
-def get_channel_data(channel_id: str,
+def get_channel_data(
+    channel_id: str,
     current_user: int = Depends(get_current_user),
-    ):
+):
+    start_time = time.perf_counter()
+    timings = {}
+
     try:
+        t0 = time.perf_counter()
         if not channel_id or not channel_id.strip():
             raise HTTPException(status_code=400, detail="Channel ID is required")
+        channel_id = channel_id.strip()
+        timings["validation"] = round(time.perf_counter() - t0, 3)
+
+        t1 = time.perf_counter()
         analytics_data = YouTubeDatabase.channel_data(channel_id)
-        
+        timings["db_fetch"] = round(time.perf_counter() - t1, 3)
+
+        t2 = time.perf_counter()
         if not analytics_data:
             raise HTTPException(status_code=404, detail=f"No analytics found for channel: {channel_id}")
-        
+        timings["data_validation"] = round(time.perf_counter() - t2, 3)
+
+        # === ✅ SUCCESS RETURN ===
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+
         return {
             "success": True,
             "channel_id": channel_id,
-            "data": analytics_data
+            "data": analytics_data,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
         }
+
+    except HTTPException as e:
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+        return {
+            "success": False,
+            "error": e.detail,
+            "status_code": e.status_code,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error retrieving analytics for {channel_id}: {e}")
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+        return {
+            "success": False,
+            "error": f"Error retrieving analytics for {channel_id}: {str(e)}",
+            "status_code": 500,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
+        }
 
 @app.get("/youtube-channels")
 def get_channels():
