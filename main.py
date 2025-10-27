@@ -3344,22 +3344,31 @@ async def get_instagram_data(request: InstagramDataRequest, current_user: int = 
     
     
 @app.post("/podcast-results")
-def get_podcast_results(payload: dict,
-    current_user: int = Depends(get_current_user),
-    ):
+def get_podcast_results(payload: dict, current_user: int = Depends(get_current_user)):
+    start_time = time.time()
     try:
+        t1 = time.time()
         channel_id = payload.get("channel_id")
         if not channel_id:
+            print(f"Validation failed after {round(time.time() - t1, 2)}s")
             raise HTTPException(status_code=400, detail="channel_id is required")
 
+        t2 = time.time()
         YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
         if not YOUTUBE_API_KEY:
+            print(f"Missing API key check took {round(time.time() - t2, 2)}s")
             raise HTTPException(status_code=500, detail="Missing YOUTUBE_API_KEY")
 
+        t3 = time.time()
         podcast_playlists = list_podcast_playlists(channel_id)
-        if not podcast_playlists:
-            return {"success": True, "data": {"podcast_playlists": [], "episodes": []}}
+        print(f"Fetched playlists in {round(time.time() - t3, 2)}s")
 
+        if not podcast_playlists:
+            total_time = round(time.time() - start_time, 2)
+            print(f"No playlists found after {total_time}s")
+            return {"success": True, "data": {"podcast_playlists": [], "episodes": []}, "execution_time": f"{total_time}s"}
+
+        t4 = time.time()
         all_episodes = []
         for pl in podcast_playlists:
             playlist_id = pl.get("id")
@@ -3368,20 +3377,23 @@ def get_podcast_results(payload: dict,
             episodes = list_episode_video_ids(playlist_id)
             if isinstance(episodes, list):
                 all_episodes.extend(episodes)
+        print(f"Fetched all episodes in {round(time.time() - t4, 2)}s")
 
-        all_episodes = sorted(
-            all_episodes,
-            key=lambda ep: ep.get("publishedAt") or "",
-            reverse=True
-        )[:150]
-
+        t5 = time.time()
+        all_episodes = sorted(all_episodes, key=lambda ep: ep.get("publishedAt") or "", reverse=True)[:150]
         all_video_ids = [ep["videoId"] for ep in all_episodes]
+        print(f"Sorted and extracted video IDs in {round(time.time() - t5, 2)}s")
+
+        t6 = time.time()
         detailed_episodes = get_video_details(all_video_ids) if all_video_ids else []
-
         detailed_episodes = add_rank_and_virality_to_episodes(detailed_episodes)
+        print(f"Fetched and ranked episode details in {round(time.time() - t6, 2)}s")
 
+        t7 = time.time()
         sentiment_scores, previous_sentiment_scores = analyze_sentiment_for_episodes(detailed_episodes)
+        print(f"Sentiment analysis completed in {round(time.time() - t7, 2)}s")
 
+        t8 = time.time()
         top_guests = []
         top_guests_info = []
         for ep in detailed_episodes:
@@ -3399,11 +3411,17 @@ def get_podcast_results(payload: dict,
                         })
             except Exception:
                 continue
+        print(f"Guest extraction completed in {round(time.time() - t8, 2)}s")
 
+        t9 = time.time()
         suggested_guests = suggest_guests_by_niche(top_guests_info) if top_guests_info else []
+        print(f"Guest suggestion generation took {round(time.time() - t9, 2)}s")
+
+        total_time = round(time.time() - start_time, 2)
+        print(f"Total execution time: {total_time}s")
 
         return {
-            "success": True,
+            "status": True,
             "data": {
                 "podcast_playlists": podcast_playlists,
                 "episodes": detailed_episodes,
@@ -3411,11 +3429,18 @@ def get_podcast_results(payload: dict,
                 "previous_sentiment_scores": previous_sentiment_scores,
                 "top_guests": top_guests,
                 "suggested_guests": suggested_guests
-            }
+            },
+            "execution_time": f"{total_time}s"
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Podcast fetch failed: {e}")
-    
+        total_time = round(time.time() - start_time, 2)
+        print(f"Error: {e}")
+        print(f"Execution failed after {total_time}s")
+        return {
+            "status": False,
+            "error": str(e),
+            "execution_time": f"{total_time}s"
+        }
 
 @app.post("/guest-performance")
 def guest_performance(payload: dict,
