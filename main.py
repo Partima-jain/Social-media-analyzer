@@ -4288,7 +4288,7 @@ async def store_youtube_credentials(credentials: YouTubeChannelCredentials):
             )
             
         return {
-            "success": True,
+            "status": True,
             "channel_id": channel_id,
             "channel_name": snippet.get("title"),
             "profile_picture": snippet.get("thumbnails", {}).get("high", {}).get("url"),
