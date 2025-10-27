@@ -1779,24 +1779,60 @@ def instagram_content_carousel(
         )
 
 @app.post("/youtube-videos")
-def get_youtube_videos(request:YoutubeVideoRequest,
+def get_youtube_videos(
+    request: YoutubeVideoRequest,
     current_user: int = Depends(get_current_user),
-    ):
+):
+    start_time = time.time()
+    step_times = {}
+
     try:
+        step_start = time.time()
         if not request.channel_id or not request.channel_id.strip():
             raise HTTPException(status_code=400, detail="Channel ID is required")
-        channel_id= request.channel_id
-        Page_Number = request.Page_Number if request.Page_Number else 1
-        Page_Size = request.Page_Size if request.Page_Size else 10
-        videos = get_paginated_videos(channel_id=channel_id,page=Page_Number,page_size=Page_Size)
+        channel_id = request.channel_id.strip()
+        Page_Number = request.Page_Number or 1
+        Page_Size = request.Page_Size or 10
+        step_times["validate_input"] = round(time.time() - step_start, 3)
+
+        step_start = time.time()
+        videos = get_paginated_videos(channel_id=channel_id, page=Page_Number, page_size=Page_Size)
+        step_times["fetch_videos"] = round(time.time() - step_start, 3)
+
+        step_start = time.time()
         if not videos:
+            total_time = round(time.time() - start_time, 3)
+            log.warning(f"[YouTube] No videos found for channel_id={channel_id} | time={total_time}s | steps={step_times}")
             raise HTTPException(status_code=404, detail="No videos found for this channel.")
+        step_times["validate_result"] = round(time.time() - step_start, 3)
+
+        total_time = round(time.time() - start_time, 3)
+        log.info(
+            f"[YouTube] Videos fetched successfully for channel_id={channel_id} "
+            f"| total_time={total_time}s | step_breakdown={step_times}"
+        )
+
         return {
             "status": True,
-            "Videos":videos
-            
+            "videos": videos,
+            "execution_time": total_time,
+            "step_times": step_times
         }
+
+    except HTTPException as e:
+        total_time = round(time.time() - start_time, 3)
+        log.warning(
+            f"[YouTube] HTTPException for channel_id={request.channel_id}: {e.detail} "
+            f"| total_time={total_time}s | steps={step_times}"
+        )
+        raise e
+
     except Exception as e:
+        total_time = round(time.time() - start_time, 3)
+        log.error(
+            f"[YouTube] Error fetching videos for channel_id={request.channel_id}: {e} "
+            f"| total_time={total_time}s | steps={step_times}"
+        )
         raise HTTPException(status_code=500, detail=f"Error While Fetching: {e}")
 
 @app.get("/webhook/youtube")
@@ -1882,9 +1918,12 @@ async def analyze_content(
     current_user: int = Depends(get_current_user),
     log: None = Depends(log_api_usage)
 ):
+    start_time = time.time()
+    timings = {}
+
     try:
+        t1 = time.time()
         content_type = request.headers.get("content-type", "")
-        
         if "application/json" in content_type:
             data = await request.json()
             content = data.get("content")
@@ -1897,10 +1936,14 @@ async def analyze_content(
             thumbnail = form.get("thumbnail")
         else:
             raise HTTPException(status_code=400, detail="Unsupported content type")
+        timings["parse_request"] = round(time.time() - t1, 3)
 
+        t2 = time.time()
         if not content or not platform:
             raise HTTPException(status_code=400, detail="Content and platform are required fields")
+        timings["validate_inputs"] = round(time.time() - t2, 3)
 
+        t3 = time.time()
         if platform.lower() == "thumbnail":
             from utils.content_analyzer import evaluate_thumbnail_content
             text_to_analyze = thumbnail if thumbnail else content
@@ -1908,53 +1951,176 @@ async def analyze_content(
         else:
             from utils.content_analyzer import evaluate_content
             evaluation = evaluate_content(content, platform)
+        timings["evaluate_content"] = round(time.time() - t3, 3)
 
+        t4 = time.time()
         if not evaluation:
             raise HTTPException(status_code=404, detail="No evaluation found for the provided content")
-        return evaluation
+        timings["validate_evaluation"] = round(time.time() - t4, 3)
+
+        total_time = round(time.time() - start_time, 3)
+        timings["total_response_time"] = total_time
+
+        print({
+            "event": "hook-analyze-success",
+            "user_id": current_user,
+            "platform": platform,
+            "timings": timings,
+            "status": "success",
+        })
+
+        return {
+            "status": True,
+            "evaluation": evaluation,
+            "timings": timings
+        }
+
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error analyzing content: {str(e)}")
+        total_time = round(time.time() - start_time, 3)
+        timings["total_response_time"] = total_time
+
+        print({
+            "event": "hook-analyze-failure",
+            "user_id": current_user,
+            "error": str(e),
+            "timings": timings,
+            "status": "failure",
+        })
+
+        return {
+               "status": False,
+               "error": str(e)
+           }
 
 @app.post("/hook-appeal")
-async def analyze_content_appeal(request: ContentAppeal,
+async def analyze_content_appeal(
+    request: ContentAppeal,
     current_user: int = Depends(get_current_user),
-    log: None = Depends(log_api_usage)):   
-    try:
-        if not request.content:
-            raise HTTPException(status_code=400, detail="Content is required for appeal analysis")
-        content = request.content
+    log: None = Depends(log_api_usage)
+):
+    start_time = time.time()
+    timings = {}
 
+    try:
+        t1 = time.time()
+        if not request.content or not request.content.strip():
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "status": False,
+                    "error": "Content is required for appeal analysis",
+                    "timings": {"total_response_time": round(time.time() - start_time, 3)},
+                }
+            )
+        content = request.content.strip()
+        timings["validate_input"] = round(time.time() - t1, 3)
+
+        t2 = time.time()
         appealing_percentages = get_appealing_percentages(content)
+        timings["appeal_analysis"] = round(time.time() - t2, 3)
+
         if not appealing_percentages:
-            raise HTTPException(status_code=404, detail="No appealing percentages found for the provided content")
-        return appealing_percentages
+            return JSONResponse(
+                status_code=404,
+                content={
+                    "status": False,
+                    "error": "No appealing percentages found for the provided content",
+                    "timings": {"total_response_time": round(time.time() - start_time, 3)},
+                }
+            )
+
+        timings["total_response_time"] = round(time.time() - start_time, 3)
+        print({
+            "endpoint": "/hook-appeal",
+            "user_id": current_user,
+            "status": "success",
+            "timings": timings
+        })
+
+        return JSONResponse(
+            status_code=200,
+            content={
+                "status": True,
+                "appealing_percentages": appealing_percentages,
+                "timings": timings
+            }
+        )
+
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error analyzing content appeal: {str(e)}")    
+        total_time = round(time.time() - start_time, 3)
+        print({
+            "endpoint": "/hook-appeal",
+            "user_id": current_user,
+            "error": str(e),
+            "status": "failed",
+            "timings": {"total_response_time": total_time}
+        })
+        return JSONResponse(
+            status_code=500,
+            content={
+                "status": False,
+                "error": f"Error analyzing content appeal: {str(e)}",
+                "timings": {"total_response_time": total_time}
+            }
+        )
     
 @app.post("/modify-hook")
-async def modify_content(request: ModifyContent,
+async def modify_content(
+    request: ModifyContent,
     current_user: int = Depends(get_current_user),
-    log: None = Depends(log_api_usage)):
+    log: None = Depends(log_api_usage)
+):
+    start_time = time.time()
     try:
+        t1 = time.time()
         if not request.content or not request.tone:
-            raise HTTPException(status_code=400, detail="Content and tone are required fields")
-        content = request.content
-        tone = request.tone
+            total_time = round(time.time() - start_time, 3)
+            print(f"[modify-hook] Validation failed | Total: {total_time}s")
+            return JSONResponse(
+                status_code=400,
+                content={"status": False, "error": "Content and tone are required fields"}
+            )
+        content = request.content.strip()
+        tone = request.tone.strip()
+        print(f"[modify-hook] Input validation: {round(time.time() - t1, 3)}s")
 
+        t2 = time.time()
         result = get_modify_content(content, tone)
+        print(f"[modify-hook] Content modification: {round(time.time() - t2, 3)}s")
+
         if not result:
-            raise HTTPException(status_code=404, detail="No modified content found for the provided input")
-        return {
-            "content":result
-        }
+            total_time = round(time.time() - start_time, 3)
+            print(f"[modify-hook] No modified content | Total: {total_time}s")
+            return JSONResponse(
+                status_code=404,
+                content={"status": False, "error": "No modified content found for the provided input"}
+            )
+
+        total_time = round(time.time() - start_time, 3)
+        print(f"[modify-hook] Success | Total Response Time: {total_time}s")
+
+        return JSONResponse(
+            status_code=200,
+            content={"status": True, "content": result}
+        )
+
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error modifying content: {str(e)}")
+        total_time = round(time.time() - start_time, 3)
+        print(f"[modify-hook] Exception: {str(e)} | Total: {total_time}s")
+        return JSONResponse(
+            status_code=500,
+            content={"status": False, "error": f"Error modifying content: {str(e)}"}
+        )
 
 @app.post("/virality-predictor")
-def virality_predictor(request: ContentVirality,
+def virality_predictor(
+    request: ContentVirality,
     current_user: int = Depends(get_current_user),
-    log: None = Depends(log_api_usage)):
+    log: None = Depends(log_api_usage)
+):
+    start_time = time.time()
     try:
+        t1 = time.time()
         content = request.content
         channel_id = request.channel_id
         instagram_username = request.username
@@ -1965,26 +2131,48 @@ def virality_predictor(request: ContentVirality,
         max_results = request.max_results or 2
 
         if not content or not followers:
-            raise HTTPException(status_code=400, detail="Content and followers are required fields")
+            total_time = round(time.time() - start_time, 3)
+            print(f"[virality-predictor] Validation failed | Total: {total_time}s")
+            return JSONResponse(
+                status_code=400,
+                content={"status": False, "error": "Content and followers are required fields"}
+            )
+        print(f"[virality-predictor] Validation: {round(time.time() - t1, 3)}s")
 
         if channel_id and channel_id.strip():
+            t2 = time.time()
             trending_titles, trending_tags = get_youtube_trends(region_code=region_code, category_name=category_name, max_results=max_results)
+            print(f"[virality-predictor] YouTube trends fetched: {round(time.time() - t2, 3)}s")
+
+            t3 = time.time()
             if hashtags:
                 trending_tags.extend([f"#{tag.lstrip('#')}" for tag in hashtags])
             trending_tags = list(dict.fromkeys(trending_tags))
             trending_context = ", ".join(trending_titles)
             suggestions = suggest_content(followers, category_name, trending_context)
+            print(f"[virality-predictor] YouTube content suggestion: {round(time.time() - t3, 3)}s")
+
+            t4 = time.time()
             get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
             hashtags_final = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
+            print(f"[virality-predictor] YouTube hashtag generation: {round(time.time() - t4, 3)}s")
+
+            t5 = time.time()
             combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags_final)
             scores = get_virality_score(combined_text, channel_id, trending_titles[:20])
+            print(f"[virality-predictor] Virality score calculation: {round(time.time() - t5, 3)}s")
+
+            t6 = time.time()
+            virality_summary = get_virality_suggestions(content)
+            print(f"[virality-predictor] Virality summary generation: {round(time.time() - t6, 3)}s")
+
             virality = scores["virality_score"]
             historical_match = scores["historical_match_score"]
-            virality_summary = get_virality_suggestions(content)
             vocabulary_summary = virality_summary.get("score")
             virality_suggestions = virality_summary.get("suggestions", [])
             vocabulary_score = virality_summary.get("vocabulary_score", vocabulary_summary)
-            
+
+            t7 = time.time()
             from utils.Virality_Predictor import predict_potential_views
             view_predictions = predict_potential_views(
                 virality_score=virality,
@@ -1992,9 +2180,13 @@ def virality_predictor(request: ContentVirality,
                 platform="youtube",
                 category=category_name
             )
-            
+            print(f"[virality-predictor] YouTube view prediction: {round(time.time() - t7, 3)}s")
+
+            total_time = round(time.time() - start_time, 3)
+            print(f"[virality-predictor] Success | Total Time: {total_time}s")
+
             return {
-                "success": True,
+                "status": True,
                 "platform": "youtube",
                 "content": suggestions,
                 "hashtags": hashtags_final,
@@ -2005,24 +2197,41 @@ def virality_predictor(request: ContentVirality,
                 "Suggestions": virality_suggestions,
                 "view_predictions": view_predictions
             }
+
         elif instagram_username and instagram_username.strip():
+            t2 = time.time()
             trending_titles, trending_tags = get_instagram_trends(instagram_username, max_results=max_results)
+            print(f"[virality-predictor] Instagram trends fetched: {round(time.time() - t2, 3)}s")
+
+            t3 = time.time()
             if hashtags:
                 trending_tags.extend([f"#{tag.lstrip('#')}" for tag in hashtags])
             trending_tags = list(dict.fromkeys(trending_tags))
-            trending_context = ", ".join(trending_titles) + f" | {', '.join(content)}"
+            trending_context = ", ".join(trending_titles)
             suggestions = suggest_instagram_content(followers, trending_context)
+            print(f"[virality-predictor] Instagram content suggestion: {round(time.time() - t3, 3)}s")
+
+            t4 = time.time()
             get_hashtags = get_instagram_hashtag_recommendations(instagram_username, trending_titles, trending_tags)
             hashtags_final = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
+            print(f"[virality-predictor] Instagram hashtag generation: {round(time.time() - t4, 3)}s")
+
+            t5 = time.time()
             combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags_final)
             scores = get_virality_score(combined_text, instagram_username, trending_titles[:20])
+            print(f"[virality-predictor] Virality score calculation: {round(time.time() - t5, 3)}s")
+
+            t6 = time.time()
+            virality_summary = get_instagram_virality_suggestions(content)
+            print(f"[virality-predictor] Virality summary generation: {round(time.time() - t6, 3)}s")
+
             virality = scores["virality_score"]
             historical_match = scores["historical_match_score"]
-            virality_summary = get_instagram_virality_suggestions(content)
             vocabulary_summary = virality_summary.get("score")
             virality_suggestions = virality_summary.get("suggestions", [])
             vocabulary_score = virality_summary.get("vocabulary_score", vocabulary_summary)
-            
+
+            t7 = time.time()
             from utils.Virality_Predictor import predict_potential_views
             view_predictions = predict_potential_views(
                 virality_score=virality,
@@ -2030,9 +2239,13 @@ def virality_predictor(request: ContentVirality,
                 platform="instagram",
                 category=category_name
             )
-            
+            print(f"[virality-predictor] Instagram view prediction: {round(time.time() - t7, 3)}s")
+
+            total_time = round(time.time() - start_time, 3)
+            print(f"[virality-predictor] Success | Total Time: {total_time}s")
+
             return {
-                "success": True,
+                "status": True,
                 "platform": "instagram",
                 "content": suggestions,
                 "hashtags": hashtags_final,
@@ -2044,11 +2257,22 @@ def virality_predictor(request: ContentVirality,
                 "trending_tags": trending_tags,
                 "view_predictions": view_predictions
             }
+
         else:
-            raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or instagram_username (Instagram) must be provided.")
+            total_time = round(time.time() - start_time, 3)
+            print(f"[virality-predictor] Missing platform identifiers | Total: {total_time}s")
+            return JSONResponse(
+                status_code=400,
+                content={"status": False, "error": "Either channel_id (YouTube) or instagram_username (Instagram) must be provided"}
+            )
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
+        total_time = round(time.time() - start_time, 3)
+        print(f"[virality-predictor] Exception: {str(e)} | Total: {total_time}s")
+        return JSONResponse(
+            status_code=500,
+            content={"status": False, "error": f"Internal Server Error: {str(e)}", "total_time_seconds": total_time}
+        )
 
 @app.post("/image-analysis")
 async def image_analysis(
@@ -2057,7 +2281,9 @@ async def image_analysis(
     current_user: int = Depends(get_current_user),
     log: None = Depends(log_api_usage)
 ):
+    start_time = time.time()
     try:
+        t1 = time.time()
         content = request.content
         channel_id = request.channel_id
         username = request.username
@@ -2067,43 +2293,64 @@ async def image_analysis(
         region_code = request.region_code or "IN"
         max_results = request.max_results or 2
         image_bytes = await image.read()
+        print(f"[image-analysis] Request parsing: {round(time.time() - t1, 3)}s")
 
         if not content or not followers:
-            raise HTTPException(status_code=400, detail="Content and followers are required fields")
+            total_time = round(time.time() - start_time, 3)
+            print(f"[image-analysis] Validation failed | Total: {total_time}s")
+            return JSONResponse(
+                status_code=400,
+                content={"status": False, "error": "Content and followers are required fields", "total_time_seconds": total_time}
+            )
 
-        if channel_id and channel_id.strip() and channel_id != "":
+        if channel_id and channel_id.strip():
+            t2 = time.time()
             trending_titles, trending_tags = [], []
             if category_name:
-                trending_titles, trending_tags = get_youtube_trends(
-                    region_code=region_code,
-                    category_name=category_name,
-                    max_results=max_results
-                )
+                trending_titles, trending_tags = get_youtube_trends(region_code=region_code, category_name=category_name, max_results=max_results)
+            print(f"[image-analysis] YouTube trends fetched: {round(time.time() - t2, 3)}s")
 
+            t3 = time.time()
             user_tags = []
             if hashtags:
                 user_tags = [t.lstrip("#").strip().lower() for t in re.split(r"[,\s]+", hashtags) if t and t.strip()]
                 if user_tags:
                     trending_tags.extend([f"#{t}" for t in user_tags])
-
             trending_tags = list(dict.fromkeys(trending_tags))
+            print(f"[image-analysis] Hashtag preprocessing: {round(time.time() - t3, 3)}s")
+
+            t4 = time.time()
             trending_context = ", ".join(trending_titles)
             suggestions = suggest_content(followers, category_name, trending_context)
+            print(f"[image-analysis] YouTube content suggestion: {round(time.time() - t4, 3)}s")
+
+            t5 = time.time()
             hashtag_result = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
             recommended_hashtags = list({tag.lower() for tag in hashtag_result.get("hashtags", []) if tag})[:20]
+            print(f"[image-analysis] YouTube hashtag recommendation: {round(time.time() - t5, 3)}s")
+
+            t6 = time.time()
             all_tags = sorted(list(set((user_tags or []) + recommended_hashtags)))
             combined_text = content + (" " + " ".join(f"#{t}" for t in all_tags) if all_tags else "")
             scores = get_virality_score(combined_text, channel_id, trending_titles[:20] if trending_titles else None)
+            print(f"[image-analysis] Virality scoring: {round(time.time() - t6, 3)}s")
+
+            t7 = time.time()
+            image_score = analyze_image_virality(image_bytes=image_bytes)
+            print(f"[image-analysis] Image analysis: {round(time.time() - t7, 3)}s")
+
+            t8 = time.time()
             virality = scores["virality_score"]
             historical_match = scores["historical_match_score"]
-            image_score = analyze_image_virality(image_bytes=image_bytes)
             img_score = image_score["score"]
             virality_score = (virality + img_score) / 2 if virality and img_score else max(virality, img_score)
             virality_summary = get_image_based_analysis(content, image_score)
             vocabulary_summary = virality_summary["vocabulary_appeal"]
             vocabulary_score = virality_summary["vocabulary_score"]
             virality_suggestions = virality_summary["suggestions"]
+            print(f"[image-analysis] Virality summary generation: {round(time.time() - t8, 3)}s")
 
+            t9 = time.time()
             from utils.Virality_Predictor import predict_potential_views
             view_predictions = predict_potential_views(
                 virality_score=virality_score,
@@ -2113,7 +2360,7 @@ async def image_analysis(
             )
 
             return {
-                "success": True,
+                "status": True,
                 "platform": "youtube",
                 "content": suggestions,
                 "hashtags": recommended_hashtags,
@@ -2127,31 +2374,51 @@ async def image_analysis(
             }
 
         elif username and username.strip():
+            t2 = time.time()
             trending_titles, trending_tags = get_instagram_trends(username, max_results=max_results)
+            print(f"[image-analysis] Instagram trends fetched: {round(time.time() - t2, 3)}s")
+
+            t3 = time.time()
             user_tags = []
             if hashtags:
                 user_tags = [t.lstrip("#").strip().lower() for t in re.split(r"[,\s]+", hashtags) if t and t.strip()]
                 if user_tags:
                     trending_tags.extend([f"#{t}" for t in user_tags])
             trending_tags = list(dict.fromkeys(trending_tags))
+            print(f"[image-analysis] Hashtag preprocessing: {round(time.time() - t3, 3)}s")
+
+            t4 = time.time()
             trending_context = ", ".join(trending_titles)
             suggestions = suggest_instagram_content(followers, trending_context)
+            print(f"[image-analysis] Instagram content suggestion: {round(time.time() - t4, 3)}s")
+
+            t5 = time.time()
             hashtag_result = get_instagram_hashtag_recommendations(username, trending_titles, trending_tags)
             recommended_hashtags = list({tag.lower() for tag in hashtag_result.get("hashtags", []) if tag})[:20]
-            
+            print(f"[image-analysis] Instagram hashtag recommendation: {round(time.time() - t5, 3)}s")
+
+            t6 = time.time()
             all_tags = sorted(list(set((user_tags or []) + recommended_hashtags)))
             combined_text = content + (" " + " ".join(f"#{t}" for t in all_tags) if all_tags else "")
             scores = get_virality_score(combined_text, username, trending_titles[:20] if trending_titles else None)
+            print(f"[image-analysis] Virality scoring: {round(time.time() - t6, 3)}s")
+
+            t7 = time.time()
+            image_score = analyze_image_virality(image_bytes=image_bytes)
+            print(f"[image-analysis] Image analysis: {round(time.time() - t7, 3)}s")
+
+            t8 = time.time()
             virality = scores["virality_score"]
             historical_match = scores["historical_match_score"]
-            image_score = analyze_image_virality(image_bytes=image_bytes)
             img_score = image_score["score"]
             virality_score = (virality + img_score) / 2 if virality and img_score else max(virality, img_score)
             virality_summary = get_image_based_analysis(content, image_score)
             vocabulary_summary = virality_summary["vocabulary_appeal"]
             vocabulary_score = virality_summary["vocabulary_score"]
             virality_suggestions = virality_summary["suggestions"]
-            
+            print(f"[image-analysis] Virality summary generation: {round(time.time() - t8, 3)}s")
+
+            t9 = time.time()
             from utils.Virality_Predictor import predict_potential_views
             view_predictions = predict_potential_views(
                 virality_score=virality_score,
@@ -2161,7 +2428,7 @@ async def image_analysis(
             )
             
             return {
-                "success": True,
+                "status": True,
                 "platform": "instagram",
                 "content": suggestions,
                 "hashtags": recommended_hashtags,
@@ -2175,10 +2442,20 @@ async def image_analysis(
                 "view_predictions": view_predictions
             }
         else:
-            raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or instagram_username (Instagram) must be provided.")
+            total_time = round(time.time() - start_time, 3)
+            print(f"[image-analysis] Missing platform identifiers | Total: {total_time}s")
+            return JSONResponse(
+                status_code=400,
+                content={"status": False, "error": "Either channel_id (YouTube) or instagram_username (Instagram) must be provided", "total_time_seconds": total_time}
+            )
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
+        total_time = round(time.time() - start_time, 3)
+        print(f"[image-analysis] Exception: {str(e)} | Total: {total_time}s")
+        return JSONResponse(
+            status_code=500,
+            content={"status": False, "error": f"Internal Server Error: {str(e)}", "total_time_seconds": total_time}
+        )
 
 @app.post("/youtube-video-analysis")
 def analyze_youtube_videoid(
@@ -2186,159 +2463,139 @@ def analyze_youtube_videoid(
     current_user: int = Depends(get_current_user),
     api_log: None = Depends(log_api_usage)
 ):
+    start_time = time.time()
     try:
         from utils.youtube_video_analysis import calculate_single_video_performance, extract_video_id_from_url
         from utils.comment_analysis import rule_based_sentiment, clean_text, analyze_sentiment_batch
         
+        def print_time(label, t0):
+            print(f"{label}: {round(time.time() - t0, 2)}s")
+
         def get_top_liked_comments(video_id, limit=50):
-            import os
-            import requests
             YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
             if not YOUTUBE_API_KEY:
-                log.warning("No YouTube API key found for comment fetching")
+                print("YouTube API key missing")
                 return []
-            
-            url = (
-                f"https://www.googleapis.com/youtube/v3/commentThreads"
-                f"?part=snippet&videoId={video_id}&maxResults={limit}&order=relevance&key={YOUTUBE_API_KEY}"
-            )
-            
+
+            url = f"https://www.googleapis.com/youtube/v3/commentThreads"
+            params = {
+                "part": "snippet",
+                "videoId": video_id,
+                "maxResults": limit,
+                "order": "relevance",
+                "key": YOUTUBE_API_KEY
+            }
+
+            t0 = time.time()
             try:
-                resp = requests.get(url, timeout=10)
+                resp = requests.get(url, params=params, timeout=10)
+                print_time("YouTube comments fetch time", t0)
                 if resp.status_code != 200:
-                    log.error(f"YouTube API error for comments: {resp.status_code} - {resp.text}")
+                    print(f"YouTube API error {resp.status_code}: {resp.text}")
                     return []
-                    
+
                 data = resp.json()
                 comments = []
-                
                 for item in data.get("items", []):
                     snippet = item.get("snippet", {}).get("topLevelComment", {}).get("snippet", {})
-                    comment_text = snippet.get("textDisplay", "")
-                    if comment_text:
+                    text = snippet.get("textDisplay", "")
+                    if text:
                         comments.append({
-                            "text": comment_text,
+                            "text": text,
                             "likeCount": snippet.get("likeCount", 0)
                         })
-                
                 comments = sorted(comments, key=lambda x: x["likeCount"], reverse=True)
-                log.info(f"Successfully fetched {len(comments)} comments for video {video_id}")
                 return comments[:limit]
-                
             except Exception as e:
-                log.error(f"Error fetching comments: {e}")
+                print(f"Error fetching comments: {e}")
                 return []
 
         def analyze_comment_sentiment(comment_texts):
             if not comment_texts:
-                return {
-                    "positive": 0,
-                    "negative": 0, 
-                    "neutral": 0,
-                    "total": 0,
-                }
-            
+                return {"positive": 0, "negative": 0, "neutral": 0, "total": 0}
+
+            t0 = time.time()
             total = len(comment_texts)
-            log.info(f"Analyzing sentiment for {total} comments")
-            
-            sentiment_results = {'positive': [], 'negative': [], 'neutral': []}
+            sentiments = {"positive": [], "negative": [], "neutral": []}
             batch_size = 10
-            
-            to_analyze_with_gpt = []
-            rule_based_results = []
 
-            for comment in comment_texts:
-                cleaned = clean_text(comment)
-                rule_result = rule_based_sentiment(cleaned)
-                if rule_result:
-                    rule_result['text'] = cleaned
-                    rule_based_results.append(rule_result)
+            to_gpt = []
+            for text in comment_texts:
+                cleaned = clean_text(text)
+                result = rule_based_sentiment(cleaned)
+                if result:
+                    sentiments[result["sentiment"]].append(result)
                 else:
-                    to_analyze_with_gpt.append(cleaned)
+                    to_gpt.append(cleaned)
 
-            for result in rule_based_results:
-                sentiment_results[result['sentiment']].append(result)
-
-            for i in range(0, len(to_analyze_with_gpt), batch_size):
-                batch = to_analyze_with_gpt[i:i + batch_size]
+            for i in range(0, len(to_gpt), batch_size):
+                batch = to_gpt[i:i + batch_size]
                 try:
                     gpt_results = analyze_sentiment_batch(batch)
-                    for result in gpt_results:
-                        if isinstance(result, dict) and 'sentiment' in result:
-                            sentiment_results[result['sentiment']].append(result)
+                    for r in gpt_results:
+                        if isinstance(r, dict) and "sentiment" in r:
+                            sentiments[r["sentiment"]].append(r)
                 except Exception as e:
-                    log.error(f"Error in GPT sentiment analysis: {e}")
-                    for comment in batch:
-                        sentiment_results['neutral'].append({
-                            'text': comment,
-                            'sentiment': 'neutral',
-                            'polarity': 0,
-                            'subjectivity': 0
+                    print(f"Error in GPT sentiment batch: {e}")
+                    for text in batch:
+                        sentiments["neutral"].append({
+                            "text": text, "sentiment": "neutral", "polarity": 0, "subjectivity": 0
                         })
 
-            positive_count = len(sentiment_results['positive'])
-            negative_count = len(sentiment_results['negative'])
-            neutral_count = len(sentiment_results['neutral'])
-            
-            result = {
-                "positive": round((positive_count / total) * 100, 2) if total > 0 else 0,
-                "negative": round((negative_count / total) * 100, 2) if total > 0 else 0,
-                "neutral": round((neutral_count / total) * 100, 2) if total > 0 else 0,
+            print_time("Sentiment analysis time", t0)
+            total = len(comment_texts)
+            return {
+                "positive": round((len(sentiments["positive"]) / total) * 100, 2),
+                "negative": round((len(sentiments["negative"]) / total) * 100, 2),
+                "neutral": round((len(sentiments["neutral"]) / total) * 100, 2),
                 "total": total
             }
-            
-            log.info(f"Sentiment analysis result: {result}")
-            return result
 
+        t1 = time.time()
         video_url = payload.get("video_url")
         if not video_url or not isinstance(video_url, str):
             raise HTTPException(status_code=400, detail="Valid video_url is required")
-
         video_id = extract_video_id_from_url(video_url.strip())
         if not video_id:
-            raise HTTPException(status_code=400, detail="Could not extract video ID from URL")
-            
+            raise HTTPException(status_code=400, detail="Could not extract video ID")
+        print_time("Video ID extraction", t1)
+
+        t2 = time.time()
         video_details = get_video_details([video_id])
+        print_time("YouTube video details fetch", t2)
         if not video_details:
-            raise HTTPException(status_code=404, detail="Video not found or could not fetch video details")
+            raise HTTPException(status_code=404, detail="Video not found")
 
         video_data = video_details[0]
         guest_name = extract_guest_name_from_video(video_data) or video_data.get("title", "Unknown Guest")
 
+        t3 = time.time()
         performance = calculate_single_video_performance(video_data, guest_name)
+        print_time("Performance calculation", t3)
 
-        comment_analysis = {"positive": 0, "negative": 0, "neutral": 0, "total": 0}
+        comment_analysis = {"positive": 0, "negative": 0, "neutral": 0, "total": 0} 
+        t4 = time.time()
+        comments = get_top_liked_comments(video_id)
+        print_time("Top comment fetch", t4)
 
-        try:
-            log.info(f"Fetching comments for video ID: {video_id}")
-            comments = get_top_liked_comments(video_id)
-            
-            if comments and isinstance(comments, list) and len(comments) > 0:
-                comment_texts = []
-                for comment in comments:
-                    if isinstance(comment, dict) and "text" in comment:
-                        text = comment["text"].strip()
-                        if text:
-                            comment_texts.append(text)
-                
-                if comment_texts:
-                    log.info(f"Analyzing {len(comment_texts)} comment texts")
-                    comment_analysis = analyze_comment_sentiment(comment_texts)
-                else:
-                    log.warning("No valid comment texts found for analysis")
-            else:
-                log.warning(f"No comments fetched for video {video_id}")
-                
-        except Exception as e:
-            log.error(f"Error in comment analysis: {e}")
+        if comments:
+            comment_texts = [c["text"] for c in comments if "text" in c]
+            if comment_texts:
+                comment_analysis = analyze_comment_sentiment(comment_texts)
+        else:
+            print("No comments found")
 
         performance["comment_analysis"] = comment_analysis
-        
+        performance["status"] = True
+
+        print_time("Total API runtime", start_time)
         return performance
 
     except Exception as e:
-        log.error(f"YouTube video analysis failed: {e}")
-        raise HTTPException(status_code=500, detail=f"YouTube video analysis failed: {e}")
+        print(f"Error: {e}")
+        print_time("Failed API total time", start_time)
+        return {"status": False, "error": str(e)}
+
 
 @app.get("/connect-instagram")
 async def connect_instagram_business(user_id: int):
@@ -2364,7 +2621,7 @@ async def connect_instagram_business(user_id: int):
     )
     return {
         "auth_url": auth_url,
-        "success": True
+        "status": True
     }
 
 @app.get("/oauth2callback/instagram")
@@ -2631,83 +2888,122 @@ async def instagram_oauth_callback(code: str = None, state: str = None, error: s
       
 @app.delete("/disconnect-instagram")
 async def disconnect_instagram(current_user: int = Depends(get_current_user)):
-   
+    start_time = time.time()
     try:
         result = InstagramDatabase.delete_instagram_credentials(user_id=current_user)
+        duration = round(time.time() - start_time, 2)
+        print(f"Instagram disconnect execution time: {duration}s")
+
         if result.get("success"):
-            return {"success": True, "message": "Instagram credentials deleted"}
+            return {"status": True, "message": "Instagram credentials deleted", "execution_time": f"{duration}s"}
         else:
-            return {"success": False, "error": result.get("error", "Unknown error")}
+            return {
+                "status": False,
+                "error": result.get("error", "Unknown error"),
+                "execution_time": f"{duration}s"
+            }
     except Exception as e:
-        log.error(f"Error deleting Instagram credentials: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        duration = round(time.time() - start_time, 2)
+        print(f"Error deleting Instagram credentials: {e}")
+        print(f"Execution time before failure: {duration}s")
+        return {"status": False, "error": str(e), "execution_time": f"{duration}s"}
 
 @app.get("/instagram/accounts")
 async def get_instagram_accounts(current_user: int = Depends(get_current_user)):
+    start_time = time.time()
     try:
-        log.info(f"Fetching Instagram accounts for user: {current_user}")
-        
+        t1 = time.time()
         accounts = InstagramDatabase.get_user_instagram_accounts(current_user)
-        log.info(f"Raw accounts from database: {len(accounts)} accounts")
-        
-        for i, account in enumerate(accounts):
-            log.info(f"Account {i+1}: ID={account.get('instagram_id')}, Username={account.get('username')}, Selected={account.get('is_selected')}, Created={account.get('created_at')}")
-        
+        t2 = time.time()
+        print(f"Fetched {len(accounts)} accounts in {round(t2 - t1, 2)}s")
+
         unique_accounts = {}
         for account in accounts:
-            instagram_id = account.get('instagram_id')
+            instagram_id = account.get("instagram_id")
             if instagram_id:
-                if (instagram_id not in unique_accounts or 
-                    account.get('created_at', '') > unique_accounts[instagram_id].get('created_at', '')):
+                if (
+                    instagram_id not in unique_accounts or
+                    account.get("created_at", "") > unique_accounts[instagram_id].get("created_at", "")
+                ):
                     unique_accounts[instagram_id] = account
-        
+        t3 = time.time()
+        print(f"Deduplication completed in {round(t3 - t2, 2)}s")
+
         filtered_accounts = list(unique_accounts.values())
-        
-        log.info(f"After deduplication: {len(filtered_accounts)} unique accounts")
-        
-        selected_count = sum(1 for acc in filtered_accounts if acc.get('is_selected'))
+
+        selected_count = sum(1 for acc in filtered_accounts if acc.get("is_selected"))
         if selected_count > 1:
-            log.warning(f"Multiple accounts marked as selected ({selected_count}), fixing...")
             found_selected = False
             for account in filtered_accounts:
-                if account.get('is_selected') and not found_selected:
+                if account.get("is_selected") and not found_selected:
                     found_selected = True
-                elif account.get('is_selected') and found_selected:
-                    account['is_selected'] = False
+                elif account.get("is_selected") and found_selected:
+                    account["is_selected"] = False
         elif selected_count == 0 and filtered_accounts:
-            log.info("No account selected, marking the first one as selected")
-            filtered_accounts[0]['is_selected'] = True
-        
+            filtered_accounts[0]["is_selected"] = True
+        t4 = time.time()
+        print(f"Selection validation completed in {round(t4 - t3, 2)}s")
+
+        total_duration = round(time.time() - start_time, 2)
+        print(f"Total execution time: {total_duration}s")
+
         return {
-            "success": True,
+            "status": True,
             "accounts": filtered_accounts,
             "total_raw": len(accounts),
-            "total_unique": len(filtered_accounts)
+            "total_unique": len(filtered_accounts),
+            "execution_time": f"{total_duration}s"
         }
+
     except Exception as e:
-        log.error(f"Error fetching Instagram accounts for user {current_user}: {e}")
-        raise HTTPException(status_code=500, detail="Failed to fetch Instagram accounts")
+        total_duration = round(time.time() - start_time, 2)
+        print(f"Error fetching Instagram accounts: {e}")
+        print(f"Execution failed after {total_duration}s")
+        return {
+            "status": False,
+            "error": str(e),
+            "execution_time": f"{total_duration}s"
+        }
 
 @app.post("/instagram/select-account")
 async def select_instagram_account(
     username: str = Body(..., embed=True),
     current_user: int = Depends(get_current_user)
 ):
+    start_time = time.time()
     try:
+        t1 = time.time()
         result = InstagramDatabase.set_selected_instagram_account(current_user, username)
+        t2 = time.time()
+        print(f"Account selection DB update took {round(t2 - t1, 2)}s")
+
         if result["success"]:
+            total_duration = round(time.time() - start_time, 2)
+            print(f"Instagram account '{username}' selected in {total_duration}s")
             return {
-                "success": True,
+                "status": True,
                 "message": f"Selected Instagram account: {username}",
-                "selected_username": username
+                "selected_username": username,
+                "execution_time": f"{total_duration}s"
             }
-        else:
-            raise HTTPException(status_code=400, detail=result["error"])
-    except HTTPException:
-        raise
+
+        total_duration = round(time.time() - start_time, 2)
+        print(f"Selection failed: {result.get('error')} (after {total_duration}s)")
+        return {
+            "status": False,
+            "error": result.get("error", "Unknown error"),
+            "execution_time": f"{total_duration}s"
+        }
+
     except Exception as e:
-        log.error(f"Error selecting Instagram account: {e}")
-        raise HTTPException(status_code=500, detail="Failed to select Instagram account")
+        total_duration = round(time.time() - start_time, 2)
+        print(f"Error selecting Instagram account: {e}")
+        print(f"Execution failed after {total_duration}s")
+        return {
+            "status": False,
+            "error": str(e),
+            "execution_time": f"{total_duration}s"
+        }
 
 @app.get("/instagram/selected-account")
 async def get_selected_instagram_account(current_user: int = Depends(get_current_user)):
@@ -2754,6 +3050,7 @@ async def video_virality_analysis(
     current_user: int = Depends(get_current_user),
     log: None = Depends(log_api_usage)
 ):
+    start_time = time.time()
     try:
         from utils.video_analysis import analyze_video, compress_video_if_needed,clean_hashtags
         content = req.content
@@ -2766,52 +3063,64 @@ async def video_virality_analysis(
         hashtags_str = req.hashtags or ""
 
         if not content or not followers:
-            raise HTTPException(status_code=400, detail="Content and followers are required fields")
+            return {"status": False, "error": "Content and followers are required fields"}
 
+        t1 = time.time()
         content_bytes = await video.read()
         file_size_mb = len(content_bytes) / (1024 * 1024)
-        
         if file_size_mb > 100:
-            raise HTTPException(status_code=413, detail="Video file too large. Maximum size is 100MB.")
-
+            return {"status": False, "error": "Video file too large. Maximum size is 100MB."}
         suffix = os.path.splitext(video.filename or "")[-1] or ".mp4"
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
             tmp.write(content_bytes)
             tmp_path = tmp.name
+        print(f"File handling took {round(time.time() - t1, 2)}s")
 
         try:
             if file_size_mb > 25:
-                print(f"Compressing video ({file_size_mb:.1f}MB) for processing...")
+                t2 = time.time()
                 tmp_path = compress_video_if_needed(tmp_path, max_size_mb=25)
+                print(f"Compression took {round(time.time() - t2, 2)}s")
 
             if isinstance(hashtags_str, list):
                 hashtags_str = ",".join([str(h) for h in hashtags_str if h])
 
             if channel_id and channel_id.strip():
-                if not category_name:
-                    raise HTTPException(status_code=400, detail=f"Invalid category: {category_name}")
-
+                t3 = time.time()
                 trending_titles, trending_tags = get_youtube_trends(region_code=region_code, category_name=category_name, max_results=max_results)
+                print(f"YouTube trending fetch took {round(time.time() - t3, 2)}s")
+
                 if hashtags_str:
                     trending_tags.extend([f"#{tag.lstrip('#')}" for tag in hashtags_str.split(",") if tag.strip()])
                 trending_tags = list(dict.fromkeys(trending_tags))
                 trending_context = ", ".join(trending_titles)
                 suggestions = suggest_content(followers, category_name, trending_context)
+
+                t4 = time.time()
                 get_hashtags = get_hashtag_recommendations(channel_id, category_name, trending_titles, trending_tags)
+                print(f"Hashtag recommendation took {round(time.time() - t4, 2)}s")
+
                 hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
                 hashtags = clean_hashtags(hashtags)
+
+                t5 = time.time()
                 video_result = analyze_video(tmp_path)
+                print(f"Video analysis took {round(time.time() - t5, 2)}s")
+
                 video_score = float(video_result.get("virality_score", 0.0))
-                
                 video_transcript = video_result.get("transcript", "")
-                
                 vocab = get_vocab_suggestion(content, video_result, video_transcript)
                 combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags)
+
+                t6 = time.time()
                 text_scores = get_virality_score(combined_text, channel_id, trending_titles[:20])
+                print(f"Virality scoring took {round(time.time() - t6, 2)}s")
+
                 content_virality = float(text_scores.get("virality_score", 0.0))
                 historical_match_score = float(text_scores.get("historical_match_score", 0.0))
                 final_virality = round(0.7 * video_score + 0.3 * content_virality, 2)
 
+                t7 = time.time()
                 from utils.Virality_Predictor import predict_potential_views
                 view_predictions = predict_potential_views(
                     virality_score=final_virality,
@@ -2819,9 +3128,13 @@ async def video_virality_analysis(
                     platform="youtube",
                     category=category_name
                 )
+                print(f"View prediction took {round(time.time() - t7, 2)}s")
+
+                total_time = round(time.time() - start_time, 2)
+                print(f"Total execution time: {total_time}s")
 
                 return {
-                    "success": True,
+                    "status": True,
                     "platform": "youtube",
                     "video_score": video_score,
                     "content_score": content_virality,
@@ -2835,16 +3148,16 @@ async def video_virality_analysis(
                     "enhanced_script": vocab.get("enhanced_script"),
                     "transcript": video_transcript,
                     "file_size_mb": round(file_size_mb, 2),
-                    "view_predictions": view_predictions
+                    "view_predictions": view_predictions,
+                    "execution_time": f"{total_time}s"
                 }
 
             elif username and username.strip():
-                from utils.instagram_virality import (
-                    get_instagram_trends,
-                    get_instagram_hashtag_recommendations,
-                    suggest_instagram_content
-                )
+                t3 = time.time()
+                from utils.instagram_virality import get_instagram_trends, get_instagram_hashtag_recommendations, suggest_instagram_content
                 trending_titles, trending_tags = get_instagram_trends(username, max_results=max_results)
+                print(f"Instagram trending fetch took {round(time.time() - t3, 2)}s")
+
                 user_tags = []
                 if hashtags_str:
                     user_tags = [t.lstrip("#").strip().lower() for t in re.split(r"[,\s]+", hashtags_str) if t and t.strip()]
@@ -2853,21 +3166,32 @@ async def video_virality_analysis(
                 trending_tags = list(dict.fromkeys(trending_tags))
                 trending_context = ", ".join(trending_titles)
                 suggestions = suggest_instagram_content(followers, trending_context)
+
+                t4 = time.time()
                 get_hashtags = get_instagram_hashtag_recommendations(username, trending_titles, trending_tags)
+                print(f"Hashtag recommendation took {round(time.time() - t4, 2)}s")
+
                 hashtags = list({tag.lower() for tag in get_hashtags.get("hashtags", []) if tag})[:20]
                 hashtags = clean_hashtags(hashtags)
+
+                t5 = time.time()
                 video_result = analyze_video(tmp_path)
+                print(f"Video analysis took {round(time.time() - t5, 2)}s")
+
                 video_score = float(video_result.get("virality_score", 0.0))
-                
                 video_transcript = video_result.get("transcript", "")
-                
                 vocab = get_vocab_suggestion(content, video_result, video_transcript)
                 combined_text = content + " " + " ".join(f"#{tag}" for tag in hashtags)
+
+                t6 = time.time()
                 text_scores = get_virality_score(combined_text, username, trending_titles[:20])
+                print(f"Virality scoring took {round(time.time() - t6, 2)}s")
+
                 content_virality = float(text_scores.get("virality_score", 0.0))
                 historical_match_score = float(text_scores.get("historical_match_score", 0.0))
                 final_virality = round(0.7 * video_score + 0.3 * content_virality, 2)
 
+                t7 = time.time()
                 from utils.Virality_Predictor import predict_potential_views
                 view_predictions = predict_potential_views(
                     virality_score=final_virality,
@@ -2875,9 +3199,13 @@ async def video_virality_analysis(
                     platform="instagram",
                     category=category_name
                 )
+                print(f"View prediction took {round(time.time() - t7, 2)}s")
+
+                total_time = round(time.time() - start_time, 2)
+                print(f"Total execution time: {total_time}s")
 
                 return {
-                    "success": True,
+                    "status": True,
                     "platform": "instagram",
                     "video_score": video_score,
                     "content_score": content_virality,
@@ -2891,11 +3219,12 @@ async def video_virality_analysis(
                     "enhanced_script": vocab.get("enhanced_script"),
                     "transcript": video_transcript,
                     "file_size_mb": round(file_size_mb, 2),
-                    "view_predictions": view_predictions
+                    "view_predictions": view_predictions,
+                    "execution_time": f"{total_time}s"
                 }
 
             else:
-                raise HTTPException(status_code=400, detail="Either channel_id (YouTube) or username (Instagram) must be provided.")
+                return {"status": False, "error": "Either channel_id or username must be provided."}
 
         finally:
             try:
@@ -2908,20 +3237,31 @@ async def video_virality_analysis(
                 pass
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Internal Server Error: {e}")
+        total_time = round(time.time() - start_time, 2)
+        print(f"Error: {e}")
+        print(f"Execution failed after {total_time}s")
+        return {"status": False, "error": str(e), "execution_time": f"{total_time}s"}
 
 @app.post("/collaboration-suggestions")
 def collab_api(payload: dict,
     current_user: int = Depends(get_current_user),
     log: None = Depends(log_api_usage)):
+    start_time = time.time()
     try:
+        t1 = time.time()
         channel_id = payload.get("channel_id")
         category_name = ""
+        print(f"Input extraction took {round(time.time() - t1, 2)}s")
+
         if channel_id:
+            t2 = time.time()
             channel_data = YouTubeDatabase.channel_data(channel_id)
+            print(f"Database fetch took {round(time.time() - t2, 2)}s")
+
             category_id = None
             if channel_data and isinstance(channel_data, dict):
                 category_id = channel_data.get("category")
+
             if not category_id:
                 videos = channel_data.get("videos", []) if channel_data else []
                 if videos and isinstance(videos, list):
@@ -2931,35 +3271,77 @@ def collab_api(payload: dict,
                         or first_video.get("category")
                         or first_video.get("category_name")
                     )
+
             if category_id:
                 category_name = YOUTUBE_CATEGORY_MAP.get(str(category_id))
-        if not category_name:
-            raise HTTPException(status_code=400, detail="No categories provided and could not infer from YouTube data")
-        collaborations = get_collaboration_suggestions(category_name)
-        if not collaborations:
-            raise HTTPException(status_code=404, detail="No collaboration suggestions found")
-        return collaborations
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Collaboration module unavailable: {e}")
 
+        if not category_name:
+            total_time = round(time.time() - start_time, 2)
+            print(f"Failed after {total_time}s - no category found")
+            return {"status": False, "error": "No categories provided or inferred", "execution_time": f"{total_time}s"}
+
+        t3 = time.time()
+        collaborations = get_collaboration_suggestions(category_name)
+        print(f"Collaboration fetch took {round(time.time() - t3, 2)}s")
+
+        if not collaborations:
+            total_time = round(time.time() - start_time, 2)
+            print(f"Failed after {total_time}s - no collaborations found")
+            return {"status": False, "error": "No collaboration suggestions found", "execution_time": f"{total_time}s"}
+
+        total_time = round(time.time() - start_time, 2)
+        print(f"Total execution time: {total_time}s")
+
+        return {
+            "status": True,
+            "category": category_name,
+            "collaborations": collaborations,
+            "execution_time": f"{total_time}s"
+        }
+
+    except Exception as e:
+        total_time = round(time.time() - start_time, 2)
+        print(f"Error: {e}")
+        print(f"Execution failed after {total_time}s")
+        return {"status": False, "error": str(e), "execution_time": f"{total_time}s"}
 
 @app.post("/instagram-data")
 async def get_instagram_data(request: InstagramDataRequest, current_user: int = Depends(get_current_user)):
+    start_time = time.time()
     try:
+        t1 = time.time()
         user_id = request.user_id or current_user
         if not user_id:
-            raise HTTPException(status_code=400, detail="user_id is required")
+            total_time = round(time.time() - start_time, 2)
+            print(f"Validation failed after {total_time}s")
+            return {"status": False, "error": "user_id is required", "execution_time": f"{total_time}s"}
+        print(f"User validation took {round(time.time() - t1, 2)}s")
+
+        t2 = time.time()
         data = fetch_and_store_instagram_data(user_id)
+        print(f"Data fetch/store took {round(time.time() - t2, 2)}s")
+
         if not data:
-            raise HTTPException(status_code=404, detail="Instagram data not found or failed to fetch/store")
+            total_time = round(time.time() - start_time, 2)
+            print(f"No data found after {total_time}s")
+            return {"status": False, "error": "Instagram data not found or failed to fetch/store", "execution_time": f"{total_time}s"}
+
+        total_time = round(time.time() - start_time, 2)
+        print(f"Total execution time: {total_time}s")
+
         return {
-            "success": True,
-            "profile_data": data["profile_data"],
-            "media_data": data["media_data"]
+            "status": True,
+            "profile_data": data.get("profile_data", {}),
+            "media_data": data.get("media_data", []),
+            "execution_time": f"{total_time}s"
         }
+
     except Exception as e:
-        log.error(f"Error fetching/storing Instagram data: {e}")
-        raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
+        total_time = round(time.time() - start_time, 2)
+        print(f"Error: {e}")
+        print(f"Execution failed after {total_time}s")
+        return {"status": False, "error": str(e), "execution_time": f"{total_time}s"}
+    
     
 @app.post("/podcast-results")
 def get_podcast_results(payload: dict,
