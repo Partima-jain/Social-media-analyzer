@@ -1724,14 +1724,23 @@ def youtube_content_carousel(
 
 
 @app.post("/instagram-carousel")
-def instagram_content_carousel(request: PeakTimeInstagram, post_limit: int = 100):
+def instagram_content_carousel(request: PeakTimeInstagram, post_limit: int = 100, current_user: int = Depends(get_current_user)):
     try:
         if not request.username or not request.username.strip():
             raise HTTPException(status_code=400, detail="Instagram username is required")
         
-        instagram_username = request.username
+        instagram_username = request.username.strip()
         log.info(f"Instagram carousel requested for user: {instagram_username}")
-        
+
+        accounts = InstagramDatabase.get_user_instagram_accounts(current_user)
+        usernames = {acc.get("username") for acc in accounts}
+        print(usernames)
+        if instagram_username not in usernames:
+            return {
+                "status": False,
+                "error": f"Username '{instagram_username}' not found in your Instagram credentials"
+            }
+
         carousel, summary = get_instagram_carousel(instagram_username, post_limit=post_limit)
         
         return {
@@ -1758,7 +1767,7 @@ def get_youtube_videos(request:YoutubeVideoRequest,
         if not videos:
             raise HTTPException(status_code=404, detail="No videos found for this channel.")
         return {
-            "success": True,
+            "status": True,
             "Videos":videos
             
         }
