@@ -3560,7 +3560,7 @@ def guest_performance(payload: dict,
         suggested_questions = get_suggested_questions(guest_name, niche)
 
         return {
-            "success": True,
+            "status": True,
             "guest": guest_name,
             "performance": performance,
             "suggested_questions": suggested_questions,
@@ -3568,8 +3568,10 @@ def guest_performance(payload: dict,
         }
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Guest performance analysis failed: {e}")
-    
+        return {
+            "status": False,
+            "error": str(e)
+        }
 @app.post("/peak-time-instagram")
 def peak_time_instagram(request: PeakTimeInstagram,
     current_user: int = Depends(get_current_user),
@@ -3581,12 +3583,15 @@ def peak_time_instagram(request: PeakTimeInstagram,
         result = get_best_instagram_posting_times(instagram_username)
         
         return {
-            "success": True,
+            "status": True,
             "analysis": result
         }
     
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error during generation: {e}")
+        return {
+            "status": False,
+            "error": str(e)
+        }
 
 @app.post("/instagram-videos")
 def instagram_videos_with_follower_gain(request: PeakTimeInstagram,
@@ -3602,11 +3607,14 @@ def instagram_videos_with_follower_gain(request: PeakTimeInstagram,
         if not result or not result.get("videos"):
             raise HTTPException(status_code=404, detail="No posts found for this Instagram user.")
         return {
-            "success": True,
+            "status": True,
             "Videos": result
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching Instagram videos with follower gain: {e}")
+        return {
+            "status": False,
+            "error": str(e)
+        }
 
 @app.get("/webhook/instagram")
 async def verify_webhook(request: Request):
@@ -3722,23 +3730,29 @@ async def youtube_competitor_analysis(request: CompetitorAnalysisRequest,
         result = await analyzer.analyze_competitors(request)
         return result
     except Exception as e:
-        return {"status": "error", "message": str(e)}
+        return {"status": False, "message": str(e)}
 
 @app.post("/competitor-data")
 def upsert_competitor_data_endpoint(data: CompetitorDataIn,
     current_user: int = Depends(get_current_user),
     ):
-    result = upsert_competitor_data(data.channel_id, data.competitors)
-    return result
+    try:
+        result = upsert_competitor_data(data.channel_id, data.competitors)
+        return result
+    except Exception as e:
+        return {"status": False, "message": str(e)}
 
 @app.get("/competitor-data/{channel_id}")
 def get_competitor_data_endpoint(channel_id: str,
     current_user: int = Depends(get_current_user),
     ):
-    result = get_competitor_data(channel_id)
-    if not result:
-        raise HTTPException(status_code=404, detail="Competitor data not found")
-    return result
+    try:
+        result = get_competitor_data(channel_id)
+        if not result:
+            raise HTTPException(status_code=404, detail="Competitor data not found")
+        return result
+    except HTTPException:
+        return {"status": False, "message": "Competitor data not found"}
 
 @app.delete("/disconnect-youtube")
 async def disconnect_youtube(current_user: int = Depends(get_current_user)):
@@ -3751,27 +3765,31 @@ async def disconnect_youtube(current_user: int = Depends(get_current_user)):
         else:
             data_result = {"success": False, "error": "No channel_id found for user"}
         return {
-            "success": cred_result.get("success", False) and data_result.get("success", False),
+            "status": cred_result.get("success", False) and data_result.get("success", False),
             "message": "YouTube credentials and channel data deleted" if cred_result.get("success", False) and data_result.get("success", False) else f"Error: {cred_result.get('error', '')} {data_result.get('error', '')}",
             "channel_id": channel_id
         }
     except Exception as e:
         log.error(f"Error deleting YouTube credentials/data: {e}")
-
-        raise HTTPException(status_code=500, detail="Internal server error")
+        return{
+            "status": False,
+            "message": f"Error deleting YouTube credentials/data: {e}"
+        }
 
 
 @app.post("/shorten-link")
 async def shorten_link_api(payload: dict, current_user: int = Depends(get_current_user),
     log: None = Depends(log_api_usage)):
-    
-    url = payload.get("url")
-    if not url or not isinstance(url, str) or not url.startswith(("http://", "https://")):
-        raise HTTPException(status_code=400, detail="Invalid URL")
-    link_id = uuid.uuid4().hex[:8]
-    short_url = f"{os.getenv('SHORT_BASE_URL', 'http://localhost:8000')}/link/{link_id}"
-    insert_short_link(current_user, url, link_id)
-    return {"short_url": short_url, "link_id": link_id}
+    try:
+        url = payload.get("url")
+        if not url or not isinstance(url, str) or not url.startswith(("http://", "https://")):
+            raise HTTPException(status_code=400, detail="Invalid URL")
+        link_id = uuid.uuid4().hex[:8]
+        short_url = f"{os.getenv('SHORT_BASE_URL', 'http://localhost:8000')}/link/{link_id}"
+        insert_short_link(current_user, url, link_id)
+        return {"status": True, "short_url": short_url, "link_id": link_id}
+    except:
+        return {"status": False, "error": "Failed to shorten link"}
 
 @app.get("/link/{link_id}")
 async def redirect_short_link(link_id: str, request: Request):
@@ -3836,295 +3854,72 @@ async def short_link_analytics(
     end_date: Optional[str] = None,
     log: None = Depends(log_api_usage)
 ):
-    from datetime import datetime, timedelta, timezone
-    import pytz
+    try:
+        from datetime import datetime, timedelta, timezone
+        import pytz
 
-    IST = pytz.timezone("Asia/Kolkata")
+        IST = pytz.timezone("Asia/Kolkata")
 
-    link = get_short_link(link_id)
-    if not link:
-        raise HTTPException(status_code=404, detail="Short link not found")
-    if link.get("user_id") != current_user:
-        raise HTTPException(status_code=403, detail="Not authorized to view this link's analytics")
-    
-    clicks = get_link_clicks(link_id)
-    
-    filter_start_date = None
-    filter_end_date = None
-    
-    if start_date and end_date:
-        try:
-            filter_start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
-            filter_end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
-            if filter_start_date > filter_end_date:
-                raise HTTPException(status_code=400, detail="Start date must be before end date")
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
-    elif date:
-        try:
-            filter_start_date = filter_end_date = datetime.strptime(date, "%Y-%m-%d").date()
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
-
-    now_ist = datetime.now(IST)
-    
-    if filter_end_date:
-        if filter_start_date == filter_end_date:
-            day_start = IST.localize(datetime.combine(filter_end_date, datetime.min.time()))
-            hour_labels = [(day_start + timedelta(hours=i)).strftime("%Y-%m-%d %H:00") for i in range(24)]
-        else:
-            day_start = IST.localize(datetime.combine(filter_end_date, datetime.min.time()))
-            hour_labels = [(day_start + timedelta(hours=i)).strftime("%Y-%m-%d %H:00") for i in range(24)]
-    else:
-        hour_buckets = [(now_ist - timedelta(hours=i)).replace(minute=0, second=0, microsecond=0) for i in range(23, -1, -1)]
-        hour_labels = [dt.strftime("%Y-%m-%d %H:00") for dt in hour_buckets]
-    
-    hour_clicks = {label: 0 for label in hour_labels}
-
-    if filter_start_date and filter_end_date:
-        days_diff = (filter_end_date - filter_start_date).days + 1
-        day_buckets = [filter_start_date + timedelta(days=i) for i in range(days_diff)]
-        day_labels = [dt.strftime("%Y-%m-%d") for dt in day_buckets]
-        day_clicks = {label: 0 for label in day_labels}
-    else:
-        day_buckets = [(now_ist - timedelta(days=i)).replace(hour=0, minute=0, second=0, microsecond=0) for i in range(9, -1, -1)]
-        day_labels = [dt.strftime("%Y-%m-%d") for dt in day_buckets]
-    
-    day_clicks = {label: 0 for label in day_labels}
-
-    device_counts = defaultdict(int)
-    locations = defaultdict(int)
-    referrers = defaultdict(int)
-    city_counts = defaultdict(int)
-    state_counts = defaultdict(int)
-    country_counts = defaultdict(int)
-
-    total_clicks = 0
-    
-    for click in clicks:
-        ts = click.get("timestamp")
-        click_time_ist = None
-        if ts:
-            try:
-                if isinstance(ts, str):
-                    if "T" in ts:
-                        click_time_utc = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc)
-                    else:
-                        click_time_utc = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
-                else:
-                    click_time_utc = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
-                click_time_ist = click_time_utc.astimezone(IST)
-            except Exception:
-                continue
-
-        include_click = True
-        if filter_start_date and filter_end_date and click_time_ist:
-            click_date = click_time_ist.date()
-            if not (filter_start_date <= click_date <= filter_end_date):
-                include_click = False
+        link = get_short_link(link_id)
+        if not link:
+            raise HTTPException(status_code=404, detail="Short link not found")
+        if link.get("user_id") != current_user:
+            raise HTTPException(status_code=403, detail="Not authorized to view this link's analytics")
         
-        if not include_click:
-            continue
-            
-        total_clicks += 1
-
-        if click_time_ist:
-            day_label = click_time_ist.strftime("%Y-%m-%d")
-            if day_label in day_clicks:
-                day_clicks[day_label] += 1
-
-        if click_time_ist:
-            hour_label = click_time_ist.replace(minute=0, second=0, microsecond=0).strftime("%Y-%m-%d %H:00")
-            if hour_label in hour_clicks:
-                hour_clicks[hour_label] += 1
-
-        device_type = click.get("device_type", "unknown")
-        device_type_norm = device_type.lower()
-        if device_type_norm in ["desktop", "pc"]:
-            device_counts["Desktop"] += 1
-        elif device_type_norm in ["mobile", "phone"]:
-            device_counts["Mobile"] += 1
-        elif device_type_norm in ["tablet"]:
-            device_counts["Tablet"] += 1
-        elif device_type_norm in ["tv", "whaletv", "smart tv", "smart-tv", "smarttv", "appletv", "googletv", "hbbtv", "netcast", "viera", "aquos", "dtv", "roku", "firetv", "androidtv", "tizen", "webos", "tv", "television"]:
-            device_counts["TV"] += 1
-        else:
-            device_counts["Unknown"] += 1
-
-        location_full = click.get("location", "unknown")
-        city = state = country = None
-        if location_full and location_full != "unknown":
-            parts = [p.strip() for p in location_full.split(",") if p.strip()]
-            if len(parts) == 3:
-                city, state, country = parts
-            elif len(parts) == 2:
-                city, country = parts
-            elif len(parts) == 1:
-                country = parts[0]
-        if city:
-            city_counts[city] += 1
-        if state:
-            state_counts[state] += 1
-        if country:
-            country_counts[country] += 1
-
-        user_agent = click.get("user_agent", "")
-        app_name = None
-        if user_agent:
-            ua_lower = user_agent.lower()
-            if "instagram" in ua_lower:
-                app_name = "Instagram"
-            elif "linkedin" in ua_lower:
-                app_name = "LinkedIn"
-            elif "facebook" in ua_lower:
-                app_name = "Facebook"
-            elif "twitter" in ua_lower:
-                app_name = "Twitter"
-            elif "reddit" in ua_lower:
-                app_name = "Reddit"
-            elif "telegram" in ua_lower:
-                app_name = "Telegram"
-            elif "mail" in ua_lower:
-                app_name = "Email"
-            elif "safari" in ua_lower or "chrome" in ua_lower or "firefox" in ua_lower or "edge" in ua_lower:
-                app_name = "Direct"
-            else:
-                app_name = "Other"
-        else:
-            app_name = "Other"
-
-        referrers[app_name] += 1
-
-    all_device_types = ["Desktop", "TV", "Tablet", "Mobile", "Unknown"]
-    device_type_counts = {dt: device_counts.get(dt, 0) for dt in all_device_types}
-
-    daily_clicks_response = [{"date": label, "clicks": day_clicks[label]} for label in day_labels]
-
-    standard_referrers = [
-        "Direct", "Instagram", "LinkedIn", "Facebook", "Twitter",
-        "Reddit", "Telegram", "Email", "Other"
-    ]
-    referrers_out = {k: referrers.get(k, 0) for k in standard_referrers}
-
-    response_data = {
-        "link_id": link_id,
-        "original_url": link["original_url"],
-        "total_clicks": total_clicks,
-        "device_type_counts": device_type_counts,
-        "city_counts": dict(city_counts),
-        "state_counts": dict(state_counts),
-        "country_counts": dict(country_counts),
-        "referrers": referrers_out,
-        "hourly_clicks": hour_clicks,
-        "daily_clicks_ten_days": daily_clicks_response
-    }
-
-    if filter_start_date and filter_end_date:
-        if filter_start_date == filter_end_date:
-            response_data["date"] = filter_start_date.strftime("%Y-%m-%d")
-        else:
-            response_data["start_date"] = filter_start_date.strftime("%Y-%m-%d")
-            response_data["end_date"] = filter_end_date.strftime("%Y-%m-%d")
-    else:
-        response_data["date"] = None
-
-    return response_data
-
-
-@app.get("/analytics/all")
-async def short_link_analytics_all(
-    current_user: int = Depends(get_current_user),
-    log: None = Depends(log_api_usage),
-    date: Optional[str] = None,
-    start_date: Optional[str] = None,
-    end_date: Optional[str] = None
-):
-    from datetime import datetime, timedelta, timezone
-    import pytz
-
-    IST = pytz.timezone("Asia/Kolkata")
-    
-    with engine.connect() as conn:
-        links_result = conn.execute(
-            text("SELECT id, original_url, short_code, created_at FROM short_links WHERE user_id = :user_id"),
-            {"user_id": current_user}
-        )
-        links = links_result.mappings().all()
-
-    if not links:
-        return {"links": [], "summary": {}}
-
-    device_types = ["Desktop", "TV", "Tablet", "Mobile", "Unknown"]
-    ref_keys = [
-        "Direct", "Instagram", "LinkedIn", "Facebook", "Twitter",
-        "Reddit", "Telegram", "Email", "Other"
-    ]
-    device_type_counts = {dt: 0 for dt in device_types}
-    locations = defaultdict(int)
-    referrers = {k: 0 for k in ref_keys}
-    city_counts = defaultdict(int)
-    state_counts = defaultdict(int)
-    country_counts = defaultdict(int)
-    hour_clicks = {}
-
-    total_clicks = 0
-
-    filter_start_date = None
-    filter_end_date = None
-    
-    if start_date and end_date:
-        try:
-            filter_start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
-            filter_end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
-            if filter_start_date > filter_end_date:
-                raise HTTPException(status_code=400, detail="Start date must be before end date")
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
-    elif date:
-        try:
-            filter_start_date = filter_end_date = datetime.strptime(date, "%Y-%m-%d").date()
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
-
-    now_ist = datetime.now(IST)
-    
-    if filter_end_date:
-        if filter_start_date == filter_end_date:
-            day_start = IST.localize(datetime.combine(filter_end_date, datetime.min.time()))
-            hour_labels = [(day_start + timedelta(hours=i)).strftime("%Y-%m-%d %H:00") for i in range(24)]
-        else:
-            day_start = IST.localize(datetime.combine(filter_end_date, datetime.min.time()))
-            hour_labels = [(day_start + timedelta(hours=i)).strftime("%Y-%m-%d %H:00") for i in range(24)]
-    else:
-        hour_buckets = [(now_ist - timedelta(hours=i)).replace(minute=0, second=0, microsecond=0) for i in range(23, -1, -1)]
-        hour_labels = [dt.strftime("%Y-%m-%d %H:00") for dt in hour_buckets]
-    
-    hour_clicks = {label: 0 for label in hour_labels}
-
-    if filter_start_date and filter_end_date:
-        days_diff = (filter_end_date - filter_start_date).days + 1
-        day_buckets = [filter_start_date + timedelta(days=i) for i in range(days_diff)]
-        day_labels = [dt.strftime("%Y-%m-%d") for dt in day_buckets]
-        day_clicks = {label: 0 for label in day_labels}
-    else:
-        day_buckets = [(now_ist - timedelta(days=i)).replace(hour=0, minute=0, second=0, microsecond=0) for i in range(9, -1, -1)]
-        day_labels = [dt.strftime("%Y-%m-%d") for dt in day_buckets]
-    
-    day_clicks = {label: 0 for label in day_labels}
-
-    analytics_list = []
-    for link in links:
-        link_id = link["short_code"]
-        original_url = link["original_url"]
         clicks = get_link_clicks(link_id)
         
-        link_total_clicks = 0
-        link_device_counts = defaultdict(int)
-        link_locations = defaultdict(int)
-        link_referrers = defaultdict(int)
-        link_hour_clicks = {label: 0 for label in hour_labels}
-        link_day_clicks = {label: 0 for label in day_labels}
+        filter_start_date = None
+        filter_end_date = None
+        
+        if start_date and end_date:
+            try:
+                filter_start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
+                filter_end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
+                if filter_start_date > filter_end_date:
+                    raise HTTPException(status_code=400, detail="Start date must be before end date")
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
+        elif date:
+            try:
+                filter_start_date = filter_end_date = datetime.strptime(date, "%Y-%m-%d").date()
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
 
+        now_ist = datetime.now(IST)
+        
+        if filter_end_date:
+            if filter_start_date == filter_end_date:
+                day_start = IST.localize(datetime.combine(filter_end_date, datetime.min.time()))
+                hour_labels = [(day_start + timedelta(hours=i)).strftime("%Y-%m-%d %H:00") for i in range(24)]
+            else:
+                day_start = IST.localize(datetime.combine(filter_end_date, datetime.min.time()))
+                hour_labels = [(day_start + timedelta(hours=i)).strftime("%Y-%m-%d %H:00") for i in range(24)]
+        else:
+            hour_buckets = [(now_ist - timedelta(hours=i)).replace(minute=0, second=0, microsecond=0) for i in range(23, -1, -1)]
+            hour_labels = [dt.strftime("%Y-%m-%d %H:00") for dt in hour_buckets]
+        
+        hour_clicks = {label: 0 for label in hour_labels}
+
+        if filter_start_date and filter_end_date:
+            days_diff = (filter_end_date - filter_start_date).days + 1
+            day_buckets = [filter_start_date + timedelta(days=i) for i in range(days_diff)]
+            day_labels = [dt.strftime("%Y-%m-%d") for dt in day_buckets]
+            day_clicks = {label: 0 for label in day_labels}
+        else:
+            day_buckets = [(now_ist - timedelta(days=i)).replace(hour=0, minute=0, second=0, microsecond=0) for i in range(9, -1, -1)]
+            day_labels = [dt.strftime("%Y-%m-%d") for dt in day_buckets]
+        
+        day_clicks = {label: 0 for label in day_labels}
+
+        device_counts = defaultdict(int)
+        locations = defaultdict(int)
+        referrers = defaultdict(int)
+        city_counts = defaultdict(int)
+        state_counts = defaultdict(int)
+        country_counts = defaultdict(int)
+
+        total_clicks = 0
+        
         for click in clicks:
             ts = click.get("timestamp")
             click_time_ist = None
@@ -4149,39 +3944,31 @@ async def short_link_analytics_all(
             
             if not include_click:
                 continue
-
-            link_total_clicks += 1
+                
             total_clicks += 1
 
             if click_time_ist:
                 day_label = click_time_ist.strftime("%Y-%m-%d")
                 if day_label in day_clicks:
                     day_clicks[day_label] += 1
-                    link_day_clicks[day_label] += 1
 
             if click_time_ist:
                 hour_label = click_time_ist.replace(minute=0, second=0, microsecond=0).strftime("%Y-%m-%d %H:00")
                 if hour_label in hour_clicks:
                     hour_clicks[hour_label] += 1
-                    link_hour_clicks[hour_label] += 1
 
             device_type = click.get("device_type", "unknown")
             device_type_norm = device_type.lower()
             if device_type_norm in ["desktop", "pc"]:
-                link_device_counts["Desktop"] += 1
-                device_type_counts["Desktop"] += 1
+                device_counts["Desktop"] += 1
             elif device_type_norm in ["mobile", "phone"]:
-                link_device_counts["Mobile"] += 1
-                device_type_counts["Mobile"] += 1
+                device_counts["Mobile"] += 1
             elif device_type_norm in ["tablet"]:
-                link_device_counts["Tablet"] += 1
-                device_type_counts["Tablet"] += 1
-            elif device_type_norm in ["tv", "whaletv", "smart tv", "smart-tv", "smarttv", "appletv", "googletv", "hbbtv", "netcast", "viera", "aquos", "dtv", "roku", "firetv", "androidtv", "tizen", "webos", "television"]:
-                link_device_counts["TV"] += 1
-                device_type_counts["TV"] += 1
+                device_counts["Tablet"] += 1
+            elif device_type_norm in ["tv", "whaletv", "smart tv", "smart-tv", "smarttv", "appletv", "googletv", "hbbtv", "netcast", "viera", "aquos", "dtv", "roku", "firetv", "androidtv", "tizen", "webos", "tv", "television"]:
+                device_counts["TV"] += 1
             else:
-                link_device_counts["Unknown"] += 1
-                device_type_counts["Unknown"] += 1
+                device_counts["Unknown"] += 1
 
             location_full = click.get("location", "unknown")
             city = state = country = None
@@ -4224,150 +4011,392 @@ async def short_link_analytics_all(
                     app_name = "Other"
             else:
                 app_name = "Other"
-            
-            link_referrers[app_name] += 1
-            if app_name in referrers:
-                referrers[app_name] += 1
-            else:
-                referrers["Other"] += 1
 
-        link_device_type_counts = {dt: link_device_counts.get(dt, 0) for dt in device_types}
-        link_referrers_out = {k: link_referrers.get(k, 0) for k in ref_keys}
+            referrers[app_name] += 1
 
-        analytics_list.append({
+        all_device_types = ["Desktop", "TV", "Tablet", "Mobile", "Unknown"]
+        device_type_counts = {dt: device_counts.get(dt, 0) for dt in all_device_types}
+
+        daily_clicks_response = [{"date": label, "clicks": day_clicks[label]} for label in day_labels]
+
+        standard_referrers = [
+            "Direct", "Instagram", "LinkedIn", "Facebook", "Twitter",
+            "Reddit", "Telegram", "Email", "Other"
+        ]
+        referrers_out = {k: referrers.get(k, 0) for k in standard_referrers}
+
+        response_data = {
+            "status": True,
             "link_id": link_id,
-            "original_url": original_url,
-            "total_clicks": link_total_clicks,
-            "device_type_counts": link_device_type_counts,
-            "locations": dict(link_locations),
-            "referrers": link_referrers_out,
-            "hourly_clicks": link_hour_clicks,
-            "daily_clicks_ten_days": link_day_clicks
-        })
+            "original_url": link["original_url"],
+            "total_clicks": total_clicks,
+            "device_type_counts": device_type_counts,
+            "city_counts": dict(city_counts),
+            "state_counts": dict(state_counts),
+            "country_counts": dict(country_counts),
+            "referrers": referrers_out,
+            "hourly_clicks": hour_clicks,
+            "daily_clicks_ten_days": daily_clicks_response
+        }
 
-    daily_clicks_last_10d = [{"date": label, "clicks": day_clicks[label]} for label in day_labels]
-
-    summary = {
-        "total_clicks": total_clicks,
-        "device_type_counts": device_type_counts,
-        "city_counts": dict(city_counts),
-        "state_counts": dict(state_counts),
-        "country_counts": dict(country_counts),
-        "referrers": referrers,
-        "hourly_clicks": hour_clicks,
-        "daily_clicks_ten_days": daily_clicks_last_10d
-    }
-
-    if filter_start_date and filter_end_date:
-        if filter_start_date == filter_end_date:
-            summary["date"] = filter_start_date.strftime("%Y-%m-%d")
+        if filter_start_date and filter_end_date:
+            if filter_start_date == filter_end_date:
+                response_data["date"] = filter_start_date.strftime("%Y-%m-%d")
+            else:
+                response_data["start_date"] = filter_start_date.strftime("%Y-%m-%d")
+                response_data["end_date"] = filter_end_date.strftime("%Y-%m-%d")
         else:
-            summary["start_date"] = filter_start_date.strftime("%Y-%m-%d")
-            summary["end_date"] = filter_end_date.strftime("%Y-%m-%d")
-    else:
-        summary["date"] = None
+            response_data["date"] = None
 
-    return {"status": True, "summary": summary}
+        return response_data
+    except:
+        return {"status": False, "error": "Failed to retrieve analytics"}
+
+
+@app.get("/analytics/all")
+async def short_link_analytics_all(
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage),
+    date: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None
+):
+    try:
+        from datetime import datetime, timedelta, timezone
+        import pytz
+
+        IST = pytz.timezone("Asia/Kolkata")
+        
+        with engine.connect() as conn:
+            links_result = conn.execute(
+                text("SELECT id, original_url, short_code, created_at FROM short_links WHERE user_id = :user_id"),
+                {"user_id": current_user}
+            )
+            links = links_result.mappings().all()
+
+        if not links:
+            return {"links": [], "summary": {}}
+
+        device_types = ["Desktop", "TV", "Tablet", "Mobile", "Unknown"]
+        ref_keys = [
+            "Direct", "Instagram", "LinkedIn", "Facebook", "Twitter",
+            "Reddit", "Telegram", "Email", "Other"
+        ]
+        device_type_counts = {dt: 0 for dt in device_types}
+        locations = defaultdict(int)
+        referrers = {k: 0 for k in ref_keys}
+        city_counts = defaultdict(int)
+        state_counts = defaultdict(int)
+        country_counts = defaultdict(int)
+        hour_clicks = {}
+
+        total_clicks = 0
+
+        filter_start_date = None
+        filter_end_date = None
+        
+        if start_date and end_date:
+            try:
+                filter_start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
+                filter_end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
+                if filter_start_date > filter_end_date:
+                    raise HTTPException(status_code=400, detail="Start date must be before end date")
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
+        elif date:
+            try:
+                filter_start_date = filter_end_date = datetime.strptime(date, "%Y-%m-%d").date()
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
+
+        now_ist = datetime.now(IST)
+        
+        if filter_end_date:
+            if filter_start_date == filter_end_date:
+                day_start = IST.localize(datetime.combine(filter_end_date, datetime.min.time()))
+                hour_labels = [(day_start + timedelta(hours=i)).strftime("%Y-%m-%d %H:00") for i in range(24)]
+            else:
+                day_start = IST.localize(datetime.combine(filter_end_date, datetime.min.time()))
+                hour_labels = [(day_start + timedelta(hours=i)).strftime("%Y-%m-%d %H:00") for i in range(24)]
+        else:
+            hour_buckets = [(now_ist - timedelta(hours=i)).replace(minute=0, second=0, microsecond=0) for i in range(23, -1, -1)]
+            hour_labels = [dt.strftime("%Y-%m-%d %H:00") for dt in hour_buckets]
+        
+        hour_clicks = {label: 0 for label in hour_labels}
+
+        if filter_start_date and filter_end_date:
+            days_diff = (filter_end_date - filter_start_date).days + 1
+            day_buckets = [filter_start_date + timedelta(days=i) for i in range(days_diff)]
+            day_labels = [dt.strftime("%Y-%m-%d") for dt in day_buckets]
+            day_clicks = {label: 0 for label in day_labels}
+        else:
+            day_buckets = [(now_ist - timedelta(days=i)).replace(hour=0, minute=0, second=0, microsecond=0) for i in range(9, -1, -1)]
+            day_labels = [dt.strftime("%Y-%m-%d") for dt in day_buckets]
+        
+        day_clicks = {label: 0 for label in day_labels}
+
+        analytics_list = []
+        for link in links:
+            link_id = link["short_code"]
+            original_url = link["original_url"]
+            clicks = get_link_clicks(link_id)
+            
+            link_total_clicks = 0
+            link_device_counts = defaultdict(int)
+            link_locations = defaultdict(int)
+            link_referrers = defaultdict(int)
+            link_hour_clicks = {label: 0 for label in hour_labels}
+            link_day_clicks = {label: 0 for label in day_labels}
+
+            for click in clicks:
+                ts = click.get("timestamp")
+                click_time_ist = None
+                if ts:
+                    try:
+                        if isinstance(ts, str):
+                            if "T" in ts:
+                                click_time_utc = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc)
+                            else:
+                                click_time_utc = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+                        else:
+                            click_time_utc = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+                        click_time_ist = click_time_utc.astimezone(IST)
+                    except Exception:
+                        continue
+
+                include_click = True
+                if filter_start_date and filter_end_date and click_time_ist:
+                    click_date = click_time_ist.date()
+                    if not (filter_start_date <= click_date <= filter_end_date):
+                        include_click = False
+                
+                if not include_click:
+                    continue
+
+                link_total_clicks += 1
+                total_clicks += 1
+
+                if click_time_ist:
+                    day_label = click_time_ist.strftime("%Y-%m-%d")
+                    if day_label in day_clicks:
+                        day_clicks[day_label] += 1
+                        link_day_clicks[day_label] += 1
+
+                if click_time_ist:
+                    hour_label = click_time_ist.replace(minute=0, second=0, microsecond=0).strftime("%Y-%m-%d %H:00")
+                    if hour_label in hour_clicks:
+                        hour_clicks[hour_label] += 1
+                        link_hour_clicks[hour_label] += 1
+
+                device_type = click.get("device_type", "unknown")
+                device_type_norm = device_type.lower()
+                if device_type_norm in ["desktop", "pc"]:
+                    link_device_counts["Desktop"] += 1
+                    device_type_counts["Desktop"] += 1
+                elif device_type_norm in ["mobile", "phone"]:
+                    link_device_counts["Mobile"] += 1
+                    device_type_counts["Mobile"] += 1
+                elif device_type_norm in ["tablet"]:
+                    link_device_counts["Tablet"] += 1
+                    device_type_counts["Tablet"] += 1
+                elif device_type_norm in ["tv", "whaletv", "smart tv", "smart-tv", "smarttv", "appletv", "googletv", "hbbtv", "netcast", "viera", "aquos", "dtv", "roku", "firetv", "androidtv", "tizen", "webos", "television"]:
+                    link_device_counts["TV"] += 1
+                    device_type_counts["TV"] += 1
+                else:
+                    link_device_counts["Unknown"] += 1
+                    device_type_counts["Unknown"] += 1
+
+                location_full = click.get("location", "unknown")
+                city = state = country = None
+                if location_full and location_full != "unknown":
+                    parts = [p.strip() for p in location_full.split(",") if p.strip()]
+                    if len(parts) == 3:
+                        city, state, country = parts
+                    elif len(parts) == 2:
+                        city, country = parts
+                    elif len(parts) == 1:
+                        country = parts[0]
+                if city:
+                    city_counts[city] += 1
+                if state:
+                    state_counts[state] += 1
+                if country:
+                    country_counts[country] += 1
+
+                user_agent = click.get("user_agent", "")
+                app_name = None
+                if user_agent:
+                    ua_lower = user_agent.lower()
+                    if "instagram" in ua_lower:
+                        app_name = "Instagram"
+                    elif "linkedin" in ua_lower:
+                        app_name = "LinkedIn"
+                    elif "facebook" in ua_lower:
+                        app_name = "Facebook"
+                    elif "twitter" in ua_lower:
+                        app_name = "Twitter"
+                    elif "reddit" in ua_lower:
+                        app_name = "Reddit"
+                    elif "telegram" in ua_lower:
+                        app_name = "Telegram"
+                    elif "mail" in ua_lower:
+                        app_name = "Email"
+                    elif "safari" in ua_lower or "chrome" in ua_lower or "firefox" in ua_lower or "edge" in ua_lower:
+                        app_name = "Direct"
+                    else:
+                        app_name = "Other"
+                else:
+                    app_name = "Other"
+                
+                link_referrers[app_name] += 1
+                if app_name in referrers:
+                    referrers[app_name] += 1
+                else:
+                    referrers["Other"] += 1
+
+            link_device_type_counts = {dt: link_device_counts.get(dt, 0) for dt in device_types}
+            link_referrers_out = {k: link_referrers.get(k, 0) for k in ref_keys}
+
+            analytics_list.append({
+                "link_id": link_id,
+                "original_url": original_url,
+                "total_clicks": link_total_clicks,
+                "device_type_counts": link_device_type_counts,
+                "locations": dict(link_locations),
+                "referrers": link_referrers_out,
+                "hourly_clicks": link_hour_clicks,
+                "daily_clicks_ten_days": link_day_clicks
+            })
+
+        daily_clicks_last_10d = [{"date": label, "clicks": day_clicks[label]} for label in day_labels]
+
+        summary = {
+            "total_clicks": total_clicks,
+            "device_type_counts": device_type_counts,
+            "city_counts": dict(city_counts),
+            "state_counts": dict(state_counts),
+            "country_counts": dict(country_counts),
+            "referrers": referrers,
+            "hourly_clicks": hour_clicks,
+            "daily_clicks_ten_days": daily_clicks_last_10d
+        }
+
+        if filter_start_date and filter_end_date:
+            if filter_start_date == filter_end_date:
+                summary["date"] = filter_start_date.strftime("%Y-%m-%d")
+            else:
+                summary["start_date"] = filter_start_date.strftime("%Y-%m-%d")
+                summary["end_date"] = filter_end_date.strftime("%Y-%m-%d")
+        else:
+            summary["date"] = None
+
+        return {"status": True, "summary": summary}
+    except:
+        return {"status": False, "error": "Failed to retrieve analytics"}
 
 @app.get("/short-link/user-stats")
 async def short_link_user_stats(
     current_user: int = Depends(get_current_user),
     sort: Optional[str] = "recent"
 ):
-    from datetime import datetime, timedelta
-    import calendar
-    
-    with engine.connect() as conn:
-        links_result = conn.execute(
-            text("SELECT id, original_url, short_code, created_at FROM short_links WHERE user_id = :user_id"),
-            {"user_id": current_user}
-        )
-        links = links_result.mappings().all()
-
-        now = datetime.now()
-        current_month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    try:
+        from datetime import datetime, timedelta
+        import calendar
         
-        if current_month_start.month == 1:
-            prev_month_start = current_month_start.replace(year=current_month_start.year - 1, month=12)
-        else:
-            prev_month_start = current_month_start.replace(month=current_month_start.month - 1)
-        
-        prev_month_days = calendar.monthrange(prev_month_start.year, prev_month_start.month)[1]
-        prev_month_end = prev_month_start.replace(day=prev_month_days, hour=23, minute=59, second=59)
+        with engine.connect() as conn:
+            links_result = conn.execute(
+                text("SELECT id, original_url, short_code, created_at FROM short_links WHERE user_id = :user_id"),
+                {"user_id": current_user}
+            )
+            links = links_result.mappings().all()
 
-        current_month_result = conn.execute(
-            text("""
-                SELECT COUNT(*) as click_count 
-                FROM short_link_clicks slc 
-                JOIN short_links sl ON slc.short_code = sl.short_code 
-                WHERE sl.user_id = :user_id AND slc.timestamp >= :start_date
-            """),
-            {"user_id": current_user, "start_date": current_month_start}
-        ).mappings().first()
-        current_month_clicks = current_month_result["click_count"] or 0
-        
-        prev_month_result = conn.execute(
-            text("""
-                SELECT COUNT(*) as click_count 
-                FROM short_link_clicks slc 
-                JOIN short_links sl ON slc.short_code = sl.short_code 
-                WHERE sl.user_id = :user_id AND slc.timestamp >= :start_date AND slc.timestamp <= :end_date
-            """),
-            {"user_id": current_user, "start_date": prev_month_start, "end_date": prev_month_end}
-        ).mappings().first()
-        prev_month_clicks = prev_month_result["click_count"] or 0
-
-        current_month_links = conn.execute(
-            text("SELECT COUNT(*) as link_count FROM short_links WHERE user_id = :user_id AND created_at >= :start_date"),
-            {"user_id": current_user, "start_date": current_month_start}
-        ).mappings().first()["link_count"] or 0
-
-        prev_month_links = conn.execute(
-            text("SELECT COUNT(*) as link_count FROM short_links WHERE user_id = :user_id AND created_at >= :start_date AND created_at <= :end_date"),
-            {"user_id": current_user, "start_date": prev_month_start, "end_date": prev_month_end}
-        ).mappings().first()["link_count"] or 0
-
-        link_stats = []
-        total_clicks = 0
-        
-        for link in links:
-            clicks_result = conn.execute(
-                text("SELECT COUNT(*) as click_count, MAX(timestamp) as last_click FROM short_link_clicks WHERE short_code = :short_code"),
-                {"short_code": link["short_code"]}
-            ).mappings().first()
-            click_count = clicks_result["click_count"] or 0
-            last_click = clicks_result["last_click"]
-            total_clicks += click_count
+            now = datetime.now()
+            current_month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
             
-            link_stats.append({
-                "short_link": f"{os.getenv('SHORT_BASE_URL', 'http://localhost:8000')}/link/{link['short_code']}",
-                "original_link": link["original_url"],
-                "clicks": click_count,
-                "created_at": link["created_at"],
-                "last_click": last_click
-            })
+            if current_month_start.month == 1:
+                prev_month_start = current_month_start.replace(year=current_month_start.year - 1, month=12)
+            else:
+                prev_month_start = current_month_start.replace(month=current_month_start.month - 1)
+            
+            prev_month_days = calendar.monthrange(prev_month_start.year, prev_month_start.month)[1]
+            prev_month_end = prev_month_start.replace(day=prev_month_days, hour=23, minute=59, second=59)
 
-        clicks_increment = current_month_clicks - prev_month_clicks
-        links_increment = current_month_links - prev_month_links
+            current_month_result = conn.execute(
+                text("""
+                    SELECT COUNT(*) as click_count 
+                    FROM short_link_clicks slc 
+                    JOIN short_links sl ON slc.short_code = sl.short_code 
+                    WHERE sl.user_id = :user_id AND slc.timestamp >= :start_date
+                """),
+                {"user_id": current_user, "start_date": current_month_start}
+            ).mappings().first()
+            current_month_clicks = current_month_result["click_count"] or 0
+            
+            prev_month_result = conn.execute(
+                text("""
+                    SELECT COUNT(*) as click_count 
+                    FROM short_link_clicks slc 
+                    JOIN short_links sl ON slc.short_code = sl.short_code 
+                    WHERE sl.user_id = :user_id AND slc.timestamp >= :start_date AND slc.timestamp <= :end_date
+                """),
+                {"user_id": current_user, "start_date": prev_month_start, "end_date": prev_month_end}
+            ).mappings().first()
+            prev_month_clicks = prev_month_result["click_count"] or 0
 
-        if sort == "recent":
-            link_stats.sort(key=lambda x: x["created_at"], reverse=True)
-        elif sort == "oldest":
-            link_stats.sort(key=lambda x: x["created_at"])
-        elif sort == "most_clicked":
-            link_stats.sort(key=lambda x: x["clicks"], reverse=True)
+            current_month_links = conn.execute(
+                text("SELECT COUNT(*) as link_count FROM short_links WHERE user_id = :user_id AND created_at >= :start_date"),
+                {"user_id": current_user, "start_date": current_month_start}
+            ).mappings().first()["link_count"] or 0
 
-        return {
-            "total_links": len(links),
-            "total_clicks": total_clicks,
-            "clicks_increment": clicks_increment,
-            "links_increment": links_increment,
-            "comparison_period": {
-                "current_month": current_month_start.strftime("%Y-%m"),
-                "previous_month": prev_month_start.strftime("%Y-%m")
-            },
-            "links": link_stats
-        }
+            prev_month_links = conn.execute(
+                text("SELECT COUNT(*) as link_count FROM short_links WHERE user_id = :user_id AND created_at >= :start_date AND created_at <= :end_date"),
+                {"user_id": current_user, "start_date": prev_month_start, "end_date": prev_month_end}
+            ).mappings().first()["link_count"] or 0
+
+            link_stats = []
+            total_clicks = 0
+            
+            for link in links:
+                clicks_result = conn.execute(
+                    text("SELECT COUNT(*) as click_count, MAX(timestamp) as last_click FROM short_link_clicks WHERE short_code = :short_code"),
+                    {"short_code": link["short_code"]}
+                ).mappings().first()
+                click_count = clicks_result["click_count"] or 0
+                last_click = clicks_result["last_click"]
+                total_clicks += click_count
+                
+                link_stats.append({
+                    "short_link": f"{os.getenv('SHORT_BASE_URL', 'http://localhost:8000')}/link/{link['short_code']}",
+                    "original_link": link["original_url"],
+                    "clicks": click_count,
+                    "created_at": link["created_at"],
+                    "last_click": last_click
+                })
+
+            clicks_increment = current_month_clicks - prev_month_clicks
+            links_increment = current_month_links - prev_month_links
+
+            if sort == "recent":
+                link_stats.sort(key=lambda x: x["created_at"], reverse=True)
+            elif sort == "oldest":
+                link_stats.sort(key=lambda x: x["created_at"])
+            elif sort == "most_clicked":
+                link_stats.sort(key=lambda x: x["clicks"], reverse=True)
+
+            return {
+                "status": True,
+                "total_links": len(links),
+                "total_clicks": total_clicks,
+                "clicks_increment": clicks_increment,
+                "links_increment": links_increment,
+                "comparison_period": {
+                    "current_month": current_month_start.strftime("%Y-%m"),
+                    "previous_month": prev_month_start.strftime("%Y-%m")
+                },
+                "links": link_stats
+            }
+    except:
+        return {"status": False, "error": "Failed to retrieve user stats"}
 
     
 @app.delete("/delete-link/{link_id}")
@@ -4401,7 +4430,7 @@ async def delete_short_link(
             conn.commit()
             
             return {
-                "success": True,
+                "status": True,
                 "message": "Short link deleted successfully",
                 "deleted_link": {
                     "link_id": link_id,
@@ -4412,7 +4441,7 @@ async def delete_short_link(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
+        raise {"status": False, "error": f"Failed to delete link: {e}"}
 
 
 @app.put("/users/phone-number")
@@ -4445,15 +4474,13 @@ async def update_phone_number(
         )
         
         return {
-            "success": True,
+            "status": True,
             "message": "Phone number updated successfully",
             "phone_number": phone_number
         }
         
-    except HTTPException:
-        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
+        return {"status": False, "error": f"Internal server error: {e}"}
 
 @app.get("/users/phone-number")
 async def get_phone_number(current_user: int = Depends(get_current_user)):
@@ -4470,13 +4497,16 @@ async def get_phone_number(current_user: int = Depends(get_current_user)):
         phone_number = user.get('phone_number')
         
         return {
-            "success": True,
+            "status": True,
             "phone_number": phone_number,
             "has_phone": phone_number is not None and phone_number.strip() != ""
         }
         
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
+        return {
+            "status": False,
+            "error": f"Failed to retrieve user phone number: {e}"
+        }
 
 @app.delete("/users/phone-number")
 async def remove_phone_number(current_user: int = Depends(get_current_user)):
@@ -4495,12 +4525,15 @@ async def remove_phone_number(current_user: int = Depends(get_current_user)):
         )
         
         return {
-            "success": True,
+            "status": True,
             "message": "Phone number removed successfully"
         }
         
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
+        return {
+            "status": False,
+            "error": f"Failed to remove phone number: {e}"
+        }
 
 @app.post("/bugs/report")
 async def report_bug(
@@ -4535,12 +4568,15 @@ async def report_bug(
             }
         )
         return {
-            "success": True,
+            "status": True,
             "message": "Bug report submitted",
             "images": image_data_list
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error submitting bug: {e}")
+        return {
+            "status": False,
+            "error": f"Failed to submit bug report: {e}"
+        }
 
 @app.get("/bugs/list")
 async def list_user_bugs(
@@ -4565,11 +4601,14 @@ async def list_user_bugs(
         query += " LIMIT 100"
         bugs = execute_query(query, params)
         return {
-            "success": True,
+            "status": True,
             "bugs": bugs
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching bugs: {e}")
+        return {
+            "status": False,
+            "error": f"Failed to fetch bugs: {e}"
+        }
 
 
 @app.post("/users/change-password-auth")
@@ -4597,11 +4636,14 @@ async def change_password_auth(
             {"password": hashed_new_password, "user_id": current_user}
         )
         return {
-            "success": True,
+            "status": True,
             "message": "Password changed successfully"
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Internal server error: {e}")
+        return {
+            "status": False,
+            "error": f"Failed to change password: {e}"
+        }
 
 @app.post("/log-screen")
 async def log_screen_opened(
@@ -4612,19 +4654,19 @@ async def log_screen_opened(
     from db.api_tracking import log_user_api_activity
     screen = body.get("screen")
     if not screen:
-        return {"success": False, "error": "Missing 'screen' in request body"}
+        return {"status": False, "error": "Missing 'screen' in request body"}
     try:
         result = log_user_api_activity(
             user_id=current_user,
             screen=screen
         )
         return {
-            "success": result.get("success", False),
+            "status": result.get("success", False),
             "message": result.get("message", "Logged" if result.get("success") else result.get("error", "Failed"))
         }
     except Exception as e:
         return {
-            "success": False,
+            "status": False,
             "error": str(e)
         }
 
@@ -4637,12 +4679,15 @@ async def get_user_notifications(
     try:
         notifications = get_notifications(current_user, limit=limit, offset=offset)
         return {
-            "success": True,
+            "status": True,
             "notifications": notifications
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching notifications: {e}")
-    
+        return {
+            "status": False,
+            "error": f"Failed to fetch notifications: {e}"
+        }
+
 @app.post("/user/notifications/mark-read")
 async def mark_notifications_read(
     notification_id: int,
@@ -4652,12 +4697,15 @@ async def mark_notifications_read(
         status = mark_user_notification_as_read(notification_id, current_user)
             
         return {
-            "success": status,
+            "status": status,
             "message": "Notification marked as read"
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error marking notifications as read: {e}")
-    
+        return {
+            "status": False,
+            "error": f"Failed to mark notification as read: {e}"
+        }
+
 @app.put("/user/notifications/mark-all-read")
 async def mark_all_notifications_read(
     current_user: int = Depends(get_current_user)
@@ -4665,11 +4713,14 @@ async def mark_all_notifications_read(
     try:
         status = mark_all_user_notifications_as_read(current_user)
         return {
-            "success": status,
+            "status": status,
             "message": "All notifications marked as read"
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error marking notifications as read: {e}")
+        return {
+            "status": False,
+            "error": f"Failed to mark all notifications as read: {e}"
+        }
 
 @app.post("/youtube/store-credentials")
 async def store_youtube_credentials(credentials: YouTubeChannelCredentials):
@@ -4677,7 +4728,6 @@ async def store_youtube_credentials(credentials: YouTubeChannelCredentials):
         
         headers = {"Authorization": f"Bearer {credentials.access_token}"}
         
-        # Get channel details
         channel_response = requests.get(
             "https://www.googleapis.com/youtube/v3/channels",
             params={
@@ -4738,8 +4788,6 @@ async def store_youtube_credentials(credentials: YouTubeChannelCredentials):
             "token_expires_at": token_expires_at.isoformat()
         }
         
-    except HTTPException:
-        raise
     except Exception as e:
         log.error(f"Error storing YouTube credentials: {e}")
         raise HTTPException(status_code=500, detail=str(e))

@@ -539,11 +539,11 @@ class YouTubeCompetitorAnalyzer:
             try:
                 your_channel_data = self.fetch_comprehensive_channel_data(request.channel_id, month=month, year=year)
             except RuntimeError as e:
-                return {"success": False, "error": str(e)}
+                return {"status": False, "error": str(e)}
             
             if not your_channel_data:
-                return {"success": False, "error": "Could not fetch your channel data"}
-            
+                return {"status": False, "error": "Could not fetch your channel data"}
+
             competitor_analyses = []
             successful_competitors = []
             
@@ -554,7 +554,7 @@ class YouTubeCompetitorAnalyzer:
                     competitor_analyses.append({
                         "channel_name": competitor_name,
                         "error": "Channel not found",
-                        "success": False
+                        "status": False
                     })
                     continue
                 competitor_data = self.fetch_comprehensive_channel_data(competitor_channel_id, month=month, year=year)
@@ -563,10 +563,10 @@ class YouTubeCompetitorAnalyzer:
                         "channel_name": competitor_name,
                         "channel_id": competitor_channel_id,
                         "error": "Could not fetch channel data",
-                        "success": False
+                        "status": False
                     })
                     continue
-                competitor_data["success"] = True
+                competitor_data["status"] = True
                 competitor_analyses.append(competitor_data)
                 successful_competitors.append(competitor_data)
             
@@ -672,7 +672,7 @@ class YouTubeCompetitorAnalyzer:
                 entry["ranking"] = idx
 
             result = {
-                "success": True,
+                "status": True,
                 "your_channel": your_channel_data,
                 "competitor_analyses": competitor_analyses,
                 "leaderboard": leaderboard_sorted,
@@ -690,7 +690,7 @@ class YouTubeCompetitorAnalyzer:
         except Exception as e:
             logger.error(f"Error in competitor analysis: {str(e)}")
             return {
-                "success": False,
+                "status": False,
                 "error": f"Analysis failed: {str(e)}"
             }
 

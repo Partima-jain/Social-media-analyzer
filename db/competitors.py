@@ -27,6 +27,7 @@ def upsert_competitor_data(channel_id, competitors):
             db.add(obj)
         db.commit()
         result = {
+            "status": True,
             "channel_id": obj.channel_id,
             "competitors": obj.competitors,
             "created_at": obj.created_at.isoformat(),
@@ -47,6 +48,7 @@ def get_competitor_data(channel_id):
         if not obj:
             return None
         result = {
+            "status": True,
             "channel_id": obj.channel_id,
             "competitors": obj.competitors,
             "created_at": obj.created_at.isoformat(),
