@@ -814,30 +814,65 @@ async def oauth2callback(code: Optional[str] = None, state: Optional[str] = None
 
 @app.get("/youtube-status")
 async def get_youtube_status(user_id: int = Depends(get_current_user)):
+    start_time = time.perf_counter()
+    timings = {}
+
     try:
+        t0 = time.perf_counter()
         if not user_id:
             raise HTTPException(status_code=401, detail="Unauthorized")
-        
+        timings["validation"] = round(time.perf_counter() - t0, 3)
+
+        t1 = time.perf_counter()
         token_data = YouTubeDatabase.get_oauth_tokens(user_id)
-        
+        timings["fetch_token_data"] = round(time.perf_counter() - t1, 3)
+
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+
         if token_data:
+            log.info(f"YouTube connected for user {user_id} in {total_time}s")
             return {
                 "connected": True,
                 "channel_id": token_data.get("channel_id"),
-                "connected_at": token_data.get("connected_at")
+                "connected_at": token_data.get("connected_at"),
+                "timings": timings,
+                "timestamp": datetime.utcnow().isoformat()
             }
         else:
+            log.info(f"No YouTube connection for user {user_id}, checked in {total_time}s")
             return {
                 "connected": False,
                 "channel_id": None,
-                "connected_at": None
+                "connected_at": None,
+                "timings": timings,
+                "timestamp": datetime.utcnow().isoformat()
             }
-            
+
+    except HTTPException as e:
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+        log.error(f"HTTPException in /youtube-status for user {user_id}: {e.detail}")
+        return {
+            "success": False,
+            "error": e.detail,
+            "status_code": e.status_code,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
     except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Internal server error: {e}"
-        )
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+        log.exception(f"Unexpected error in /youtube-status for user {user_id}: {e}")
+        return {
+            "success": False,
+            "error": f"Internal server error: {str(e)}",
+            "status_code": 500,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
 
 @app.post("/brand-score")
 async def analyze_brand(
@@ -1604,25 +1639,88 @@ def growth_suggestion(
         }
 
 @app.post("/youtube-carousel")
-def youtube_content_carousel(request: GrowthSuggestion, video_limit: int = 350,
-    current_user: int = Depends(get_current_user),
-    ):
-    
+def youtube_content_carousel(
+    request: GrowthSuggestion,
+    video_limit: int = 350,
+    current_user: int = Depends(get_current_user)
+):
+    start_time = time.perf_counter()
+    timings = {}
+
+    def log_step(step_name: str, t_start: float):
+        elapsed = round(time.perf_counter() - t_start, 3)
+        timings[step_name] = elapsed
+        log.info(f"[YouTube Carousel] Step '{step_name}' took {elapsed}s")
+        return time.perf_counter()
+
     try:
+        t = time.perf_counter()
         if not request.channel_id or not request.channel_id.strip():
             raise HTTPException(status_code=400, detail="Channel ID is required")
-        if video_limit < 1 or video_limit > 200:
+
+        if not isinstance(video_limit, int) or video_limit <= 0:
+            raise HTTPException(status_code=400, detail="video_limit must be a positive integer")
+
+        if video_limit > 200:
+            log.warning(f"Requested video_limit={video_limit} capped at 200")
             video_limit = 200
-        carousel,summary = get_carousel(request.channel_id, video_limit=video_limit)
-        
+
+        t = log_step("validation", t)
+
+        result = get_carousel(request.channel_id, video_limit=video_limit)
+        t = log_step("get_carousel", t)
+
+        if not result or not isinstance(result, (tuple, list)) or len(result) < 2:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Unexpected carousel response format: {result}"
+            )
+
+        carousel, summary = result
+
+        if not carousel:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No carousel data found for channel {request.channel_id}"
+            )
+
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+        log.info(f"[YouTube Carousel] Completed for channel {request.channel_id} in {total_time}s")
+
         return {
             "success": True,
             "channel_id": request.channel_id,
             "carousel": carousel,
-            "summary": summary
+            "summary": summary,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
         }
+
+    except HTTPException as e:
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+        log.warning(f"[YouTube Carousel] HTTPException: {e.detail} (took {total_time}s)")
+        return {
+            "success": False,
+            "error": e.detail,
+            "status_code": e.status_code,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error generating content carousel: {e}")
+        total_time = round(time.perf_counter() - start_time, 3)
+        timings["total"] = total_time
+        log.exception(f"[YouTube Carousel] Unexpected error for {request.channel_id}: {e} (took {total_time}s)")
+        return {
+            "success": False,
+            "error": f"Error generating content carousel: {str(e)}",
+            "status_code": 500,
+            "timings": timings,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
 
 @app.post("/instagram-carousel")
 def instagram_content_carousel(request: PeakTimeInstagram, post_limit: int = 100):
