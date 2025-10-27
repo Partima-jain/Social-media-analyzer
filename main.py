@@ -1722,36 +1722,61 @@ def youtube_content_carousel(
             "timestamp": datetime.utcnow().isoformat()
         }
 
-
 @app.post("/instagram-carousel")
-def instagram_content_carousel(request: PeakTimeInstagram, post_limit: int = 100, current_user: int = Depends(get_current_user)):
+def instagram_content_carousel(
+    request: PeakTimeInstagram,
+    post_limit: int = 100,
+    current_user: int = Depends(get_current_user)
+):
+    start_time = time.time()
+    step_times = {}
+
     try:
+        step_start = time.time()
         if not request.username or not request.username.strip():
             raise HTTPException(status_code=400, detail="Instagram username is required")
-        
         instagram_username = request.username.strip()
         log.info(f"Instagram carousel requested for user: {instagram_username}")
+        step_times["validate_username"] = round(time.time() - step_start, 3)
 
+        step_start = time.time()
         accounts = InstagramDatabase.get_user_instagram_accounts(current_user)
+        step_times["fetch_accounts"] = round(time.time() - step_start, 3)
+
         usernames = {acc.get("username") for acc in accounts}
-        print(usernames)
         if instagram_username not in usernames:
+            total_time = round(time.time() - start_time, 3)
+            log.warning(f"[{instagram_username}] Username not found. Total time: {total_time}s | Steps: {step_times}")
             return {
                 "status": False,
-                "error": f"Username '{instagram_username}' not found in your Instagram credentials"
+                "error": f"Username '{instagram_username}' not found in your Instagram credentials",
+                "execution_time": total_time,
+                "step_times": step_times
             }
 
+        step_start = time.time()
         carousel, summary = get_instagram_carousel(instagram_username, post_limit=post_limit)
-        
+        step_times["instagram_carousel"] = round(time.time() - step_start, 3)
+
+        total_time = round(time.time() - start_time, 3)
+        log.info(f"[{instagram_username}] Carousel generated successfully in {total_time}s | Step breakdown: {step_times}")
+
         return {
             "status": True,
             "username": instagram_username,
             "carousel": carousel,
-            "summary": summary
+            "summary": summary,
+            "execution_time": total_time,
+            "step_times": step_times
         }
+
     except Exception as e:
-        log.error(f"Error generating Instagram carousel: {e}")
-        raise HTTPException(status_code=500, detail=f"Error generating Instagram carousel: {e}")
+        total_time = round(time.time() - start_time, 3)
+        log.error(f"[{request.username}] Error generating Instagram carousel after {total_time}s: {e} | Steps: {step_times}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error generating Instagram carousel: {e}"
+        )
 
 @app.post("/youtube-videos")
 def get_youtube_videos(request:YoutubeVideoRequest,
