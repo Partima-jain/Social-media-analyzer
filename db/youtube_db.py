@@ -306,55 +306,34 @@ class YouTubeDatabase:
         finally:
             db.close()
             
-    @staticmethod        
+    @staticmethod
     def store_app_oauth_tokens(
         user_id: int,
         channel_id: str,
-        channel_name: str,
         access_token: str,
         refresh_token: str = None,
         token_expires_at: datetime = None,
-        profile_picture_url: str = None,
-        banner_url: str = None,
-        description: str = None,
-        published_at: str = None,
-        country: str = None,
-        view_count: int = None,
-        subscriber_count: int = None,
-        video_count: int = None
+        banner_url: str = None
     ) -> dict:
         try:
             with engine.connect() as conn:
-                result = conn.execute(
+                conn.execute(
                     text("""
                         INSERT INTO youtube_credentials (
                             user_id, channel_id, access_token, refresh_token,
                             token_expires_at, is_connected, connected_at,
-                            channel_name, profile_picture_url, banner_url,
-                            description, published_at, country,
-                            view_count, subscriber_count, video_count,
-                            created_at, updated_at
+                            banner_url, created_at, updated_at
                         ) VALUES (
                             :user_id, :channel_id, :access_token, :refresh_token,
                             :token_expires_at, TRUE, NOW(),
-                            :channel_name, :profile_picture_url, :banner_url,
-                            :description, :published_at, :country,
-                            :view_count, :subscriber_count, :video_count,
-                            NOW(), NOW()
+                            :banner_url, NOW(), NOW()
                         )
                         ON DUPLICATE KEY UPDATE
                             access_token = VALUES(access_token),
                             refresh_token = VALUES(refresh_token),
                             token_expires_at = VALUES(token_expires_at),
                             is_connected = TRUE,
-                            channel_name = VALUES(channel_name),
-                            profile_picture_url = VALUES(profile_picture_url),
                             banner_url = VALUES(banner_url),
-                            description = VALUES(description),
-                            country = VALUES(country),
-                            view_count = VALUES(view_count),
-                            subscriber_count = VALUES(subscriber_count),
-                            video_count = VALUES(video_count),
                             updated_at = NOW()
                     """),
                     {
@@ -363,24 +342,16 @@ class YouTubeDatabase:
                         "access_token": access_token,
                         "refresh_token": refresh_token,
                         "token_expires_at": token_expires_at,
-                        "channel_name": channel_name,
-                        "profile_picture_url": profile_picture_url,
-                        "banner_url": banner_url,
-                        "description": description,
-                        "published_at": published_at,
-                        "country": country,
-                        "view_count": view_count,
-                        "subscriber_count": subscriber_count,
-                        "video_count": video_count
+                        "banner_url": banner_url
                     }
                 )
                 conn.commit()
-                
+
                 return {
                     "success": True,
                     "message": "YouTube credentials stored successfully"
                 }
-                
+
         except Exception as e:
             log.error(f"Error storing YouTube credentials: {e}")
             return {

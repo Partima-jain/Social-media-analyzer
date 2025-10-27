@@ -4275,18 +4275,10 @@ async def store_youtube_credentials(credentials: YouTubeChannelCredentials):
         result = YouTubeDatabase.store_app_oauth_tokens(
             user_id=credentials.user_id,
             channel_id=channel_id,
-            channel_name=snippet.get("title"),
             access_token=credentials.access_token,
             refresh_token=credentials.refresh_token,
             token_expires_at=token_expires_at,
-            profile_picture_url=snippet.get("thumbnails", {}).get("high", {}).get("url"),
-            banner_url=branding.get("image", {}).get("bannerExternalUrl"),
-            description=snippet.get("description"),
-            published_at=snippet.get("publishedAt"),
-            country=snippet.get("country"),
-            view_count=snippet.get("statistics", {}).get("viewCount"),
-            subscriber_count=snippet.get("statistics", {}).get("subscriberCount"),
-            video_count=snippet.get("statistics", {}).get("videoCount")
+            banner_url=branding.get("image", {}).get("bannerExternalUrl")
         )
         
         if not result.get("success"):
