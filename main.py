@@ -152,6 +152,12 @@ async def log_api_usage(
     except Exception as e:
         log.error(f"API usage logging failed: {e}")
 
+@app.post("/health", response_class=PlainTextResponse)
+async def health_check():
+    return {
+        "status":True,
+        "message": "Health check passed"
+    }
 
 @app.post("/users/request-otp", response_model=UserResponse)
 async def request_otp(email_data: ForgotPassword):
