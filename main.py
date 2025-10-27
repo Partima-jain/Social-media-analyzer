@@ -455,6 +455,72 @@ async def forgot_password(email_data: ForgotPassword):
             status=False,
             error="INTERNAL_SERVER_ERROR"
         )
+        
+@app.post("/users/oauth-login")
+async def oauth_login(
+    payload: dict = Body(...),
+    response: Response = None
+):
+    try:
+        email = payload.get("email", "").strip().lower()
+        name = payload.get("name", "").strip()
+        if not email or not validate_email(email):
+            return {
+                "success": False,
+                "error": "Invalid or missing email"
+            }
+        if not name:
+            return {
+                "success": False,
+                "error": "Name is required"
+            }
+
+        users = execute_query(
+            "SELECT * FROM users WHERE email = :email",
+            {"email": email}
+        )
+        if users:
+            user = users[0]
+            if not user.get('is_active', 1):
+                return {
+                    "success": False,
+                    "error": "Account is deactivated. Please contact support."
+                }
+            if not user.get('is_verified', 1):
+                return {
+                    "success": False,
+                    "error": "User not verified. Please signup to verify your account."
+                }
+            user_id = user['id']
+        else:
+            result = execute_query(
+                "INSERT INTO users (name, email, is_verified, created_at) VALUES (:name, :email, 1, NOW())",
+                {"name": name, "email": email}
+            )
+            user_id = result.get('insert_id')
+
+        token = create_access_token(data={"userId": user_id})
+        if response:
+            response.set_cookie(
+                key="session_token",
+                value=token,
+                httponly=True,
+                max_age=60 * 60 * 24 * 7,
+                samesite="lax"
+            )
+
+        return {
+            "success": True,
+            "message": "OAuth login successful",
+            "userId": user_id,
+            "token": token
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "error": f"OAuth login failed: {str(e)}"
+        }
+
 
 @app.post("/users/social-login", response_model=UserResponse)
 async def social_login(social_data: SocialLogin):
