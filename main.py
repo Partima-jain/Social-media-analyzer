@@ -779,9 +779,16 @@ async def analyze_brand(
     current_user: int = Depends(get_current_user),
     _log: None = Depends(log_api_usage)
 ):
+    start_time = time.time()
+    timing_logs = {}
+    
     try:
         if not data.instagram_username and not data.youtube_channel_id:
-            raise HTTPException(status_code=400, detail="At least one of instagram_username or youtube_channel_id must be provided")
+            return {
+                "status": False,
+                "error": "At least one of instagram_username or youtube_channel_id must be provided",
+                "timing_logs": {"error_at": "input_validation"}
+            }
         
         instagram_username = data.instagram_username
         youtube_channel_id = data.youtube_channel_id
@@ -793,6 +800,7 @@ async def analyze_brand(
         yt_data = create_default_metrics("youtube") if has_youtube else {} if has_youtube else {}
 
         if has_instagram:
+            insta_start = time.time()
             if instagram_username != "":
                 fetched_insta = fetch_instagram_metrics(user_id=current_user)
                 
@@ -807,8 +815,10 @@ async def analyze_brand(
             posts_data = insta_data.get("posts_data") if isinstance(insta_data.get("posts_data"), list) else []
             insta_data["posts_data"] = posts_data
             insta_data["posts"] = len(posts_data)
+            timing_logs["instagram_fetch"] = f"{time.time() - insta_start:.2f}s"
             
         if has_youtube and youtube_channel_id != "":
+            yt_start = time.time()
             log.info(f"Attempting to fetch real-time YouTube data for {youtube_channel_id}")
             try:
                 realtime_yt_data = get_youtube_data(
@@ -830,13 +840,12 @@ async def analyze_brand(
                         "error": None
                     }
                     
-                    log.info(f"Successfully fetched real-time YouTube data: subscribers={realtime_metrics.get('subscribers')}, videos={realtime_metrics.get('videos')}")
                     yt_data.update(realtime_metrics)
-                    
                     yt_data["video_details"] = video_data
                     yt_data["videos"] = len(video_data)
                     
                     try:
+                        storage_start = time.time()
                         storage_result = YouTubeDatabase.insert_youtube_data({
                             "success": True,
                             "channel_id": youtube_channel_id,
@@ -850,6 +859,7 @@ async def analyze_brand(
                         })
                         if storage_result.get("success"):
                             log.info(f"Stored real-time YouTube data for {youtube_channel_id}")
+                        timing_logs["youtube_storage"] = f"{time.time() - storage_start:.2f}s"
                     except Exception as storage_error:
                         log.warning(f"Failed to store real-time YouTube data: {storage_error}")
                         
@@ -862,7 +872,6 @@ async def analyze_brand(
                         log.info(f"Using cached YouTube data: subscribers={fetched_yt.get('subscribers')}, videos={fetched_yt.get('videos')}")
                         yt_data.update(fetched_yt)
                         
-                        # No date filtering for brand score - use all videos
                         video_details = yt_data.get("video_details") if isinstance(yt_data.get("video_details"), list) else []
                         yt_data["video_details"] = video_details
                         yt_data["videos"] = len(video_details)
@@ -875,6 +884,7 @@ async def analyze_brand(
                 log.error(f"Error fetching real-time YouTube data: {api_error}")
                 log.info(f"Falling back to cached data for {youtube_channel_id}")
                 
+                cache_start = time.time()
                 fetched_yt = get_youtube_metrics(youtube_channel_id)
                 if fetched_yt and fetched_yt.get("error") != "Default data used":
                     log.info(f"Using cached YouTube data: subscribers={fetched_yt.get('subscribers')}, videos={fetched_yt.get('videos')}")
@@ -892,6 +902,8 @@ async def analyze_brand(
         log.info(f"Instagram: followers={insta_data.get('followers', 0)}, posts={insta_data.get('posts', 0)}")
         log.info(f"YouTube: subscribers={yt_data.get('subscribers', 0)}, videos={yt_data.get('videos', 0)}")
 
+        metrics_start = time.time()
+        
         total_followers = 0
         if has_instagram and instagram_username != "":
             total_followers += insta_data.get("followers", 0)
@@ -931,6 +943,7 @@ async def analyze_brand(
             username=instagram_username if has_instagram and instagram_username != "" else None,
             channel_id=youtube_channel_id if has_youtube and youtube_channel_id != "" else None
         )
+        timing_logs["metrics_calculation"] = f"{time.time() - metrics_start:.2f}s"
 
         score_input = {
             "engagement_rate": round(engagement_rate, 2),
@@ -942,6 +955,7 @@ async def analyze_brand(
             "tier": tier
         }
 
+        score_start = time.time()
         previous_score = []
         if has_youtube:
             try:
@@ -953,19 +967,34 @@ async def analyze_brand(
         score_input["brand_score"] = calculate_brand_score(score_input, tier)
         upsert_brand_score(channel_id=youtube_channel_id if has_youtube else "none", score_data=score_input)
         score_input["previous_engagement"] = round(previous_engagement, 2)
+        timing_logs["score_calculation"] = f"{time.time() - score_start:.2f}s"
+
+        total_time = time.time() - start_time
+        timing_logs["total_response_time"] = f"{total_time:.2f}s"
+        
+        log.info(f"Brand Score API Timing Breakdown: {json.dumps(timing_logs, indent=2)}")
 
         return {
+            "status": True,
             "details": score_input,
             "score": score_input["brand_score"],
             "tier": tier,
             "instagram_metrics": insta_data,
-            "youtube_metrics": yt_data
+            "youtube_metrics": yt_data,
+            "timing_logs": timing_logs
         }
 
     except Exception as e:
-        import traceback
-        log.error(f"Brand-score error: {e}\n{traceback.format_exc()}")
-        raise HTTPException(status_code=500, detail=str(e))
+        total_time = time.time() - start_time
+        timing_logs["error_at"] = f"{total_time:.2f}s"
+        error_msg = str(e)
+        log.error(f"Brand-score error: {error_msg}\nTiming logs: {json.dumps(timing_logs)}")
+        
+        return {
+            "status": False,
+            "error": error_msg,
+            "timing_logs": timing_logs
+        }
 
 @app.post("/youtube-data")
 def fetch_youtube_data(
@@ -2540,6 +2569,7 @@ def guest_performance(payload: dict,
                     
                 data = resp.json()
                 comments = []
+                
                 for item in data.get("items", []):
                     snippet = item.get("snippet", {}).get("topLevelComment", {}).get("snippet", {})
                     comment_text = snippet.get("textDisplay", "")
