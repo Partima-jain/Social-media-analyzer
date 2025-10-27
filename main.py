@@ -15,7 +15,7 @@ from collections import defaultdict
 import uuid
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import (BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,PeakTimeInstagram,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,CompetitorAnalysisRequest,  InstagramDataRequest,CompetitorDataIn,UpdatePhoneNumber,BugReport,ChangePasswordAuthRequest)
+from models.models import (BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,PeakTimeInstagram,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,CompetitorAnalysisRequest,  InstagramDataRequest,CompetitorDataIn,UpdatePhoneNumber,BugReport,ChangePasswordAuthRequest,YouTubeChannelCredentials)
 from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_growth_suggestions,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics, fetch_and_store_instagram_data
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
@@ -3738,5 +3738,85 @@ async def mark_all_notifications_read(
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error marking notifications as read: {e}")
-    
-    
+
+@app.post("/youtube/store-credentials")
+async def store_youtube_credentials(credentials: YouTubeChannelCredentials):
+    try:
+        
+        headers = {"Authorization": f"Bearer {credentials.access_token}"}
+        
+        # Get channel details
+        channel_response = requests.get(
+            "https://www.googleapis.com/youtube/v3/channels",
+            params={
+                "part": "id,snippet,brandingSettings",
+                "mine": "true"
+            },
+            headers=headers,
+            timeout=30
+        )
+        
+        if channel_response.status_code != 200:
+            raise HTTPException(
+                status_code=400, 
+                detail="Invalid access token or failed to fetch channel details"
+            )
+            
+        channel_data = channel_response.json()
+        if not channel_data.get("items"):
+            raise HTTPException(
+                status_code=404,
+                detail="No YouTube channel found for this access token"
+            )
+            
+        channel = channel_data["items"][0]
+        channel_id = channel["id"]
+        snippet = channel["snippet"]
+        branding = channel.get("brandingSettings", {})
+        
+        token_info = requests.get(
+            "https://oauth2.googleapis.com/tokeninfo",
+            params={"access_token": credentials.access_token}
+        ).json()
+        
+        expires_in = int(token_info.get("expires_in", 3600))
+        token_expires_at = datetime.utcnow() + timedelta(seconds=expires_in)
+        
+        result = YouTubeDatabase.store_app_oauth_tokens(
+            user_id=credentials.user_id,
+            channel_id=channel_id,
+            channel_name=snippet.get("title"),
+            access_token=credentials.access_token,
+            refresh_token=credentials.refresh_token,
+            token_expires_at=token_expires_at,
+            profile_picture_url=snippet.get("thumbnails", {}).get("high", {}).get("url"),
+            banner_url=branding.get("image", {}).get("bannerExternalUrl"),
+            description=snippet.get("description"),
+            published_at=snippet.get("publishedAt"),
+            country=snippet.get("country"),
+            view_count=snippet.get("statistics", {}).get("viewCount"),
+            subscriber_count=snippet.get("statistics", {}).get("subscriberCount"),
+            video_count=snippet.get("statistics", {}).get("videoCount")
+        )
+        
+        if not result.get("success"):
+            raise HTTPException(
+                status_code=500,
+                detail=result.get("error", "Failed to store credentials")
+            )
+            
+        return {
+            "success": True,
+            "channel_id": channel_id,
+            "channel_name": snippet.get("title"),
+            "profile_picture": snippet.get("thumbnails", {}).get("high", {}).get("url"),
+            "banner_url": branding.get("image", {}).get("bannerExternalUrl"),
+            "token_expires_at": token_expires_at.isoformat()
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.error(f"Error storing YouTube credentials: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+

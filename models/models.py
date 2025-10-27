@@ -200,3 +200,8 @@ class BugReport(BaseModel):
 class ChangePasswordAuthRequest(BaseModel):
     new_password: str
     confirm_password: str
+
+class YouTubeChannelCredentials(BaseModel):
+    access_token: str
+    user_id: int
+    refresh_token: Optional[str] = None
