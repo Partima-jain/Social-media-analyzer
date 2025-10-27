@@ -466,12 +466,12 @@ async def oauth_login(
         name = payload.get("name", "").strip()
         if not email or not validate_email(email):
             return {
-                "success": False,
+                "status": False,
                 "error": "Invalid or missing email"
             }
         if not name:
             return {
-                "success": False,
+                "status": False,
                 "error": "Name is required"
             }
 
@@ -483,12 +483,12 @@ async def oauth_login(
             user = users[0]
             if not user.get('is_active', 1):
                 return {
-                    "success": False,
+                    "status": False,
                     "error": "Account is deactivated. Please contact support."
                 }
             if not user.get('is_verified', 1):
                 return {
-                    "success": False,
+                    "status": False,
                     "error": "User not verified. Please signup to verify your account."
                 }
             user_id = user['id']
@@ -510,14 +510,14 @@ async def oauth_login(
             )
 
         return {
-            "success": True,
+            "status": True,
             "message": "OAuth login successful",
             "userId": user_id,
             "token": token
         }
     except Exception as e:
         return {
-            "success": False,
+            "status": False,
             "error": f"OAuth login failed: {str(e)}"
         }
 
@@ -739,13 +739,14 @@ async def connect_youtube(user_id: int = Depends(get_current_user)):
         auth_url = f"{AUTH_BASE}?{urllib.parse.urlencode(query_params)}"
         
         log.info(f"Generating OAuth URL for user {user_id}")
-        return {"auth_url": auth_url, "success": True}
+        return {"auth_url": auth_url, "status": True}
         
     except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to generate authorization URL: {e}"
-        )
+        return {
+            "status": False,
+            "error": f"Failed to generate authorization URL: {str(e)}",
+            "status_code": 500
+        }
 
 @app.get("/oauth2callback")
 async def oauth2callback(code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None):
@@ -833,6 +834,7 @@ async def get_youtube_status(user_id: int = Depends(get_current_user)):
         if token_data:
             log.info(f"YouTube connected for user {user_id} in {total_time}s")
             return {
+                "status": True,
                 "connected": True,
                 "channel_id": token_data.get("channel_id"),
                 "connected_at": token_data.get("connected_at"),
@@ -842,6 +844,7 @@ async def get_youtube_status(user_id: int = Depends(get_current_user)):
         else:
             log.info(f"No YouTube connection for user {user_id}, checked in {total_time}s")
             return {
+                "status": False,
                 "connected": False,
                 "channel_id": None,
                 "connected_at": None,
@@ -854,7 +857,7 @@ async def get_youtube_status(user_id: int = Depends(get_current_user)):
         timings["total"] = total_time
         log.error(f"HTTPException in /youtube-status for user {user_id}: {e.detail}")
         return {
-            "success": False,
+            "status": False,
             "error": e.detail,
             "status_code": e.status_code,
             "timings": timings,
@@ -866,7 +869,7 @@ async def get_youtube_status(user_id: int = Depends(get_current_user)):
         timings["total"] = total_time
         log.exception(f"Unexpected error in /youtube-status for user {user_id}: {e}")
         return {
-            "success": False,
+            "status": False,
             "error": f"Internal server error: {str(e)}",
             "status_code": 500,
             "timings": timings,
@@ -1105,7 +1108,6 @@ def fetch_youtube_data(
     start_time = time.perf_counter()
     timings = {}
     try:
-        # === VALIDATION PHASE ===
         t0 = time.perf_counter()
         if not request.youtube_channel_id or not request.youtube_channel_id.strip():
             raise HTTPException(status_code=400, detail="YouTube channel ID is required")
@@ -1142,7 +1144,7 @@ def fetch_youtube_data(
 
                     total_time = round(time.perf_counter() - start_time, 3)
                     return {
-                        "success": True,
+                        "status": True,
                         "source": "database_cache",
                         "timings": {**timings, "total": total_time},
                         "channel_id": request.youtube_channel_id,
@@ -1166,7 +1168,7 @@ def fetch_youtube_data(
                             "api_quota_used": "data from Database"
                         },
                         "database_storage": {
-                            "success": True,
+                            "status": True,
                             "analytics_id": existing_data.get('id'),
                             "videos_stored": len(video_data),
                             "video_table": existing_data.get('video_table', ''),
@@ -1219,7 +1221,7 @@ def fetch_youtube_data(
 
         total_time = round(time.perf_counter() - start_time, 3)
         response = {
-            "success": True,
+            "status": True,
             "channel_id": safe_channel_id,
             "summary": {
                 "channel_name": channel_data.get('channel_name', 'N/A'),
@@ -1241,7 +1243,7 @@ def fetch_youtube_data(
         
         if not storage_result.get("success"):
             response["database_storage"] = {
-                "success": False,
+                "status": False,
                 "error": storage_result.get("error"),
                 "message": "Failed to store data in database",
                 "channel_id": safe_channel_id
@@ -1251,7 +1253,7 @@ def fetch_youtube_data(
     except Exception as e:
         total_time = round(time.perf_counter() - start_time, 3)
         return {
-            "success": False,
+            "status": False,
             "error": str(e),
             "timings": {**timings, "total": total_time}
         }
@@ -1304,7 +1306,7 @@ def get_channel_id(
         timings["total"] = total_time
 
         return {
-            "success": True,
+            "status": True,
             "youtube_url": youtube_url,
             "channel_id": channel_id,
             "channel_name": channel_name,
@@ -1318,7 +1320,7 @@ def get_channel_id(
         total_time = round(time.perf_counter() - start_time, 3)
         timings["total"] = total_time
         return {
-            "success": False,
+            "status": False,
             "error": str(e.detail),
             "status_code": e.status_code,
             "timings": timings,
@@ -1329,7 +1331,7 @@ def get_channel_id(
         total_time = round(time.perf_counter() - start_time, 3)
         timings["total"] = total_time
         return {
-            "success": False,
+            "status": False,
             "error": f"Internal server error: {str(e)}",
             "timings": timings,
             "timestamp": datetime.utcnow().isoformat()
@@ -1359,12 +1361,11 @@ def get_channel_data(
             raise HTTPException(status_code=404, detail=f"No analytics found for channel: {channel_id}")
         timings["data_validation"] = round(time.perf_counter() - t2, 3)
 
-        # === ✅ SUCCESS RETURN ===
         total_time = round(time.perf_counter() - start_time, 3)
         timings["total"] = total_time
 
         return {
-            "success": True,
+            "status": True,
             "channel_id": channel_id,
             "data": analytics_data,
             "timings": timings,
@@ -1375,7 +1376,7 @@ def get_channel_data(
         total_time = round(time.perf_counter() - start_time, 3)
         timings["total"] = total_time
         return {
-            "success": False,
+            "status": False,
             "error": e.detail,
             "status_code": e.status_code,
             "timings": timings,
@@ -1386,7 +1387,7 @@ def get_channel_data(
         total_time = round(time.perf_counter() - start_time, 3)
         timings["total"] = total_time
         return {
-            "success": False,
+            "status": False,
             "error": f"Error retrieving analytics for {channel_id}: {str(e)}",
             "status_code": 500,
             "timings": timings,
@@ -1412,7 +1413,7 @@ def get_channels():
         timings["total"] = total_time
 
         return {
-            "success": True,
+            "status": True,
             "channel_count": len(channels),
             "channels": channels,
             "timings": timings,
@@ -1423,7 +1424,7 @@ def get_channels():
         total_time = round(time.perf_counter() - start_time, 3)
         timings["total"] = total_time
         return {
-            "success": False,
+            "status": False,
             "error": e.detail,
             "status_code": e.status_code,
             "timings": timings,
@@ -1434,7 +1435,7 @@ def get_channels():
         total_time = round(time.perf_counter() - start_time, 3)
         timings["total"] = total_time
         return {
-            "success": False,
+            "status": False,
             "error": f"Error retrieving all channels: {str(e)}",
             "status_code": 500,
             "timings": timings,
@@ -1468,7 +1469,7 @@ def analyze_comments(
                      ", ".join(f"{k}={v}s" for k, v in timings.items()))
 
             return {
-                "success": True,
+                "status": True,
                 "analysis": recent_result,
                 "source": "cache",
                 "timings": timings,
@@ -1490,7 +1491,7 @@ def analyze_comments(
                  ", ".join(f"{k}={v}s" for k, v in timings.items()))
 
         return {
-            "success": True,
+            "status": True,
             "analysis": results,
             "source": "fresh",
             "timings": timings,
@@ -1502,7 +1503,7 @@ def analyze_comments(
         timings["total"] = total_time
         log.error(f"HTTP error for {request.channel_id}: {e.detail} | timings={timings}")
         return {
-            "success": False,
+            "status": False,
             "error": e.detail,
             "status_code": e.status_code,
             "timings": timings,
@@ -1514,7 +1515,7 @@ def analyze_comments(
         timings["total"] = total_time
         log.exception(f"Unexpected error during comment analysis for {request.channel_id}: {e}")
         return {
-            "success": False,
+            "status": False,
             "error": f"Error during comment analysis: {str(e)}",
             "status_code": 500,
             "timings": timings,
@@ -1549,7 +1550,7 @@ def peak_time(
         )
 
         return {
-            "success": True,
+            "status": True,
             "analysis": result,
             "timings": timings,
             "timestamp": datetime.utcnow().isoformat()
@@ -1560,7 +1561,7 @@ def peak_time(
         timings["total"] = total_time
         log.warning(f"Validation/API error for {request.channel_id}: {e.detail} | timings={timings}")
         return {
-            "success": False,
+            "status": False,
             "error": e.detail,
             "status_code": e.status_code,
             "timings": timings,
@@ -1572,7 +1573,7 @@ def peak_time(
         timings["total"] = total_time
         log.exception(f"Unexpected error during peak-time analysis for {request.channel_id}: {e}")
         return {
-            "success": False,
+            "status": False,
             "error": f"Error during generation: {str(e)}",
             "status_code": 500,
             "timings": timings,
@@ -1608,7 +1609,7 @@ def growth_suggestion(
         )
 
         return {
-            "success": True,
+            "status": True,
             "analysis": result,
             "timings": timings,
             "timestamp": datetime.utcnow().isoformat()
@@ -1619,7 +1620,7 @@ def growth_suggestion(
         timings["total"] = total_time
         log.warning(f"Validation/API error for {request.channel_id}: {e.detail} | timings={timings}")
         return {
-            "success": False,
+            "status": False,
             "error": e.detail,
             "status_code": e.status_code,
             "timings": timings,
@@ -1631,7 +1632,7 @@ def growth_suggestion(
         timings["total"] = total_time
         log.exception(f"Unexpected error during growth suggestion generation for {request.channel_id}: {e}")
         return {
-            "success": False,
+            "status": False,
             "error": f"Error during growth suggestion generation: {str(e)}",
             "status_code": 500,
             "timings": timings,
@@ -1689,7 +1690,7 @@ def youtube_content_carousel(
         log.info(f"[YouTube Carousel] Completed for channel {request.channel_id} in {total_time}s")
 
         return {
-            "success": True,
+            "status": True,
             "channel_id": request.channel_id,
             "carousel": carousel,
             "summary": summary,
@@ -1702,7 +1703,7 @@ def youtube_content_carousel(
         timings["total"] = total_time
         log.warning(f"[YouTube Carousel] HTTPException: {e.detail} (took {total_time}s)")
         return {
-            "success": False,
+            "status": False,
             "error": e.detail,
             "status_code": e.status_code,
             "timings": timings,
@@ -1714,7 +1715,7 @@ def youtube_content_carousel(
         timings["total"] = total_time
         log.exception(f"[YouTube Carousel] Unexpected error for {request.channel_id}: {e} (took {total_time}s)")
         return {
-            "success": False,
+            "status": False,
             "error": f"Error generating content carousel: {str(e)}",
             "status_code": 500,
             "timings": timings,
@@ -1734,7 +1735,7 @@ def instagram_content_carousel(request: PeakTimeInstagram, post_limit: int = 100
         carousel, summary = get_instagram_carousel(instagram_username, post_limit=post_limit)
         
         return {
-            "success": True,
+            "status": True,
             "username": instagram_username,
             "carousel": carousel,
             "summary": summary
