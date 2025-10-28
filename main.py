@@ -1856,7 +1856,7 @@ async def verify_websub(request: Request):
 
 @app.post("/webhook/youtube")
 async def video_uploaded(request: Request):
-    print("📩 Received YouTube webhook notification")
+    print("Received YouTube webhook notification")
 
     body = await request.body()
     body_text = body.decode(errors="replace")
