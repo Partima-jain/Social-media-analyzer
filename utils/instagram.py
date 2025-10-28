@@ -199,23 +199,24 @@ def fetch_instagram_metrics_by_token(instagram_id: str, access_token: str):
             return None
             
         profile_data = profile_response.json()
-        
-        media_response = requests.get(
-            f"https://graph.facebook.com/v19.0/{instagram_id}/media",
-            params={
-                "fields": "id,caption,like_count,comments_count,timestamp,media_type,media_url,permalink",
-                "limit": 25,
-                "access_token": access_token
-            },
-            timeout=30
-        )
-        
+
         media_data = []
-        if media_response.status_code == 200:
-            media_data = media_response.json().get("data", [])
-        else:
-            log.warning(f"Failed to fetch media data: {media_response.text}")
-        
+        media_url = f"https://graph.facebook.com/v19.0/{instagram_id}/media"
+        params = {
+            "fields": "id,caption,like_count,comments_count,timestamp,media_type,media_url,permalink",
+            "limit": 100,
+            "access_token": access_token
+        }
+        while media_url:
+            media_response = requests.get(media_url, params=params, timeout=30)
+            if media_response.status_code != 200:
+                log.warning(f"Failed to fetch media data: {media_response.text}")
+                break
+            resp_json = media_response.json()
+            media_data.extend(resp_json.get("data", []))
+            media_url = resp_json.get("paging", {}).get("next")
+            params = {}
+
         followers = profile_data.get("followers_count", 0)
         posts = len(media_data)
         
