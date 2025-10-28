@@ -3312,6 +3312,64 @@ def collab_api(payload: dict,
         print(f"Execution failed after {total_time}s")
         return {"status": False, "error": str(e), "execution_time": f"{total_time}s"}
 
+@app.post("/category-collaboration-suggestions")
+def collab_by_category_api(
+    payload: dict,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)
+):
+    start_time = time.time()
+    try:
+        t1 = time.time()
+        category_name = payload.get("category")
+
+        print(f"Input extraction took {round(time.time() - t1, 2)}s")
+
+        if not category_name:
+            total_time = round(time.time() - start_time, 2)
+            print(f"Failed after {total_time}s - category missing in request")
+            return {
+                "status": False,
+                "error": "Missing 'category' in request payload",
+                "execution_time": f"{total_time}s"
+            }
+
+        category_name = category_name.strip().title()
+
+        t2 = time.time()
+        collaborations = get_collaboration_suggestions(category_name)
+        print(f"Collaboration fetch took {round(time.time() - t2, 2)}s")
+
+        if not collaborations:
+            total_time = round(time.time() - start_time, 2)
+            print(f"No collaborations found for category: {category_name}")
+            return {
+                "status": False,
+                "error": f"No collaboration suggestions found for category '{category_name}'",
+                "execution_time": f"{total_time}s"
+            }
+
+        total_time = round(time.time() - start_time, 2)
+        print(f"Total execution time: {total_time}s")
+
+        return {
+            "status": True,
+            "category": category_name,
+            "collaborations": collaborations,
+            "execution_time": f"{total_time}s"
+        }
+
+    except Exception as e:
+        total_time = round(time.time() - start_time, 2)
+        print(f"Error: {e}")
+        print(f"Execution failed after {total_time}s")
+        return {
+            "status": False,
+            "error": str(e),
+            "execution_time": f"{total_time}s"
+        }
+
+
 @app.post("/instagram-data")
 async def get_instagram_data(request: InstagramDataRequest, current_user: int = Depends(get_current_user)):
     start_time = time.time()
