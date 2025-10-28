@@ -4911,10 +4911,10 @@ async def store_instagram_credentials(payload: dict):
             "followers_count": followers_count,
             "media_count": media_count
         }
-
-    except HTTPException:
-        raise
     except Exception as e:
         log.error(f"Error storing Instagram credentials: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        return {
+            "status": False,
+            "error": f"Failed to store Instagram credentials: {e}"
+        }
 

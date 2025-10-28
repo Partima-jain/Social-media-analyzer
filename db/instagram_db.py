@@ -566,7 +566,7 @@ class InstagramDatabase:
     @staticmethod
     def create_video_table_for_username(username: str):
         try:
-            table_name = f"instagram_{username}_videos"
+            table_name = f"instagram_{username}"
             sanitized_name = ''.join(c if c.isalnum() or c == '_' else '_' for c in table_name)
             
             with engine.connect() as conn:
