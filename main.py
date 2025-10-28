@@ -3172,6 +3172,7 @@ async def video_virality_analysis(
                 trending_tags = list(dict.fromkeys(trending_tags))
                 trending_context = ", ".join(trending_titles)
                 suggestions = suggest_instagram_content(followers, trending_context)
+                print(f"Instagram content suggestion took {round(time.time() - t3, 2)}s")
 
                 t4 = time.time()
                 get_hashtags = get_instagram_hashtag_recommendations(username, trending_titles, trending_tags)
@@ -4796,5 +4797,124 @@ async def store_youtube_credentials(credentials: YouTubeChannelCredentials):
         
     except Exception as e:
         log.error(f"Error storing YouTube credentials: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/instagram/store-credentials")
+async def store_instagram_credentials(payload: dict):
+    try:
+        access_token = payload.get("access_token")
+        user_id = payload.get("user_id")
+
+        if not access_token or not user_id:
+            raise HTTPException(status_code=400, detail="access_token and user_id are required")
+
+        FACEBOOK_CLIENT_ID = os.getenv("FACEBOOK_CLIENT_ID")
+        FACEBOOK_CLIENT_SECRET = os.getenv("FACEBOOK_CLIENT_SECRET")
+
+        long_lived_resp = requests.get(
+            "https://graph.facebook.com/v19.0/oauth/access_token",
+            params={
+                "grant_type": "fb_exchange_token",
+                "client_id": FACEBOOK_CLIENT_ID,
+                "client_secret": FACEBOOK_CLIENT_SECRET,
+                "fb_exchange_token": access_token
+            }
+        )
+        if long_lived_resp.status_code != 200:
+            log.error(long_lived_resp.text)
+            raise HTTPException(status_code=400, detail="Failed to fetch long-lived token")
+
+        long_lived_data = long_lived_resp.json()
+        long_lived_token = long_lived_data.get("access_token")
+        expires_in = long_lived_data.get("expires_in", 5184000)
+        token_expires_at = datetime.utcnow() + timedelta(seconds=expires_in)
+
+        pages_resp = requests.get(
+            "https://graph.facebook.com/v19.0/me/accounts",
+            params={"access_token": long_lived_token}
+        )
+        if pages_resp.status_code != 200:
+            log.error(pages_resp.text)
+            raise HTTPException(status_code=400, detail="Failed to fetch connected Facebook Pages")
+
+        pages_data = pages_resp.json().get("data", [])
+        if not pages_data:
+            raise HTTPException(status_code=400, detail="No connected Facebook Pages found")
+
+        page = pages_data[0]
+        page_id = page["id"]
+        page_access_token = page["access_token"]
+        page_name = page["name"]
+
+        ig_account_resp = requests.get(
+            f"https://graph.facebook.com/v19.0/{page_id}",
+            params={
+                "fields": "instagram_business_account",
+                "access_token": page_access_token
+            }
+        )
+        if ig_account_resp.status_code != 200:
+            log.error(ig_account_resp.text)
+            raise HTTPException(status_code=400, detail="Failed to fetch Instagram business account")
+
+        ig_account_data = ig_account_resp.json().get("instagram_business_account")
+        if not ig_account_data:
+            raise HTTPException(status_code=400, detail="No Instagram business account linked to this page")
+
+        instagram_id = ig_account_data["id"]
+
+        ig_details_resp = requests.get(
+            f"https://graph.facebook.com/v19.0/{instagram_id}",
+            params={
+                "fields": "id,username,profile_picture_url,followers_count,media_count",
+                "access_token": page_access_token
+            }
+        )
+        if ig_details_resp.status_code != 200:
+            log.error(ig_details_resp.text)
+            raise HTTPException(status_code=400, detail="Failed to fetch Instagram account details")
+
+        ig_data = ig_details_resp.json()
+        username = ig_data.get("username")
+        profile_picture_url = ig_data.get("profile_picture_url")
+        followers_count = ig_data.get("followers_count")
+        media_count = ig_data.get("media_count")
+
+        result = InstagramDatabase.store_instagram_credentials(
+            user_id=user_id,
+            instagram_id=instagram_id,
+            username=username,
+            display_name=username,
+            profile_picture_url=profile_picture_url,
+            followers_count=followers_count,
+            page_id=page_id,
+            page_name=page_name,
+            access_token=long_lived_token,
+            page_access_token=page_access_token,
+            token_expires_at=token_expires_at,
+            is_selected=True
+        )
+
+        if not result.get("success"):
+            raise HTTPException(status_code=500, detail=result.get("error", "Failed to store credentials"))
+
+        return {
+            "status": True,
+            "instagram_id": instagram_id,
+            "username": username,
+            "access_token": long_lived_token,
+            "page_access_token": page_access_token,
+            "page_id": page_id,
+            "page_name": page_name,
+            "token_expires_at": token_expires_at.isoformat(),
+            "profile_picture_url": profile_picture_url,
+            "followers_count": followers_count,
+            "media_count": media_count
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.error(f"Error storing Instagram credentials: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
