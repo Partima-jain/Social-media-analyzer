@@ -3790,12 +3790,18 @@ async def youtube_competitor_analysis(request: CompetitorAnalysisRequest,
     log: None = Depends(log_api_usage)):
     try:
         from utils.competitor_analysis import YouTubeCompetitorAnalyzer
-
         analyzer = YouTubeCompetitorAnalyzer()
         result = await analyzer.analyze_competitors(request)
+        
+        if not result.get('status'):
+            raise HTTPException(status_code=400, detail=result.get('error', 'Analysis failed'))
+        
         return result
+        
     except Exception as e:
-        return {"status": False, "message": str(e)}
+        print(f"API error: {str(e)}")
+        return {"status": False, "error": str(e)}
+
 
 @app.post("/competitor-data")
 def upsert_competitor_data_endpoint(data: CompetitorDataIn,

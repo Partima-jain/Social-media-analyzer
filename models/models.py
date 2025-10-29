@@ -182,10 +182,9 @@ class PeakTimeInstagram(BaseModel):
 class CompetitorAnalysisRequest(BaseModel):
     channel_id: str
     competitors: List[str]
-    duration: Optional[int] = 14
-    month: Optional[int] = None
-    year: Optional[int] = None
-    
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+
 class CompetitorDataIn(BaseModel):
     channel_id: str
     competitors: Any
