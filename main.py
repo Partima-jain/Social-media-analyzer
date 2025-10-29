@@ -4875,6 +4875,9 @@ async def store_instagram_credentials(payload: dict):
         FACEBOOK_CLIENT_ID = os.getenv("FACEBOOK_CLIENT_ID")
         FACEBOOK_CLIENT_SECRET = os.getenv("FACEBOOK_CLIENT_SECRET")
 
+        long_lived_token = access_token
+        token_expires_at = datetime.utcnow() + timedelta(days=60)
+
         long_lived_resp = requests.get(
             "https://graph.facebook.com/v19.0/oauth/access_token",
             params={
@@ -4884,101 +4887,140 @@ async def store_instagram_credentials(payload: dict):
                 "fb_exchange_token": access_token
             }
         )
-        if long_lived_resp.status_code != 200:
-            log.error(long_lived_resp.text)
-            raise HTTPException(status_code=400, detail="Failed to fetch long-lived token")
 
-        long_lived_data = long_lived_resp.json()
-        long_lived_token = long_lived_data.get("access_token")
-        expires_in = long_lived_data.get("expires_in", 5184000)
-        token_expires_at = datetime.utcnow() + timedelta(seconds=expires_in)
+        if long_lived_resp.status_code == 200:
+            data = long_lived_resp.json()
+            long_lived_token = data.get("access_token", access_token)
+            expires_in = data.get("expires_in", 5184000)
+            token_expires_at = datetime.utcnow() + timedelta(seconds=expires_in)
+        else:
+            log.warning(f"Token exchange skipped, using provided token: {long_lived_resp.text}")
+
+        stored_accounts = []
 
         pages_resp = requests.get(
             "https://graph.facebook.com/v19.0/me/accounts",
-            params={"access_token": long_lived_token}
+            params={
+                "access_token": long_lived_token,
+                "fields": "id,name,access_token,instagram_business_account"
+            }
         )
-        if pages_resp.status_code != 200:
-            log.error(pages_resp.text)
-            raise HTTPException(status_code=400, detail="Failed to fetch connected Facebook Pages")
 
-        pages_data = pages_resp.json().get("data", [])
-        if not pages_data:
+        if pages_resp.status_code != 200:
+            raise HTTPException(status_code=400, detail=f"Failed to fetch pages: {pages_resp.text}")
+
+        pages = pages_resp.json().get("data", [])
+        if not pages:
             raise HTTPException(status_code=400, detail="No connected Facebook Pages found")
 
-        page = pages_data[0]
-        page_id = page["id"]
-        page_access_token = page["access_token"]
-        page_name = page["name"]
+        for page in pages:
+            try:
+                page_id = page.get("id")
+                page_name = page.get("name")
+                page_access_token = page.get("access_token")
+                ig_account = page.get("instagram_business_account")
 
-        ig_account_resp = requests.get(
-            f"https://graph.facebook.com/v19.0/{page_id}",
-            params={
-                "fields": "instagram_business_account",
-                "access_token": page_access_token
-            }
-        )
-        if ig_account_resp.status_code != 200:
-            log.error(ig_account_resp.text)
-            raise HTTPException(status_code=400, detail="Failed to fetch Instagram business account")
+                if not ig_account:
+                    ig_resp = requests.get(
+                        f"https://graph.facebook.com/v19.0/{page_id}",
+                        params={
+                            "fields": "instagram_business_account",
+                            "access_token": page_access_token or long_lived_token
+                        }
+                    )
+                    if ig_resp.status_code == 200:
+                        ig_account = ig_resp.json().get("instagram_business_account")
 
-        ig_account_data = ig_account_resp.json().get("instagram_business_account")
-        if not ig_account_data:
-            raise HTTPException(status_code=400, detail="No Instagram business account linked to this page")
+                if not ig_account or not ig_account.get("id"):
+                    log.info(f"No IG account linked to page {page_name}")
+                    continue
 
-        instagram_id = ig_account_data["id"]
+                instagram_id = ig_account["id"]
 
-        ig_details_resp = requests.get(
-            f"https://graph.facebook.com/v19.0/{instagram_id}",
-            params={
-                "fields": "id,username,profile_picture_url,followers_count,media_count",
-                "access_token": page_access_token
-            }
-        )
-        if ig_details_resp.status_code != 200:
-            log.error(ig_details_resp.text)
-            raise HTTPException(status_code=400, detail="Failed to fetch Instagram account details")
+                ig_details_resp = requests.get(
+                    f"https://graph.facebook.com/v19.0/{instagram_id}",
+                    params={
+                        "fields": "id,username,name,profile_picture_url,followers_count,media_count,biography,website",
+                        "access_token": page_access_token or long_lived_token
+                    }
+                )
 
-        ig_data = ig_details_resp.json()
-        username = ig_data.get("username")
-        profile_picture_url = ig_data.get("profile_picture_url")
-        followers_count = ig_data.get("followers_count")
-        media_count = ig_data.get("media_count")
+                if ig_details_resp.status_code != 200:
+                    log.warning(f"Failed IG details fetch for {page_name}: {ig_details_resp.text}")
+                    continue
 
-        result = InstagramDatabase.store_instagram_credentials(
-            user_id=user_id,
-            instagram_id=instagram_id,
-            username=username,
-            display_name=username,
-            profile_picture_url=profile_picture_url,
-            followers_count=followers_count,
-            page_id=page_id,
-            page_name=page_name,
-            access_token=long_lived_token,
-            page_access_token=page_access_token,
-            token_expires_at=token_expires_at,
-            is_selected=True
-        )
+                ig_data = ig_details_resp.json()
 
-        if not result.get("success"):
-            raise HTTPException(status_code=500, detail=result.get("error", "Failed to store credentials"))
+                result = InstagramDatabase.store_instagram_credentials(
+                    user_id=user_id,
+                    instagram_id=ig_data.get("id"),
+                    username=ig_data.get("username"),
+                    display_name=ig_data.get("name") or ig_data.get("username"),
+                    profile_picture_url=ig_data.get("profile_picture_url"),
+                    followers_count=ig_data.get("followers_count", 0),
+                    page_id=page_id,
+                    page_name=page_name,
+                    access_token=long_lived_token,
+                    page_access_token=page_access_token,
+                    token_expires_at=token_expires_at,
+                    is_selected=(len(stored_accounts) == 0)
+                )
+
+                if result.get("success"):
+                    stored_accounts.append({
+                        "instagram_id": ig_data.get("id"),
+                        "username": ig_data.get("username"),
+                        "display_name": ig_data.get("name") or ig_data.get("username"),
+                        "page_name": page_name,
+                        "followers_count": ig_data.get("followers_count", 0),
+                        "profile_picture_url": ig_data.get("profile_picture_url")
+                    })
+
+            except Exception as sub_e:
+                log.error(f"Error processing page {page.get('name')}: {sub_e}", exc_info=True)
+
+        if not stored_accounts:
+            log.info("Trying fallback Basic Display API for personal account")
+            basic_resp = requests.get(
+                "https://graph.instagram.com/me",
+                params={
+                    "fields": "id,username,account_type,media_count",
+                    "access_token": long_lived_token
+                }
+            )
+            if basic_resp.status_code == 200:
+                ig_data = basic_resp.json()
+                InstagramDatabase.store_instagram_credentials(
+                    user_id=user_id,
+                    instagram_id=ig_data.get("id"),
+                    username=ig_data.get("username"),
+                    display_name=ig_data.get("username"),
+                    profile_picture_url=None,
+                    followers_count=0,
+                    page_id=None,
+                    page_name="Personal Account",
+                    access_token=long_lived_token,
+                    page_access_token=None,
+                    token_expires_at=token_expires_at,
+                    is_selected=True
+                )
+                stored_accounts.append({
+                    "instagram_id": ig_data.get("id"),
+                    "username": ig_data.get("username"),
+                    "page_name": "Personal Account"
+                })
+
+        if not stored_accounts:
+            raise HTTPException(status_code=400, detail="No Instagram accounts found or stored")
 
         return {
             "status": True,
-            "instagram_id": instagram_id,
-            "username": username,
-            "access_token": long_lived_token,
-            "page_access_token": page_access_token,
-            "page_id": page_id,
-            "page_name": page_name,
-            "token_expires_at": token_expires_at.isoformat(),
-            "profile_picture_url": profile_picture_url,
-            "followers_count": followers_count,
-            "media_count": media_count
+            "message": f"{len(stored_accounts)} Instagram account(s) stored successfully",
+            "accounts": stored_accounts
         }
+
     except Exception as e:
-        log.error(f"Error storing Instagram credentials: {e}")
-        return {
-            "status": False,
-            "error": f"Failed to store Instagram credentials: {e}"
-        }
+        log.error(f"Error storing Instagram credentials: {e}", exc_info=True)
+        return {"status": False, "error": f"Failed to store Instagram credentials: {e}"}
+
 
