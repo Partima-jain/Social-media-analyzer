@@ -2134,7 +2134,7 @@ def virality_predictor(
         category_name = request.category
         hashtags = request.hashtags or []
         region_code = request.region_code or "IN"
-        max_results = request.max_results or 2
+        max_results = request.max_results or 20
 
         if not content or not followers:
             total_time = round(time.time() - start_time, 3)
