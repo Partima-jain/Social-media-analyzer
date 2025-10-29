@@ -436,28 +436,86 @@ Get collaboration suggestions for a category.
 Response: `[ ... ]`
 
 #### POST `/youtube/competitor-analysis`
-Analyze YouTube competitors.
+Analyze YouTube competitors and get leaderboard, metrics, and recommendations.
+
+**Request:**
 ```json
 {
   "channel_id": "UCBJycsmduvYEL83R_U4JriQ",
-  "competitors": [ ... ]
+  "competitors": [
+    "UCzwCEE_PchiBULMnAJqhGVg",
+    "UCjECA8ZHP52yFjKyRW4-8Hw"
+    // ...up to 10 competitor channel IDs or names
+  ],
+  "start_date": "2024-05-01T00:00:00Z",
+  "end_date": "2024-06-01T00:00:00Z"
 }
 ```
-Response: `{ ... }`
 
-#### POST `/competitor-data`
-Upsert competitor data.
+**Response:**
 ```json
 {
-  "channel_id": "...",
-  "competitors": [ ... ]
+  "status": true,
+  "analysis_period": {
+    "start_date": "2024-05-01",
+    "end_date": "2024-06-01",
+    "days": 31
+  },
+  "leaderboard": [
+    {
+      "channel_id": "...",
+      "channel_name": "...",
+      "is_your_channel": true,
+      "engagement_rate": 3.73,
+      "posting_frequency": 3.11,
+      "velocity_score": 673.97,
+      "avg_views": 6065,
+      "total_videos": 4,
+      "content_distribution": { "video": 1, "short": 3 },
+      "growth_score": 80.84,
+      "subscriber_count": 12345,
+      "composite_score": 85.23,
+      "rank": 1
+    }
+    // ...other channels
+  ],
+  "recommendations": [
+    "Diversify content mix to include more live sessions and tutorials.",
+    "Maintain a regular posting schedule for better engagement.",
+    "Experiment with new formats to increase reach.",
+    "Engage with your audience through comments and live Q&A.",
+    "Analyze top competitor's content for inspiration.",
+    "Optimize video titles and thumbnails for higher CTR.",
+    "Leverage trending topics in your niche."
+  ],
+  "message": "Competitor analysis completed successfully"
 }
 ```
-Response: `{ ... }`
 
-#### GET `/competitor-data/{channel_id}`
-Get competitor data for a channel.
-Response: `{ ... }`
+**Leaderboard Composite Score Calculation:**
+- The leaderboard ranks channels using a composite score based on normalized metrics:
+  - Engagement rate
+  - Posting frequency
+  - Velocity score (views per video per day)
+  - Growth in engagement rate
+  - Growth in velocity
+  - **Subscriber count** (newly added)
+- Each metric is normalized across all channels and weighted:
+  ```
+  composite_score = (
+      engagement_rate_norm * 0.20 +
+      posting_frequency_norm * 0.12 +
+      velocity_score_norm * 0.18 +
+      engagement_growth_norm * 0.12 +
+      velocity_growth_norm * 0.13 +
+      subscriber_count_norm * 0.25
+  ) * 100
+  ```
+- Scores are scaled to 0–100 for easier comparison.
+
+**Notes:**
+- If a channel has no videos in the period, all metrics are zero.
+- Recommendations are returned as clean actionable strings.
 
 ---
 
