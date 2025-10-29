@@ -443,15 +443,8 @@ class YouTubeCompetitorAnalyzer:
         return hours * 3600 + minutes * 60 + seconds
     
     def _classify_video_type(self, duration_seconds: int, title: str) -> str:
-        
-        title_lower = title.lower()
-        
         if duration_seconds <= 60:
             return 'short'
-        elif 'live' in title_lower or 'stream' in title_lower:
-            return 'live'
-        elif duration_seconds > 3600:
-            return 'long_form'
         else:
             return 'video'
     
@@ -576,6 +569,7 @@ class YouTubeCompetitorAnalyzer:
         avg_engagement = sum(engagement_rates) / len(engagement_rates) if engagement_rates else 0.0
         
         posting_freq = (len(videos) / max(days, 1)) * 7  # Per week
+        logger.info(f"Manual check: {len(videos)} videos in {days} days, posting_freq/week: {posting_freq}")
         
         content_dist = defaultdict(int)
         for video in videos:
@@ -600,7 +594,7 @@ class YouTubeCompetitorAnalyzer:
         def calc_percent_change(current, previous):
             if previous == 0:
                 return 100.0 if current > 0 else 0.0
-            return round(((current - previous) / previous) * 100, 2)
+            return max(round(((current - previous) / previous) * 100, 2), 0.0)
         
         return {
             'engagement_rate': {
@@ -660,65 +654,49 @@ class YouTubeCompetitorAnalyzer:
             c for c in analyzed['competitors'] if c.get('status')
         ]
 
-        metrics = {
-            'engagement_rate': [c.get('engagement_rate', 0) for c in all_channels],
-            'posting_frequency': [c.get('posting_frequency_per_week', 0) for c in all_channels],
-            'velocity_score': [c.get('velocity_score', 0) for c in all_channels],
-            'eng_growth': [c.get('growth', {}).get('engagement_rate', {}).get('growth_percent', 0) for c in all_channels],
-            'velocity_growth': [c.get('growth', {}).get('velocity', {}).get('growth_percent', 0) for c in all_channels],
-            'subscriber_count': [c.get('subscriber_count', 0) for c in all_channels]
-        }
+        subs_list = [c.get('subscriber_count', 0) for c in all_channels]
+        views_list = [c.get('avg_views', 0) for c in all_channels]
+        engagement_list = [c.get('engagement_rate', 0) for c in all_channels]
 
-        def normalize(val, vals):
-            min_v, max_v = min(vals), max(vals)
-            if max_v == min_v:
-                return 0.0
-            return (val - min_v) / (max_v - min_v)
+        top_subs = max(subs_list) if subs_list else 0
+        top_views = max(views_list) if views_list else 0
+        top_engagement = max(engagement_list) if engagement_list else 0
 
         leaderboard = []
-        for idx, channel in enumerate(all_channels):
+        for channel in all_channels:
+            subs = channel.get('subscriber_count', 0)
+            avg_views = channel.get('avg_views', 0)
             engagement = channel.get('engagement_rate', 0)
-            posting_freq = channel.get('posting_frequency_per_week', 0)
-            velocity = channel.get('velocity_score', 0)
-            growth_data = channel.get('growth', {})
-            eng_growth = growth_data.get('engagement_rate', {}).get('growth_percent', 0)
-            velocity_growth = growth_data.get('velocity', {}).get('growth_percent', 0)
-            subscribers = channel.get('subscriber_count', 0)
 
-            engagement_n = normalize(engagement, metrics['engagement_rate'])
-            posting_freq_n = normalize(posting_freq, metrics['posting_frequency'])
-            velocity_n = normalize(velocity, metrics['velocity_score'])
-            eng_growth_n = normalize(eng_growth, metrics['eng_growth'])
-            velocity_growth_n = normalize(velocity_growth, metrics['velocity_growth'])
-            subscribers_n = normalize(subscribers, metrics['subscriber_count'])
-
-            composite_score = (
-                engagement_n * 0.20 +
-                posting_freq_n * 0.12 +
-                velocity_n * 0.18 +
-                eng_growth_n * 0.12 +
-                velocity_growth_n * 0.13 +
-                subscribers_n * 0.25
-            ) * 100
+            top_count = 0
+            if subs == top_subs and subs > 0:
+                top_count += 1
+            if avg_views == top_views and avg_views > 0:
+                top_count += 1
+            if engagement == top_engagement and engagement > 0:
+                top_count += 1
 
             leaderboard.append({
                 'channel_id': channel.get('channel_id'),
                 'channel_name': channel.get('channel_name'),
                 'is_your_channel': channel.get('is_your_channel', False),
                 'engagement_rate': round(engagement, 2),
-                'posting_frequency': round(posting_freq, 2),
-                'velocity_score': round(velocity, 2),
-                'avg_views': channel.get('avg_views', 0),
+                'posting_frequency': round(channel.get('posting_frequency_per_week', 0), 2),
+                'velocity_score': round(channel.get('velocity_score', 0), 2),
+                'avg_views': avg_views,
                 'total_videos': channel.get('total_videos_in_period', 0),
                 'content_distribution': channel.get('content_type_distribution', {}),
-                'growth_score': round((eng_growth + velocity_growth) / 2, 2),
-                'subscriber_count': subscribers,
-                'composite_score': round(composite_score, 2)
+                'growth_score': round((channel.get('growth', {}).get('engagement_rate', {}).get('growth_percent', 0) +
+                                      channel.get('growth', {}).get('velocity', {}).get('growth_percent', 0)) / 2, 2),
+                'subscriber_count': subs,
+                'top_count': top_count
             })
 
-        leaderboard.sort(key=lambda x: x['composite_score'], reverse=True)
+        leaderboard.sort(key=lambda x: (-x['top_count'], -(x['subscriber_count'] + x['avg_views'] + x['engagement_rate'])))
+
         for idx, entry in enumerate(leaderboard, 1):
             entry['rank'] = idx
+
         return leaderboard
     
     async def _generate_ai_recommendations(
