@@ -656,30 +656,51 @@ class YouTubeCompetitorAnalyzer:
         return scored_videos[:limit]
     
     def _generate_leaderboard(self, analyzed: Dict[str, Any]) -> List[Dict[str, Any]]:
-        
         all_channels = [analyzed['your_channel']] + [
             c for c in analyzed['competitors'] if c.get('status')
         ]
-        
+
+        metrics = {
+            'engagement_rate': [c.get('engagement_rate', 0) for c in all_channels],
+            'posting_frequency': [c.get('posting_frequency_per_week', 0) for c in all_channels],
+            'velocity_score': [c.get('velocity_score', 0) for c in all_channels],
+            'eng_growth': [c.get('growth', {}).get('engagement_rate', {}).get('growth_percent', 0) for c in all_channels],
+            'velocity_growth': [c.get('growth', {}).get('velocity', {}).get('growth_percent', 0) for c in all_channels],
+            'subscriber_count': [c.get('subscriber_count', 0) for c in all_channels]
+        }
+
+        def normalize(val, vals):
+            min_v, max_v = min(vals), max(vals)
+            if max_v == min_v:
+                return 0.0
+            return (val - min_v) / (max_v - min_v)
+
         leaderboard = []
-        
-        for channel in all_channels:
+        for idx, channel in enumerate(all_channels):
             engagement = channel.get('engagement_rate', 0)
             posting_freq = channel.get('posting_frequency_per_week', 0)
             velocity = channel.get('velocity_score', 0)
-            
             growth_data = channel.get('growth', {})
             eng_growth = growth_data.get('engagement_rate', {}).get('growth_percent', 0)
             velocity_growth = growth_data.get('velocity', {}).get('growth_percent', 0)
-            
+            subscribers = channel.get('subscriber_count', 0)
+
+            engagement_n = normalize(engagement, metrics['engagement_rate'])
+            posting_freq_n = normalize(posting_freq, metrics['posting_frequency'])
+            velocity_n = normalize(velocity, metrics['velocity_score'])
+            eng_growth_n = normalize(eng_growth, metrics['eng_growth'])
+            velocity_growth_n = normalize(velocity_growth, metrics['velocity_growth'])
+            subscribers_n = normalize(subscribers, metrics['subscriber_count'])
+
             composite_score = (
-                engagement * 0.35 +
-                posting_freq * 0.15 +
-                velocity * 0.20 +
-                eng_growth * 0.15 +
-                velocity_growth * 0.15
-            )
-            
+                engagement_n * 0.20 +
+                posting_freq_n * 0.12 +
+                velocity_n * 0.18 +
+                eng_growth_n * 0.12 +
+                velocity_growth_n * 0.13 +
+                subscribers_n * 0.25
+            ) * 100
+
             leaderboard.append({
                 'channel_id': channel.get('channel_id'),
                 'channel_name': channel.get('channel_name'),
@@ -691,14 +712,13 @@ class YouTubeCompetitorAnalyzer:
                 'total_videos': channel.get('total_videos_in_period', 0),
                 'content_distribution': channel.get('content_type_distribution', {}),
                 'growth_score': round((eng_growth + velocity_growth) / 2, 2),
+                'subscriber_count': subscribers,
                 'composite_score': round(composite_score, 2)
             })
-        
+
         leaderboard.sort(key=lambda x: x['composite_score'], reverse=True)
-        
         for idx, entry in enumerate(leaderboard, 1):
             entry['rank'] = idx
-        
         return leaderboard
     
     async def _generate_ai_recommendations(
@@ -706,7 +726,6 @@ class YouTubeCompetitorAnalyzer:
         your_channel: Dict[str, Any],
         competitors: List[Dict[str, Any]]
     ) -> List[str]:
-        """Generate AI-powered recommendations"""
         
         if not OPENAI_API_KEY or not competitors:
             return []
@@ -730,9 +749,17 @@ class YouTubeCompetitorAnalyzer:
             )
             
             text = response.choices[0].message.content.strip()
-            recommendations = [line.strip() for line in text.split('\n') if line.strip() and not line.strip().startswith('#')]
-            
-            return recommendations[:7]
+            recommendations = []
+
+            for line in text.split('\n'):
+                clean_line = re.sub(r'^[-*\.\s]+', '', line).strip()
+
+                clean_line = clean_line.replace('*', '')
+
+                if clean_line and not clean_line.startswith('#'):
+                    recommendations.append(clean_line)
+
+            return recommendations
             
         except Exception as e:
             logger.error(f"AI recommendation error: {e}")
@@ -876,5 +903,4 @@ Format as numbered list.
             },
             'top_content': []
         }
-        
-        
+
