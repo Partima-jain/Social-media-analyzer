@@ -1,10 +1,15 @@
+import os
 from sqlalchemy import text
 from db import engine
 from datetime import datetime
 from typing import Optional, Dict, List
+import requests
+from dotenv import load_dotenv
+
+load_dotenv()
+
 
 def insert_notification(title: str, description: str, email: str) -> Dict:
-    """Insert a new notification"""
     try:
         with engine.connect() as conn:
             result = conn.execute(text("""
@@ -22,7 +27,6 @@ def insert_notification(title: str, description: str, email: str) -> Dict:
         return {"success": False, "error": str(e)}
 
 def get_notifications(limit: int = 50, offset: int = 0) -> List[Dict]:
-    """Get all notifications with pagination"""
     try:
         with engine.connect() as conn:
             result = conn.execute(text("""
@@ -36,7 +40,6 @@ def get_notifications(limit: int = 50, offset: int = 0) -> List[Dict]:
         return []
 
 def mark_notification_as_read(notification_id: int) -> Dict:
-    """Mark a notification as read"""
     try:
         with engine.connect() as conn:
             result = conn.execute(text("""
@@ -53,7 +56,6 @@ def mark_notification_as_read(notification_id: int) -> Dict:
         return {"success": False, "error": str(e)}
 
 def delete_notification(notification_id: int) -> Dict:
-    """Delete a notification"""
     try:
         with engine.connect() as conn:
             result = conn.execute(text("""
@@ -63,3 +65,27 @@ def delete_notification(notification_id: int) -> Dict:
             return {"success": True, "affected_rows": result.rowcount}
     except Exception as e:
         return {"success": False, "error": str(e)}
+
+
+def send_push_notification(device_token, title, body):
+    firebase_server_key = os.getenv("FIREBASE_SERVER_KEY")
+    url = "https://fcm.googleapis.com/fcm/send"
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"key={firebase_server_key}"
+    }
+    payload = {
+        "to": device_token,
+        "notification": {
+            "title": title,
+            "body": body
+        },
+        "priority": "high"
+    }
+    if(firebase_server_key is None):
+        print("Firebase server key is not set.")
+        return
+    response = requests.post(url, headers=headers, json=payload)
+    print(response.status_code, response.json())
+    
+    

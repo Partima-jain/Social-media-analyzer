@@ -5024,3 +5024,35 @@ async def store_instagram_credentials(payload: dict):
         return {"status": False, "error": f"Failed to store Instagram credentials: {e}"}
 
 
+@app.put("/users/device-token")
+async def set_device_token(
+    device_token: str = Body(..., embed=True),
+    current_user: int = Depends(get_current_user)
+):
+    try:
+        if not device_token or not device_token.strip():
+            raise HTTPException(status_code=400, detail="Device token is required")
+        execute_query(
+            "UPDATE users SET device_token = :device_token WHERE id = :user_id",
+            {"device_token": device_token.strip(), "user_id": current_user}
+        )
+        return {"status": True, "message": "Device token updated successfully"}
+    except Exception as e:
+        return {"status": False, "error": f"Failed to update device token: {e}"}
+
+@app.get("/users/device-token")
+async def get_device_token(current_user: int = Depends(get_current_user)):
+    try:
+        users = execute_query(
+            "SELECT device_token FROM users WHERE id = :user_id",
+            {"user_id": current_user}
+        )
+        if not users:
+            raise HTTPException(status_code=404, detail="User not found")
+        device_token = users[0].get("device_token")
+        return {"status": True, "device_token": device_token}
+    except Exception as e:
+        return {"status": False, "error": f"Failed to fetch device token: {e}"}
+    
+    
+    

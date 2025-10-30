@@ -13,7 +13,7 @@ from db.api_tracking import (
 )
 from db.users_db import execute_query
 from utils.users import hash_password
-from db.notifications import insert_notification, get_notifications, mark_notification_as_read, delete_notification
+from db.notifications import insert_notification, get_notifications, mark_notification_as_read, delete_notification, send_push_notification
 from db.user_notifications import insert_user_notification
 
 class AdminLoginRequest(BaseModel):
@@ -465,6 +465,15 @@ async def update_bug_status(
             message=notification_message,
             notification_type=notification_type
         )
+
+        user_result = execute_query(
+            "SELECT device_token FROM users WHERE id = :user_id",
+            {"user_id": user_id}
+        )
+        device_token = user_result if user_result and user_result else None
+        print("Device Token:", device_token)
+        if device_token:
+            send_push_notification(device_token,notification_title, notification_message)
         
         return {"success": True, "message": "Bug status updated successfully"}
     except Exception as e:
@@ -599,6 +608,7 @@ async def create_notification(
 ):
     try:
         result = insert_notification(title, description, email)
+        
         if result["success"]:
             return {"success": True, "message": "Notification created successfully", "notification_id": result["notification_id"]}
         else:
