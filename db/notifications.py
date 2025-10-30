@@ -1,8 +1,11 @@
-import os
 from sqlalchemy import text
 from db import engine
 from datetime import datetime
 from typing import Optional, Dict, List
+import os
+import requests
+from google.oauth2 import service_account
+import google.auth.transport.requests
 import requests
 from dotenv import load_dotenv
 
@@ -66,26 +69,46 @@ def delete_notification(notification_id: int) -> Dict:
     except Exception as e:
         return {"success": False, "error": str(e)}
 
+def get_access_token():
+    credentials = service_account.Credentials.from_service_account_file(
+        os.getenv("GOOGLE_APPLICATION_CREDENTIALS"),
+        scopes=["https://www.googleapis.com/auth/firebase.messaging"]
+    )
+    request = google.auth.transport.requests.Request()
+    credentials.refresh(request)
+    return credentials.token
 
 def send_push_notification(device_token, title, body):
-    firebase_server_key = os.getenv("FIREBASE_SERVER_KEY")
-    url = "https://fcm.googleapis.com/fcm/send"
+    if isinstance(device_token, list):
+        if device_token and isinstance(device_token[0], dict) and "device_token" in device_token[0]:
+            device_token = device_token[0]["device_token"]
+
+    project_id = os.getenv("FIREBASE_PROJECT_ID")
+    if not project_id:
+        print("FIREBASE_PROJECT_ID is not set.")
+        return
+
+    access_token = get_access_token()
+    url = f"https://fcm.googleapis.com/v1/projects/{project_id}/messages:send"
     headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"key={firebase_server_key}"
+        "Authorization": f"Bearer {access_token}",
+        "Content-Type": "application/json; UTF-8"
     }
     payload = {
-        "to": device_token,
-        "notification": {
-            "title": title,
-            "body": body
-        },
-        "priority": "high"
+        "message": {
+            "token": device_token,
+            "notification": {
+                "title": title,
+                "body": body
+            }
+        }
     }
-    if(firebase_server_key is None):
-        print("Firebase server key is not set.")
-        return
-    response = requests.post(url, headers=headers, json=payload)
-    print(response.status_code, response.json())
-    
-    
+    try:
+        response = requests.post(url, headers=headers, json=payload)
+        print("FCM Response Status:", response.status_code)
+        print("FCM Response Body:", response.text)
+        response.raise_for_status()
+    except Exception as e:
+        print("Error sending push notification:", str(e))
+            
+        
