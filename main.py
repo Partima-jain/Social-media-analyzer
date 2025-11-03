@@ -1,5 +1,5 @@
 from typing import Optional,List
-from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response,File, Form,Body, Cookie
+from fastapi import FastAPI, HTTPException,status,Depends,File,UploadFile,Request, Response,File, Form,Body, Cookie,Query
 from fastapi.responses import PlainTextResponse,RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
@@ -3664,14 +3664,14 @@ def peak_time_instagram(request: PeakTimeInstagram,
 
 @app.post("/instagram-videos")
 def instagram_videos_with_follower_gain(request: PeakTimeInstagram,
+    page: int = Query(1, ge=1, ),
+    page_size: int = Query(10, ge=1, le=50),
     current_user: int = Depends(get_current_user),
     ):
     try:
         if not request.username or not request.username.strip():
             raise HTTPException(status_code=400, detail="Instagram username is required")
         username = request.username
-        page = getattr(request, "Page_Number", 1)
-        page_size = getattr(request, "Page_Size", 10)
         result = get_paginated_instagram_posts(username=username, page=page, page_size=page_size)
         if not result or not result.get("videos"):
             raise HTTPException(status_code=404, detail="No posts found for this Instagram user.")
