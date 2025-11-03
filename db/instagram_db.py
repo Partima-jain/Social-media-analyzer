@@ -659,3 +659,49 @@ class InstagramDatabase:
         except Exception as e:
             log.error(f"Error storing videos for {username}: {e}")
             return False
+
+    @staticmethod
+    def get_latest_followers_count(user_id: int) -> Optional[int]:
+        db = SessionLocal()
+        try:
+            cred = db.query(InstagramCredentials).filter(
+                InstagramCredentials.user_id == user_id,
+                InstagramCredentials.is_selected == True,
+                InstagramCredentials.is_connected == True
+            ).first()
+            print(f"Selected Instagram credential: {cred.username if cred else 'None'}")
+            if not cred or not cred.username:
+                log.warning(f"No selected/connected Instagram credential found for user_id={user_id}")
+                return None
+
+            data = db.query(InstagramData).filter(
+                InstagramData.instagram_id == cred.instagram_id
+            ).order_by(InstagramData.fetched_at.desc()).first()
+            if not data or not data.profile_data:
+                log.warning(f"No InstagramData found for instagram_id={cred.instagram_id}")
+                return None
+
+            profile_data = data.profile_data
+            followers = None
+            if isinstance(profile_data, dict):
+                followers = profile_data.get("followers_count")
+            elif isinstance(profile_data, str):
+                import json
+                try:
+                    pdict = json.loads(profile_data)
+                    followers = pdict.get("followers_count")
+                except Exception:
+                    followers = None
+            if followers is not None:
+                try:
+                    return int(followers)
+                except Exception:
+                    log.error(f"Could not convert followers to int: {followers}")
+                    return None
+            log.warning(f"Followers count not found in profile_data for instagram_id={cred.instagram_id}")
+            return None
+        except Exception as e:
+            log.error(f"Error getting latest followers count: {e}")
+            return None
+        finally:
+            db.close()

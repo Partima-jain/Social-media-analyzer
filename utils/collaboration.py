@@ -46,10 +46,26 @@ MIN_RESULTS = 10
 
 log = logging.getLogger(__name__)
 
+def get_creator_tier(subscribers: int) -> str:
+    if subscribers is None:
+        subscribers = 0
+    thresholds = {
+        "nano": 10_000,
+        "micro": 100_000,
+        "mid": 500_000,
+        "macro": 1_000_000,
+    }
+    for tier, limit in thresholds.items():
+        if subscribers < limit:
+            return tier
+    return "mega"
+
 @lru_cache(maxsize=50)
 def _get_cached_collaboration_data(category: str, subscribers: int, total_limit: int = 10) -> List[Dict[str, Any]]:
-   
     try:
+        if subscribers is None:
+            log.warning("Subscribers value is None, defaulting to 0")
+            subscribers = 0
         log.info(f"Fetching collaboration data for category: {category}, subscribers: {subscribers}")
         start_time = time.time()
         
@@ -93,8 +109,10 @@ def get_collaboration_suggestions_paginated(
     page: int = 1, 
     page_size: int = 10
 ) -> Dict[str, Any]:
-    
     try:
+        if subscribers is None:
+            log.warning("Subscribers value is None, defaulting to 0")
+            subscribers = 0
         page = max(1, page)
         page_size = max(1, min(50, page_size)) 
         
@@ -145,9 +163,12 @@ def get_collaboration_suggestions_paginated(
             "error": str(e)
         }
 
-def get_collaboration_suggestions(category: str, subscribers: int, per_category_limit: int = 10, min_results: int = MIN_RESULTS) -> Dict[str, Any]:
-    
+def get_collaboration_suggestions(category: str, subscribers: int = 1000, per_category_limit: int = 10, min_results: int = MIN_RESULTS) -> Dict[str, Any]:
     try:
+        # Ensure subscribers is always an int
+        if subscribers is None:
+            log.warning("Subscribers value is None, defaulting to 0")
+            subscribers = 0
         all_results = _get_cached_collaboration_data(category, subscribers, max(min_results, per_category_limit))
 
         return {
@@ -376,19 +397,6 @@ def build_dynamic_query(category: str, tier: str) -> str:
     )
 
     return query
-
-def get_creator_tier(subscribers: int) -> str:
-    thresholds = {
-        "nano": 10_000,
-        "micro": 100_000,
-        "mid": 500_000,
-        "macro": 1_000_000,
-    }
-    for tier, limit in thresholds.items():
-        if subscribers < limit:
-            return tier
-    return "mega"
-
 
 def search_collaboration(category: str, subscribers: int, per_category_limit: int = 5, scrape_limit: int = 3) -> List[Dict[str, Any]]:
     tier = get_creator_tier(subscribers)

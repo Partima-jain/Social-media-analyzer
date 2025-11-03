@@ -142,6 +142,7 @@ class InstagramCredentials(Base):
     connected_at = Column(TIMESTAMP, nullable=True)
     profile_picture_url = Column(TEXT, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+    is_selected = Column(Boolean, default=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     user = relationship("User", back_populates="instagram_credentials")
@@ -154,6 +155,7 @@ class InstagramCredentials(Base):
             "is_connected": self.is_connected,
             "access_token": self.access_token,
             "refresh_token": self.refresh_token,
+            "is_selected": self.is_selected,
             "token_expires_at": self.token_expires_at.isoformat(),
             "connected_at": self.connected_at.isoformat(),
             "profile_picture_url": self.profile_picture_url,

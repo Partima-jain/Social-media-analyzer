@@ -1799,6 +1799,7 @@ def get_youtube_videos(
         channel_id = request.channel_id.strip()
         Page_Number = request.Page_Number or 1
         Page_Size = request.Page_Size or 10
+        
         step_times["validate_input"] = round(time.time() - step_start, 3)
 
         step_start = time.time()
@@ -3336,9 +3337,11 @@ def collab_by_category_api(
             }
 
         category_name = category_name.strip().title()
-
+        print(f"Using user_id: {current_user}")
+        
+        followers = InstagramDatabase.get_latest_followers_count(current_user)
         t2 = time.time()
-        collaborations = get_collaboration_suggestions(category_name)
+        collaborations = get_collaboration_suggestions(category_name, followers)
         print(f"Collaboration fetch took {round(time.time() - t2, 2)}s")
 
         if not collaborations:
