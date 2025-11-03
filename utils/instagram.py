@@ -43,7 +43,7 @@ def fetch_instagram_profile_and_posts(user_id: int):
         params={
             "fields": media_fields,
             "access_token": access_token,
-            "limit": 100
+            "limit": 10000
         }
     )
     if media_resp.status_code != 200:
@@ -129,6 +129,17 @@ def fetch_and_store_instagram_data(user_id: int):
                 for i in range(10)
             ]
         
+        from datetime import datetime
+        InstagramDatabase.upsert_instagram_profile_and_media(
+            user_id=user_id,
+            instagram_id=instagram_id,
+            username=username,
+            profile_data=profile_data,
+            media_data=media_data,
+            fetched_at=datetime.utcnow(),
+            replace_media=True
+        )
+
         return {
             "profile_data": profile_data,
             "media_data": media_data
@@ -204,7 +215,7 @@ def fetch_instagram_metrics_by_token(instagram_id: str, access_token: str):
         media_url = f"https://graph.facebook.com/v19.0/{instagram_id}/media"
         params = {
             "fields": "id,caption,like_count,comments_count,timestamp,media_type,media_url,permalink",
-            "limit": 100,
+            "limit": 10000,
             "access_token": access_token
         }
         while media_url:

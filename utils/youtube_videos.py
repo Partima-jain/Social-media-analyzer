@@ -159,6 +159,10 @@ def get_paginated_instagram_posts(username: str, page: int = 1, page_size: int =
     media_table = Table(table_name, metadata, autoload_with=engine)
     conn = engine.connect()
     posts_rows = conn.execute(select(media_table.c.media_data, media_table.c.fetched_at)).fetchall()
+    print(f"Fetched {len(posts_rows)} posts from DB for {username}")
+    if posts_rows:
+        latest_post_ts = max([row[0].get("timestamp") for row in posts_rows if row[0].get("timestamp")], default=None)
+        print(f"Latest post timestamp in DB: {latest_post_ts}")
     posts = []
     seen_media_ids = set()
     for row in posts_rows:
@@ -179,7 +183,7 @@ def get_paginated_instagram_posts(username: str, page: int = 1, page_size: int =
             })
 
 
-    posts_sorted = sorted(posts, key=lambda p: parse_ts(p.get("timestamp")))
+    posts_sorted = sorted(posts, key=lambda p: parse_ts(p.get("timestamp")), reverse=True)
 
     db = get_db_connection()
     try:
