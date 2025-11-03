@@ -541,5 +541,19 @@ class YouTubeDatabase:
         finally:
             db.close()
             
+            
+    @staticmethod
+    def get_subscriber_count(channel_id: str) -> Optional[int]:
+        db = SessionLocal()
+        try:
+            channel = db.query(YouTubeData).filter(YouTubeData.channel_id == channel_id).first()
+            if channel:
+                return channel.subscriber_count
+            return None
+        except Exception as e:
+            log.error(f"Error fetching subscriber count for channel {channel_id}: {e}")
+            return None
+        finally:
+            db.close()
    
 

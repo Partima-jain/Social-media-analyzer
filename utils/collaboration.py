@@ -47,10 +47,10 @@ MIN_RESULTS = 10
 log = logging.getLogger(__name__)
 
 @lru_cache(maxsize=50)
-def _get_cached_collaboration_data(category: str, total_limit: int = 10) -> List[Dict[str, Any]]:
+def _get_cached_collaboration_data(category: str, subscribers: int, total_limit: int = 10) -> List[Dict[str, Any]]:
    
     try:
-        log.info(f"Fetching collaboration data for category: {category}")
+        log.info(f"Fetching collaboration data for category: {category}, subscribers: {subscribers}")
         start_time = time.time()
         
         collected: Dict[tuple, Dict[str, Any]] = {}
@@ -60,6 +60,7 @@ def _get_cached_collaboration_data(category: str, total_limit: int = 10) -> List
         while attempt < 2 and len(collected) < total_limit:
             rows = search_collaboration(
                 category,
+                subscribers,
                 per_category_limit=current_limit,
                 scrape_limit=min(3, current_limit)
             )
@@ -88,6 +89,7 @@ def _get_cached_collaboration_data(category: str, total_limit: int = 10) -> List
 
 def get_collaboration_suggestions_paginated(
     category: str, 
+    subscribers: int,
     page: int = 1, 
     page_size: int = 10
 ) -> Dict[str, Any]:
@@ -97,8 +99,8 @@ def get_collaboration_suggestions_paginated(
         page_size = max(1, min(50, page_size)) 
         
         total_limit = max(50, page * page_size + 20)
-        all_data = _get_cached_collaboration_data(category, total_limit)
-        
+        all_data = _get_cached_collaboration_data(category, subscribers, total_limit)
+
         if not all_data:
             return {
                 "suggestions": [],
@@ -143,11 +145,11 @@ def get_collaboration_suggestions_paginated(
             "error": str(e)
         }
 
-def get_collaboration_suggestions(category: str, per_category_limit: int = 10, min_results: int = MIN_RESULTS) -> Dict[str, Any]:
+def get_collaboration_suggestions(category: str, subscribers: int, per_category_limit: int = 10, min_results: int = MIN_RESULTS) -> Dict[str, Any]:
     
     try:
-        all_results = _get_cached_collaboration_data(category, max(min_results, per_category_limit))
-        
+        all_results = _get_cached_collaboration_data(category, subscribers, max(min_results, per_category_limit))
+
         return {
             "suggestions": all_results,
             "total_count": len(all_results),
@@ -355,13 +357,42 @@ def find_contacts(website: str) -> Dict[str, Any]:
                 break
     return contacts_main
 
-def search_collaboration(category: str, per_category_limit: int = 5, scrape_limit: int = 3) -> List[Dict[str, Any]]:
+def build_dynamic_query(category: str, tier: str) -> str:
+    intent_map = {
+        "nano": ["small business", "creator program", "affiliate program", "open collaboration", "apply for partnership"],
+        "micro": ["brand collaboration", "creator partnership", "affiliate", "ambassador program"],
+        "mid": ["creator collaboration", "influencer marketing", "brand sponsorship", "work with creators"],
+        "macro": ["brand partnership", "creator sponsorship", "joint campaign", "collaboration"],
+        "mega": ["official brand partnership", "sponsorship", "influencer campaign", "collaborate with us"],
+    }
+
+    intents = intent_map.get(tier, intent_map["micro"])
+    joined_intents = " OR ".join(f'"{i}"' for i in intents)
+
     query = (
-    f'("{category}" OR "{category} business" OR "{category} brand") '
-    '("partnership" OR "collaboration" OR "business inquiry" OR "become a partner" '
-    'OR "influencer program" OR "brand ambassador" OR "sponsorship" OR "affiliate program" '
-    'OR "work with us" OR "collaborate with us") '
-)
+        f'("{category}" OR "{category} brand" OR "{category} company" OR "{category} product") '
+        f'({joined_intents}) '
+        '("contact" OR "apply" OR "join" OR "collaborate" OR "partnership" OR "influencer")'
+    )
+
+    return query
+
+def get_creator_tier(subscribers: int) -> str:
+    thresholds = {
+        "nano": 10_000,
+        "micro": 100_000,
+        "mid": 500_000,
+        "macro": 1_000_000,
+    }
+    for tier, limit in thresholds.items():
+        if subscribers < limit:
+            return tier
+    return "mega"
+
+
+def search_collaboration(category: str, subscribers: int, per_category_limit: int = 5, scrape_limit: int = 3) -> List[Dict[str, Any]]:
+    tier = get_creator_tier(subscribers)
+    query = build_dynamic_query(category, tier)
 
     url = "https://www.googleapis.com/customsearch/v1"
     params = {
@@ -369,6 +400,7 @@ def search_collaboration(category: str, per_category_limit: int = 5, scrape_limi
         "cx": GOOGLE_CSE_CX,
         "q": query
     }
+
     results = []
     try:
         resp = requests.get(url, params=params, timeout=8)
@@ -378,30 +410,29 @@ def search_collaboration(category: str, per_category_limit: int = 5, scrape_limi
         for idx, item in enumerate(data.get("items", [])[:per_category_limit]):
             website = item.get("link")
             snippet = item.get("snippet", "")
-            
             parsed_url = urlparse(website)
-            domain = parsed_url.netloc.lower()
-            if domain.startswith("www."):
-                domain = domain[4:]
+            domain = parsed_url.netloc.lower().replace("www.", "")
             company_name = domain.split(".")[0]
 
-            logo_domain = domain
-            logo_url = f"https://logo.clearbit.com/{logo_domain}"
+            logo_url = f"https://logo.clearbit.com/{domain}"
 
-            contact_seed_emails = set()
-            if "@" in snippet:
-                for token in snippet.split():
-                    if "@" in token and "." in token:
-                        contact_seed_emails.add(token.strip(".,;()<>\"'"))
+            contact_seed_emails = {
+                token.strip(".,;()<>\"'")
+                for token in snippet.split()
+                if "@" in token and "." in token
+            }
+
             contacts = (
                 find_contacts(website) if idx < scrape_limit else
                 {"emails": contact_seed_emails, "phones": set(), "facebook": set(), "instagram": set(), "linkedin": set(), "twitter": set()}
             )
-            all_emails = (contacts["emails"] | contact_seed_emails)
+
+            all_emails = contacts["emails"] | contact_seed_emails
             filtered_emails = _clean_emails(all_emails)
-            
+
             results.append({
                 "category": category,
+                "tier": tier,
                 "company_name": company_name,
                 "website": website,
                 "logo": logo_url,
@@ -410,7 +441,7 @@ def search_collaboration(category: str, per_category_limit: int = 5, scrape_limi
                 "facebook": sorted(contacts["facebook"])[:3],
                 "instagram": sorted(contacts["instagram"])[:3],
                 "linkedin": sorted(contacts["linkedin"])[:3],
-                "twitter": sorted(contacts["twitter"])[:3]
+                "twitter": sorted(contacts["twitter"])[:3],
             })
     except Exception as e:
         print(f"Error searching for {category}: {e}")

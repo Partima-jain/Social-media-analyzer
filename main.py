@@ -3265,6 +3265,7 @@ def collab_api(payload: dict,
             channel_data = YouTubeDatabase.channel_data(channel_id)
             print(f"Database fetch took {round(time.time() - t2, 2)}s")
 
+            subscribers = YouTubeDatabase.get_subscriber_count(channel_id)
             category_id = None
             if channel_data and isinstance(channel_data, dict):
                 category_id = channel_data.get("category")
@@ -3288,7 +3289,7 @@ def collab_api(payload: dict,
             return {"status": False, "error": "No categories provided or inferred", "execution_time": f"{total_time}s"}
 
         t3 = time.time()
-        collaborations = get_collaboration_suggestions(category_name)
+        collaborations = get_collaboration_suggestions(category_name, subscribers)
         print(f"Collaboration fetch took {round(time.time() - t3, 2)}s")
 
         if not collaborations:
