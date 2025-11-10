@@ -3259,6 +3259,8 @@ def collab_api(payload: dict,
         t1 = time.time()
         channel_id = payload.get("channel_id")
         category_name = ""
+        country = payload.get("country", "India")
+        subscribers = 0
         print(f"Input extraction took {round(time.time() - t1, 2)}s")
 
         if channel_id:
@@ -3290,7 +3292,7 @@ def collab_api(payload: dict,
             return {"status": False, "error": "No categories provided or inferred", "execution_time": f"{total_time}s"}
 
         t3 = time.time()
-        collaborations = get_collaboration_suggestions(category_name, subscribers)
+        collaborations = get_collaboration_suggestions(category=category_name, subscribers=subscribers,country=country)
         print(f"Collaboration fetch took {round(time.time() - t3, 2)}s")
 
         if not collaborations:
@@ -3324,6 +3326,7 @@ def collab_by_category_api(
     try:
         t1 = time.time()
         category_name = payload.get("category")
+        country = payload.get("country", "India")
 
         print(f"Input extraction took {round(time.time() - t1, 2)}s")
 
@@ -3341,7 +3344,7 @@ def collab_by_category_api(
         
         followers = InstagramDatabase.get_latest_followers_count(current_user)
         t2 = time.time()
-        collaborations = get_collaboration_suggestions(category_name, followers)
+        collaborations = get_collaboration_suggestions(category_name, subscribers=followers, country=country)
         print(f"Collaboration fetch took {round(time.time() - t2, 2)}s")
 
         if not collaborations:
@@ -3359,6 +3362,65 @@ def collab_by_category_api(
         return {
             "status": True,
             "category": category_name,
+            "collaborations": collaborations,
+            "execution_time": f"{total_time}s"
+        }
+
+    except Exception as e:
+        total_time = round(time.time() - start_time, 2)
+        print(f"Error: {e}")
+        print(f"Execution failed after {total_time}s")
+        return {
+            "status": False,
+            "error": str(e),
+            "execution_time": f"{total_time}s"
+        }
+        
+@app.post("/collaboration-by-query")
+def collab_by_query_api(
+    payload: dict,
+    current_user: int = Depends(get_current_user),
+    log: None = Depends(log_api_usage)
+):
+    start_time = time.time()
+    try:
+        from utils.collaboration import search_collaboration_by_query
+        t1 = time.time()
+        query = payload.get("query")
+
+        print(f"Input extraction took {round(time.time() - t1, 2)}s")
+
+        if not query:
+            total_time = round(time.time() - start_time, 2)
+            print(f"Failed after {total_time}s - query missing in request")
+            return {
+                "status": False,
+                "error": "Missing 'query' in request payload",
+                "execution_time": f"{total_time}s"
+            }
+
+        query = query.strip().title()
+        print(f"Using user_id: {current_user}")
+        
+        t2 = time.time()
+        collaborations = search_collaboration_by_query(query)
+        print(f"Collaboration fetch took {round(time.time() - t2, 2)}s")
+
+        if not collaborations:
+            total_time = round(time.time() - start_time, 2)
+            print(f"No collaborations found for query: {query}")
+            return {
+                "status": False,
+                "error": f"No collaboration suggestions found for query '{query}'",
+                "execution_time": f"{total_time}s"
+            }
+
+        total_time = round(time.time() - start_time, 2)
+        print(f"Total execution time: {total_time}s")
+
+        return {
+            "status": True,
+            "query": query,
             "collaborations": collaborations,
             "execution_time": f"{total_time}s"
         }

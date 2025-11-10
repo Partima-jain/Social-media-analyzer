@@ -61,12 +61,12 @@ def get_creator_tier(subscribers: int) -> str:
     return "mega"
 
 @lru_cache(maxsize=50)
-def _get_cached_collaboration_data(category: str, subscribers: int, total_limit: int = 10) -> List[Dict[str, Any]]:
+def _get_cached_collaboration_data(category: str, subscribers: int, total_limit: int = 10, country: str = None) -> List[Dict[str, Any]]:
     try:
         if subscribers is None:
             log.warning("Subscribers value is None, defaulting to 0")
             subscribers = 0
-        log.info(f"Fetching collaboration data for category: {category}, subscribers: {subscribers}")
+        log.info(f"Fetching collaboration data for category: {category}, subscribers: {subscribers}, country: {country}")
         start_time = time.time()
         
         collected: Dict[tuple, Dict[str, Any]] = {}
@@ -78,7 +78,8 @@ def _get_cached_collaboration_data(category: str, subscribers: int, total_limit:
                 category,
                 subscribers,
                 per_category_limit=current_limit,
-                scrape_limit=min(3, current_limit)
+                scrape_limit=min(3, current_limit),
+                country=country
             )
             
             for r in rows:
@@ -107,7 +108,8 @@ def get_collaboration_suggestions_paginated(
     category: str, 
     subscribers: int,
     page: int = 1, 
-    page_size: int = 10
+    page_size: int = 10,
+    country: str = None
 ) -> Dict[str, Any]:
     try:
         if subscribers is None:
@@ -117,7 +119,7 @@ def get_collaboration_suggestions_paginated(
         page_size = max(1, min(50, page_size)) 
         
         total_limit = max(50, page * page_size + 20)
-        all_data = _get_cached_collaboration_data(category, subscribers, total_limit)
+        all_data = _get_cached_collaboration_data(category, subscribers, total_limit, country)
 
         if not all_data:
             return {
@@ -127,6 +129,7 @@ def get_collaboration_suggestions_paginated(
                 "page_size": page_size,
                 "total_pages": 0,
                 "category": category,
+                "country": country,
                 "has_next": False,
                 "has_previous": False
             }
@@ -145,6 +148,7 @@ def get_collaboration_suggestions_paginated(
             "page_size": page_size,
             "total_pages": total_pages,
             "category": category,
+            "country": country,
             "has_next": page < total_pages,
             "has_previous": page > 1
         }
@@ -158,23 +162,24 @@ def get_collaboration_suggestions_paginated(
             "page_size": page_size,
             "total_pages": 0,
             "category": category,
+            "country": country,
             "has_next": False,
             "has_previous": False,
             "error": str(e)
         }
 
-def get_collaboration_suggestions(category: str, subscribers: int = 1000, per_category_limit: int = 10, min_results: int = MIN_RESULTS) -> Dict[str, Any]:
+def get_collaboration_suggestions(category: str, subscribers: int = 1000, per_category_limit: int = 10, min_results: int = MIN_RESULTS, country: str = None) -> Dict[str, Any]:
     try:
-        # Ensure subscribers is always an int
         if subscribers is None:
             log.warning("Subscribers value is None, defaulting to 0")
             subscribers = 0
-        all_results = _get_cached_collaboration_data(category, subscribers, max(min_results, per_category_limit))
+        all_results = _get_cached_collaboration_data(category, subscribers, max(min_results, per_category_limit), country)
 
         return {
             "suggestions": all_results,
             "total_count": len(all_results),
-            "category": category
+            "category": category,
+            "country": country
         }
         
     except Exception as e:
@@ -183,6 +188,7 @@ def get_collaboration_suggestions(category: str, subscribers: int = 1000, per_ca
             "suggestions": [],
             "total_count": 0,
             "category": category,
+            "country": country,
             "error": str(e)
         }
 
@@ -378,7 +384,7 @@ def find_contacts(website: str) -> Dict[str, Any]:
                 break
     return contacts_main
 
-def build_dynamic_query(category: str, tier: str) -> str:
+def build_dynamic_query(category: str, tier: str, country: str = None) -> str:
     intent_map = {
         "nano": ["small business", "creator program", "affiliate program", "open collaboration", "apply for partnership"],
         "micro": ["brand collaboration", "creator partnership", "affiliate", "ambassador program"],
@@ -391,36 +397,284 @@ def build_dynamic_query(category: str, tier: str) -> str:
     joined_intents = " OR ".join(f'"{i}"' for i in intents)
 
     query = (
-        f'("{category}" OR "{category} brand" OR "{category} company" OR "{category} product") '
+        f'("{category} brand" OR "{category} company" OR "{category} product") '
         f'({joined_intents}) '
-        '("contact" OR "apply" OR "join" OR "collaborate" OR "partnership" OR "influencer")'
+        '("available for collaboration" OR "partnership")'
+        f' ("in {country}")'  # ISSUE 2: This is malformed - missing condition
     )
+    
+    if country:
+        query += f' ("{country}" OR "based in {country}" OR "{country} company")'
 
     return query
 
-def search_collaboration(category: str, subscribers: int, per_category_limit: int = 5, scrape_limit: int = 3) -> List[Dict[str, Any]]:
+def build_dynamic_query(category: str, tier: str, country: str = None) -> str:
+    intent_map = {
+        "nano": ["influencer", "creator", "collaboration", "partnership"],
+        "micro": ["brand partnership", "influencer marketing", "creator collaboration"],
+        "mid": ["sponsored content", "brand ambassador", "influencer campaign"],
+        "macro": ["brand partnership", "sponsored", "collaboration"],
+        "mega": ["partnership", "sponsored", "brand collaboration"],
+    }
+
+    base_terms = [category, f"{category} brands", f"{category} companies"]
+    intent_terms = intent_map.get(tier, intent_map["micro"])
+    
+    queries = []
+    
+    for base in base_terms[:2]:  # Limit to avoid complexity
+        for intent in intent_terms[:2]:  # Limit to avoid complexity
+            query_parts = [f'"{base}"', f'"{intent}"']
+            if country:
+                query_parts.append(f'"{country}"')
+            queries.append(" ".join(query_parts))
+    
+    return queries[0] if queries else f'"{category}" "collaboration"'
+
+def search_collaboration(category: str, subscribers: int, per_category_limit: int = 5, scrape_limit: int = 3, country: str = None) -> List[Dict[str, Any]]:
     tier = get_creator_tier(subscribers)
-    query = build_dynamic_query(category, tier)
+    
+    queries_to_try = [
+        f'"{category}" collaboration OR partnership OR sponsor',
+        f'"{category} brands" OR "{category} companies" marketing collaboration',
+        f'"{category}" influencer OR creator {f"site:*.{country.lower()}" if country else ""}',
+        f'{category} brand partnership OR sponsorship',
+    ]
+    
+    all_results = []
+    seen_domains = set()
+    
+    for query_idx, query in enumerate(queries_to_try):
+        if len(all_results) >= per_category_limit:
+            break
+            
+        try:
+            url = "https://www.googleapis.com/customsearch/v1"
+            params = {
+                "key": GOOGLE_CSE_API_KEY,
+                "cx": GOOGLE_CSE_CX,
+                "q": query,
+                "num": min(10, per_category_limit * 2),  # Get more results to filter
+            }
+            
+            if country:
+                params["cr"] = f"country{country.upper()[:2]}"
+                params["gl"] = country.upper()[:2]
+
+            log.info(f"Trying query {query_idx + 1}: {query}")
+            resp = requests.get(url, params=params, timeout=10)
+            resp.raise_for_status()
+            data = resp.json()
+
+            items = data.get("items", [])
+            log.info(f"Query {query_idx + 1} returned {len(items)} items")
+
+            for idx, item in enumerate(items):
+                if len(all_results) >= per_category_limit:
+                    break
+                    
+                website = item.get("link")
+                if not website:
+                    continue
+                    
+                parsed_url = urlparse(website)
+                domain = parsed_url.netloc.lower().replace("www.", "")
+                
+                if domain in seen_domains or not is_relevant_domain(domain, category):
+                    continue
+                    
+                seen_domains.add(domain)
+                
+                snippet = item.get("snippet", "")
+                title = item.get("title", "")
+                
+                company_name = extract_company_name(domain, title)
+                
+                if not is_relevant_company(company_name, category):
+                    continue
+
+                logo_url = f"https://logo.clearbit.com/{domain}"
+
+                contact_seed_emails = extract_emails_from_text(snippet)
+
+                contacts = (
+                    find_contacts(website) if idx < scrape_limit and len(all_results) < scrape_limit else
+                    {"emails": contact_seed_emails, "phones": set(), "facebook": set(), "instagram": set(), "linkedin": set(), "twitter": set()}
+                )
+
+                all_emails = contacts["emails"] | contact_seed_emails
+                filtered_emails = _clean_emails(all_emails)
+
+                result = {
+                    "category": category,
+                    "tier": tier,
+                    "company_name": company_name,
+                    "website": website,
+                    "logo": logo_url,
+                    "emails": filtered_emails[:3],  # Reduced to avoid spam
+                    "phones": sorted(contacts["phones"])[:3],
+                    "facebook": sorted(contacts["facebook"])[:2],
+                    "instagram": sorted(contacts["instagram"])[:2],
+                    "linkedin": sorted(contacts["linkedin"])[:2],
+                    "twitter": sorted(contacts["twitter"])[:2],
+                    "country": country,
+                    "title": title[:100],  # Add title for context
+                    "snippet": snippet[:200],  # Add snippet for context
+                    "relevance_score": calculate_relevance_score(title, snippet, category),
+                }
+                
+                all_results.append(result)
+                
+        except Exception as e:
+            log.error(f"Error with query {query_idx + 1} for {category}: {e}")
+            continue
+
+    all_results.sort(key=lambda x: x.get("relevance_score", 0), reverse=True)
+    
+    log.info(f"Found {len(all_results)} total results for {category}")
+    return all_results
+
+def is_relevant_domain(domain: str, category: str) -> bool:
+    """Check if domain is likely relevant for the category"""
+    irrelevant_domains = {
+        'youtube.com', 'facebook.com', 'instagram.com', 'twitter.com', 'linkedin.com',
+        'wikipedia.org', 'reddit.com', 'pinterest.com', 'tiktok.com',
+        'amazon.com', 'ebay.com', 'alibaba.com',  # Generic marketplaces
+        'google.com', 'bing.com', 'yahoo.com',  # Search engines
+    }
+    
+    if domain in irrelevant_domains:
+        return False
+        
+    # Check for category relevance in domain
+    category_words = category.lower().split()
+    domain_lower = domain.lower()
+    
+    # Bonus points if category appears in domain
+    if any(word in domain_lower for word in category_words if len(word) > 3):
+        return True
+        
+    return True  # Default to relevant, let other filters handle it
+
+def extract_company_name(domain: str, title: str) -> str:
+    """Extract a meaningful company name"""
+    if domain:
+        domain_parts = domain.split(".")
+        if len(domain_parts) >= 2:
+            company_name = domain_parts[0]
+        else:
+            company_name = domain
+    else:
+        company_name = "unknown"
+
+    # Improve company name from title
+    if len(company_name) <= 3 or company_name in ["www", "http", "https"]:
+        title_words = title.split()
+        if title_words:
+            # Look for first meaningful word
+            for word in title_words:
+                clean_word = re.sub(r'[^a-zA-Z0-9]', '', word)
+                if len(clean_word) > 3:
+                    company_name = clean_word
+                    break
+
+    return company_name.title()
+
+def is_relevant_company(company_name: str, category: str) -> bool:
+    """Check if company name suggests relevance"""
+    irrelevant_names = {
+        'unknown', 'www', 'http', 'https', 'search', 'google', 'blog', 'news',
+        'article', 'post', 'page', 'site', 'web', 'home'
+    }
+    
+    return company_name.lower() not in irrelevant_names and len(company_name) > 2
+
+def extract_emails_from_text(text: str) -> set:
+    """More conservative email extraction"""
+    if not text:
+        return set()
+        
+    emails = set(EMAIL_REGEX.findall(text))
+    # Filter out obviously fake or template emails
+    filtered = set()
+    for email in emails:
+        email_lower = email.lower()
+        if not any(skip in email_lower for skip in ['example', 'test', 'noreply', 'donotreply']):
+            filtered.add(email_lower)
+    
+    return filtered
+
+def calculate_relevance_score(title: str, snippet: str, category: str) -> float:
+    """Calculate relevance score for ranking results"""
+    score = 0.0
+    text = f"{title} {snippet}".lower()
+    category_lower = category.lower()
+    
+    # Category matching
+    if category_lower in text:
+        score += 3.0
+    
+    # Collaboration keywords
+    collab_keywords = ['partnership', 'collaboration', 'sponsor', 'influencer', 'creator', 'brand']
+    for keyword in collab_keywords:
+        if keyword in text:
+            score += 1.0
+    
+    # Negative indicators
+    negative_keywords = ['wikipedia', 'reddit', 'forum', 'blog', 'news', 'article']
+    for keyword in negative_keywords:
+        if keyword in text:
+            score -= 2.0
+    
+    return max(0.0, score)
+
+
+
+def search_collaboration_by_query(search_query: str, per_category_limit: int = 5, scrape_limit: int = 3) -> List[Dict[str, Any]]:
+    
+    if not GOOGLE_CSE_API_KEY or not GOOGLE_CSE_CX:
+        log.error("Missing required Google Custom Search API credentials")
+        return []
 
     url = "https://www.googleapis.com/customsearch/v1"
+    
+    enhanced_query = f"{search_query} (collaboration OR partnership OR sponsor OR brand OR marketing OR contact)"
+    
     params = {
         "key": GOOGLE_CSE_API_KEY,
         "cx": GOOGLE_CSE_CX,
-        "q": query
+        "q": enhanced_query,
+        "num": min(per_category_limit, 5)
     }
 
     results = []
     try:
-        resp = requests.get(url, params=params, timeout=8)
+        resp = requests.get(url, params=params, timeout=8, headers={
+            "User-Agent": USER_AGENT
+        })
         resp.raise_for_status()
         data = resp.json()
 
         for idx, item in enumerate(data.get("items", [])[:per_category_limit]):
             website = item.get("link")
             snippet = item.get("snippet", "")
+            title = item.get("title", "")
             parsed_url = urlparse(website)
             domain = parsed_url.netloc.lower().replace("www.", "")
-            company_name = domain.split(".")[0]
+            
+            if domain:
+                domain_parts = domain.split(".")
+                if len(domain_parts) >= 2:
+                    company_name = domain_parts[0]
+                else:
+                    company_name = domain
+            else:
+                company_name = "unknown"
+
+            if len(company_name) <= 3 or company_name in ["www", "http", "https"]:
+                title_words = title.split()
+                if title_words:
+                    company_name = title_words[0]
 
             logo_url = f"https://logo.clearbit.com/{domain}"
 
@@ -439,9 +693,9 @@ def search_collaboration(category: str, subscribers: int, per_category_limit: in
             filtered_emails = _clean_emails(all_emails)
 
             results.append({
-                "category": category,
-                "tier": tier,
-                "company_name": company_name,
+                "category": "custom_search",
+                "tier": "unknown",
+                "company_name": company_name.title(),
                 "website": website,
                 "logo": logo_url,
                 "emails": filtered_emails[:5],
@@ -450,9 +704,13 @@ def search_collaboration(category: str, subscribers: int, per_category_limit: in
                 "instagram": sorted(contacts["instagram"])[:3],
                 "linkedin": sorted(contacts["linkedin"])[:3],
                 "twitter": sorted(contacts["twitter"])[:3],
+                "title": title,
+                "snippet": snippet,
+                "search_query": search_query,
+                "enhanced_query": enhanced_query
             })
     except Exception as e:
-        print(f"Error searching for {category}: {e}")
+        log.error(f"Error searching for custom query '{search_query}': {e}")
 
     return results
 
