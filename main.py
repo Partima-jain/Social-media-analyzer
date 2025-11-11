@@ -15,7 +15,7 @@ from collections import defaultdict
 import uuid
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from models.models import (BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,PeakTimeInstagram,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,CompetitorAnalysisRequest,  InstagramDataRequest,CompetitorDataIn,UpdatePhoneNumber,BugReport,ChangePasswordAuthRequest,YouTubeChannelCredentials)
+from models.models import (BrandScoreRequest, YouTubeRequest, YouTubeURLRequest, UserSignup, UserLogin, ForgotPassword, SocialLogin, VerifyOTP, ChangePassword, UserResponse,CommentAnalysisRequest,PeakTimeInstagram,GrowthSuggestion,PeakTime,YoutubeVideoRequest,ContentInput,ContentAppeal,ModifyContent,ContentVirality,ImageAnalysisRequest, VideoViralityRequest,CompetitorAnalysisRequest,  InstagramDataRequest,CompetitorDataIn,UpdatePhoneNumber,ChangePasswordAuthRequest,YouTubeChannelCredentials)
 from utils.score_calculator import calculate_brand_score,get_influencer_tier,get_growth_suggestions,get_engagement_rate,get_posting_consistency,get_follower_growth,get_content_velocity,get_weekly_progress,calculate_brand_score,get_platform_diversity,create_default_metrics
 from utils.instagram import fetch_instagram_metrics, fetch_and_store_instagram_data
 from utils.youtube import get_youtube_metrics, get_youtube_data, compute_video_analytics, get_channel_id_from_url,YOUTUBE_CATEGORY_MAP
@@ -5119,6 +5119,29 @@ async def get_device_token(current_user: int = Depends(get_current_user)):
         return {"status": True, "device_token": device_token}
     except Exception as e:
         return {"status": False, "error": f"Failed to fetch device token: {e}"}
-    
-    
-    
+   
+
+@app.delete("/delete-account", status_code=status.HTTP_200_OK)
+async def delete_user_account(
+    current_user = Depends(get_current_user)
+):
+    try:
+        from db.users_db import delete_user
+        
+        result = delete_user(user_id=current_user)
+
+        if result:
+            return {
+                "message": "Account deleted successfully",
+                "status": True
+            }
+        else:
+            raise HTTPException(status_code=404, detail="User not found")
+        
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to delete account"
+        )
+
