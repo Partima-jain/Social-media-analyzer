@@ -375,47 +375,60 @@ async def get_all_bugs(
     try:
         query = """
             SELECT 
-                id,
-                user_id,
-                title,
-                description,
-                bug_status,
-                image_paths,
-                created_at
-            FROM bugs
+                b.id,
+                b.user_id,
+                b.title,
+                b.description,
+                b.bug_status,
+                b.image_paths,
+                b.created_at
+            FROM bugs b
+            INNER JOIN users u ON b.user_id = u.id
         """
         params = {}
         where_clauses = []
         if start_date:
-            where_clauses.append("DATE(created_at) >= DATE(:start_date)")
+            where_clauses.append("DATE(b.created_at) >= DATE(:start_date)")
             params["start_date"] = start_date
         if end_date:
-            where_clauses.append("DATE(created_at) <= DATE(:end_date)")
+            where_clauses.append("DATE(b.created_at) <= DATE(:end_date)")
             params["end_date"] = end_date
 
         if where_clauses:
             query += " WHERE " + " AND ".join(where_clauses)
 
-        query += " ORDER BY id DESC"
+        query += " ORDER BY b.id DESC"
         query += " LIMIT :limit OFFSET :offset"
         params["limit"] = limit
         params["offset"] = offset
 
         bugs = execute_query(query, params)
-        total_query = "SELECT COUNT(*) as total FROM bugs"
+        
+        total_query = """
+            SELECT COUNT(*) as total 
+            FROM bugs b 
+            INNER JOIN users u ON b.user_id = u.id
+        """
         if where_clauses:
             total_query += " WHERE " + " AND ".join(where_clauses)
         total_result = execute_query(total_query, params)
         total = total_result[0]["total"] if total_result else len(bugs)
 
-        for bug in bugs:
-            user_result = execute_query(
-                "SELECT name, email FROM users WHERE id = :user_id",
-                {"user_id": bug["user_id"]}
+        if bugs:
+            user_ids = [bug["user_id"] for bug in bugs]
+            user_query = "SELECT id, name, email FROM users WHERE id IN ({})".format(
+                ",".join([":user_id_{}".format(i) for i in range(len(user_ids))])
             )
-            if not user_result:
-                print("User not found:", bug["user_id"])
-            bug["user"] = user_result[0]
+            user_params = {f"user_id_{i}": user_id for i, user_id in enumerate(user_ids)}
+            users_result = execute_query(user_query, user_params)
+            
+            users_map = {user["id"]: user for user in users_result}
+            
+            for bug in bugs:
+                bug["user"] = users_map.get(bug["user_id"], {
+                    "name": "Unknown User",
+                    "email": "user.deleted@unknown.com"
+                })
 
         return {
             "success": True,
@@ -455,25 +468,41 @@ async def update_bug_status(
             {"status": status, "bug_id": bug_id}
         )
         
-        notification_title = f"Bug Report Status Updated"
-        notification_message = f"Your bug report '{bug_title}' has been marked as {status}."
-        notification_type = "success" if status == "resolved" else "info"
-        
-        insert_user_notification(
-            user_id=user_id,
-            title=notification_title,
-            message=notification_message,
-            notification_type=notification_type
-        )
-
-        user_result = execute_query(
-            "SELECT device_token FROM users WHERE id = :user_id",
+        user_exists = execute_query(
+            "SELECT id FROM users WHERE id = :user_id",
             {"user_id": user_id}
         )
-        device_token = user_result if user_result and user_result else None
-        print("Device Token:", device_token)
-        if device_token:
-            send_push_notification(device_token,notification_title, notification_message)
+        
+        if user_exists:
+            notification_title = f"Bug Report Status Updated"
+            notification_message = f"Your bug report '{bug_title}' has been marked as {status}."
+            notification_type = "success" if status == "resolved" else "info"
+            
+            try:
+                insert_user_notification(
+                    user_id=user_id,
+                    title=notification_title,
+                    message=notification_message,
+                    notification_type=notification_type
+                )
+            except Exception as notification_error:
+                print(f"Failed to create notification for user {user_id}: {notification_error}")
+
+            try:
+                user_result = execute_query(
+                    "SELECT device_token FROM users WHERE id = :user_id AND device_token IS NOT NULL",
+                    {"user_id": user_id}
+                )
+                
+                if user_result and user_result[0]["device_token"]:
+                    device_token = user_result[0]["device_token"]
+                    send_push_notification(device_token, notification_title, notification_message)
+                else:
+                    print(f"No device token found for user {user_id}")
+            except Exception as push_error:
+                print(f"Failed to send push notification to user {user_id}: {push_error}")
+        else:
+            print(f"User {user_id} no longer exists, skipping notification")
         
         return {"success": True, "message": "Bug status updated successfully"}
     except Exception as e:
