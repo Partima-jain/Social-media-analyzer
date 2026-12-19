@@ -2,7 +2,8 @@
 # Brand Score Module – BuildOS-AI
 
 This module calculates and tracks a user's Personal Brand Score based on social media metrics like engagement, consistency, follower growth, and platform activity.
-
+##Demo
+https://www.loom.com/share/451d5134cc994adfb928941a093164e5
 ## Setup Instructions
 
 ### Clone the repo
